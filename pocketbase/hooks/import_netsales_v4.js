@@ -416,6 +416,11 @@ routerAdd(
           record.set('descricao_item', descrip)
           record.set('itms_grp_nam', itmsGrpNam)
           record.set('codigo_item', codigoItem)
+          // Serial do equipamento — FALTAVA neste ramo até 2026-11-24. A coluna
+          // não existia em `vendas_historico` (criada na migration 1742900040)
+          // e o campo nunca era gravado: importar um ano antigo pelo modo
+          // histórico descartava o serial sem erro nem aviso.
+          record.set('serial_equipamento', serialEquipamento)
           record.set('quantidade', quantidade)
           record.set('preco_unitario', precoUnitario)
           record.set('total_linha', valorMercadoria)
