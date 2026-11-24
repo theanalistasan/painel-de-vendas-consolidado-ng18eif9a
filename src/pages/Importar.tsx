@@ -2298,7 +2298,8 @@ export default function Importar() {
                   <span>Colar no Excel</span>
                   <span className="text-slate-400 font-mono text-[9px]">&gt;</span>
                   <span>
-                    Salve em um local e realize a importação do arquivo: NetSales_v4 (SAP)
+                    Salve em um local e realize a importação do arquivo: NetSales_v4 - Equipamentos
+                    (SAP)
                   </span>
                 </li>
               </ol>
@@ -2306,7 +2307,7 @@ export default function Importar() {
                 SAP &gt; Ferramentas &gt; Consultas &gt; Gerenciador de Consultas &gt; Comercial
                 &gt; Consulta Net Sales_v4 - Revenda &gt; Botão direito no # da tabela &gt; Copiar
                 Tabela &gt; Colar no Excel &gt; Salve em um local e realize a importação do arquivo:
-                NetSales_v4 (SAP)
+                NetSales_v4 - Equipamentos (SAP)
               </div>
             </div>
           }
