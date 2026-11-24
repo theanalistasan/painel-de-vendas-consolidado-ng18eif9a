@@ -261,16 +261,27 @@ routerAdd(
       // separado em `serial_equipamento` logo abaixo.
       const serial = pick(m, ['serial', 'n_nfe', 'no_nfe', 'numero_nfe', 'nfe']).toString().trim()
 
-      // Serial do equipamento (uma linha da nota = uma máquina). A origem ainda
-      // não traz a coluna; quando passar a trazer, basta nomeá-la serial,
-      // serial_equipamento, numero_de_serie, no_serie, etc.
+      // Serial do equipamento (uma linha da nota = uma máquina).
+      //
+      // ATENÇÃO (bug de 2026-11-24): o export "Net Sales v4 - EQUIPAMENTOS" do
+      // SAP traz a coluna como **"Nr. de Serie do Item"**, que o normKey
+      // transforma em `nr_de_serie_do_item`. Esse nome NÃO estava na lista de
+      // aliases, então reimportar o arquivo gravava o serial VAZIO — foi assim
+      // que a recarga de 2026 apagou 358 seriais que já estavam na base, e a
+      // consulta passou a responder "não encontrado" para máquinas reais.
+      // `serie_do_item`/`nr_serie_item`/`n_serie_do_item` cobrem variações de
+      // exportação. NÃO usar 'serial' aqui: neste arquivo 'serial' é a NF.
       const serialEquipamento = pick(m, [
         'serial_equipamento',
+        'nr_de_serie_do_item',
         'numero_de_serie',
         'numero_serie',
         'num_serie',
         'no_serie',
         'n_serie',
+        'n_serie_do_item',
+        'nr_serie_item',
+        'serie_do_item',
         'serial_number',
         'serie',
       ])
