@@ -71,11 +71,18 @@ routerAdd('GET', '/backend/v1/serial-lookup', (e) => {
   }
 
   try {
+    // ORDEM DAS LINHAS (corrigido em 2026-11-24): sem ORDER BY, o LIMIT 5
+    // devolvia a linha que o SQLite encontrasse primeiro. Um mesmo serial pode
+    // aparecer em mais de uma nota (venda e devolução/NFCOMDEV — há 75 seriais
+    // nessa situação), e a garantia acabava lendo a DATA DA DEVOLUÇÃO como data
+    // da compra. A venda legítima é a MAIS ANTIGA: é ela que vale para a
+    // garantia. Desempate por numero_linha para o caso de 2+ máquinas na nota.
     const rows = arrayOf(new DynamicModel({ id: '' }))
     $app
       .db()
       .newQuery(
-        "SELECT id FROM netsales WHERE INSTR(',' || REPLACE(UPPER(COALESCE(serial_equipamento, '')), ' ', '') || ',', ',' || {:sn} || ',') > 0 LIMIT 5",
+        "SELECT id FROM netsales WHERE INSTR(',' || REPLACE(UPPER(COALESCE(serial_equipamento, '')), ' ', '') || ',', ',' || {:sn} || ',') > 0 " +
+          'ORDER BY docdate ASC, COALESCE(numero_linha, 0) ASC LIMIT 5',
       )
       .bind({ sn: cleanSerial })
       .all(rows)

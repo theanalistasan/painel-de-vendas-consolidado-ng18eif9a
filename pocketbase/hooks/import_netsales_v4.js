@@ -271,7 +271,13 @@ routerAdd(
       // consulta passou a responder "não encontrado" para máquinas reais.
       // `serie_do_item`/`nr_serie_item`/`n_serie_do_item` cobrem variações de
       // exportação. NÃO usar 'serial' aqui: neste arquivo 'serial' é a NF.
-      const serialEquipamento = pick(m, [
+      // Além da lista fixa, procura por PADRÃO: o cabeçalho do SAP muda de forma
+      // com o idioma/versão do Excel — "Nr. de Serie do Item" vira
+      // `nr_de_serie_do_item`, mas "Nº de Serie do Item" (com ordinal masculino)
+      // vira `n_de_serie_do_item` e escaparia de uma lista fixa. Qualquer chave
+      // que contenha "serie" e "item" serve, com "serial_equipamento" na frente.
+      // IMPORTANTE: não casar 'serial' sozinho — neste export 'serial' é a NF.
+      let serialEquipamento = pick(m, [
         'serial_equipamento',
         'nr_de_serie_do_item',
         'numero_de_serie',
@@ -279,15 +285,25 @@ routerAdd(
         'num_serie',
         'no_serie',
         'n_serie',
-        'n_serie_do_item',
-        'nr_serie_item',
-        'serie_do_item',
         'serial_number',
-        'serie',
       ])
         .toString()
         .trim()
         .toUpperCase()
+
+      if (!serialEquipamento) {
+        for (const k in m) {
+          if (k === 'serial') continue
+          if (k.indexOf('serie') === -1) continue
+          // "serie do item" / "nr de serie do item" / "serie_item" / "n_serie_do_item"
+          if (k.indexOf('item') === -1) continue
+          const v = m[k]
+          if (v !== undefined && v !== null && String(v).trim() !== '') {
+            serialEquipamento = String(v).trim().toUpperCase()
+            break
+          }
+        }
+      }
       const docDate = parseDateStr(
         pick(m, ['docdate', 'data_de_lancamento', 'data_lancamento', 'data']).toString().trim(),
       )
@@ -477,6 +493,82 @@ routerAdd(
       avisos.push(
         `${roteadosHistorico} registro(s) anterior(es) a ${janela.anoInicio} enviado(s) ao histórico (vendas_historico).`,
       )
+    }
+
+    // ---------- GUARDA DO SERIAL (2026-11-24) ----------
+    // Reimportar o arquivo SEM a coluna de serial apaga o que já estava na base:
+    // foi assim que a carga de 2026 de 23/11 zerou 358 seriais, sem nenhum erro
+    // aparente (a carga "deu sucesso"). Aqui a carga passa a AVISAR em vez de
+    // engolir o problema. Não bloqueia — o import de vendas é legítimo sem serial
+    // — mas fica registrado no resultado da importação.
+    try {
+      // Quantas linhas da carga trouxeram serial (o próprio parser preencheu)?
+      let linhasComSerialNoArquivo = 0
+      // Recontamos a partir das linhas cruas recebidas no corpo.
+      for (let i = 0; i < rows.length; i++) {
+        const bruto = rows[i] || {}
+        let achou = false
+        for (const k in bruto) {
+          const nk = normKey(k)
+          if (nk === 'serial' || nk.indexOf('item') === -1) continue
+          if (nk.indexOf('serie') === -1) continue
+          if (String(bruto[k] == null ? '' : bruto[k]).trim() !== '') {
+            achou = true
+            break
+          }
+        }
+        if (achou) linhasComSerialNoArquivo++
+      }
+
+      if (linhasComSerialNoArquivo === 0 && importados > 0) {
+        // Nenhuma linha da carga tinha serial. Se a base JÁ tem seriais nas
+        // linhas do mesmo período, a carga vai destruí-los.
+        const anos = {}
+        for (let i = 0; i < rows.length && i < 5000; i++) {
+          const bruto = rows[i] || {}
+          const dt = parseDateStr(
+            pick(bruto, ['docdate', 'data_de_lancamento', 'data_lancamento', 'data'])
+              .toString()
+              .trim(),
+          )
+          const ano = String(dt || '').slice(0, 4)
+          if (ano) anos[ano] = true
+        }
+        let seriaisNaBaseNoPeriodo = 0
+        for (const ano in anos) {
+          try {
+            const cnt = arrayOf(new DynamicModel({ c: '' }))
+            $app
+              .db()
+              .newQuery(
+                "SELECT COUNT(*) AS c FROM netsales WHERE SUBSTR(TRIM(COALESCE(docdate, '')), 1, 4) = {:ano} " +
+                  "AND TRIM(COALESCE(serial_equipamento, '')) != ''",
+              )
+              .bind({ ano: ano })
+              .all(cnt)
+            if (cnt.length > 0) seriaisNaBaseNoPeriodo += parseInt(cnt[0].c, 10) || 0
+          } catch (_) {}
+        }
+        if (seriaisNaBaseNoPeriodo > 0) {
+          avisos.push(
+            'ATENÇÃO: o arquivo importado NÃO tem a coluna de número de série do item, ' +
+              'mas a base tem ' +
+              seriaisNaBaseNoPeriodo +
+              ' linha(s) com serial no período (' +
+              Object.keys(anos).join(', ') +
+              '). Reimportar assim APAGA esses seriais. Confira o export do SAP ' +
+              '(coluna "Nr. de Serie do Item") antes de considerar a carga concluída.',
+          )
+          console.warn(
+            '[import_netsales_v4] carga sem serial em período que tinha ' +
+              seriaisNaBaseNoPeriodo +
+              ' seriais — dados podem ter sido zerados',
+          )
+        }
+      }
+    } catch (guardaErr) {
+      // A guarda é informativa: uma falha aqui nunca deve derrubar a importação.
+      console.warn('[import_netsales_v4] guarda do serial falhou:', guardaErr)
     }
 
     // Carga concluída: invalida o cache de opções dinâmicas dos filtros (30 min)
