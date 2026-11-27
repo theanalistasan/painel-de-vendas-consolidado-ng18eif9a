@@ -176,6 +176,33 @@ cronAdd('reconcile_sales_summaries', '0 0,2,4,6,22 * * *', () => {
   try {
     const startTime = Date.now()
 
+    // GUARDA DE HORÁRIO (2026-11-27) — por que existe:
+    //
+    // O agendamento registrado por `cronAdd` está vindo do agendador da
+    // plataforma, que em produção continuou disparando a cada 2 horas
+    // (00,02,...,22 UTC) mesmo depois de o código do projeto passar a declarar
+    // '0 0,2,4,6,22 * * *'. Ou seja: o corpo do hook foi atualizado, mas a
+    // expressão em execução não. Redeploy do arquivo (0.0.438) não mudou isso.
+    //
+    // Consequência real: execuções às 12h e 14h UTC (9h e 11h em Brasília)
+    // segurando o lock de escrita do SQLite por 20s a 6min. Todas as leituras
+    // do painel entram na fila e a tela gira até o navegador desistir —
+    // `dashboard_stats ... broken pipe`. Foi o incidente relatado em 26/11.
+    //
+    // Enquanto o agendamento não for corrigido do lado da plataforma, o próprio
+    // job se recusa a rodar no horário comercial. Às 20h UTC (17h local) a
+    // execução ainda acontece para não deixar os resumos defasados por dias;
+    // das 12h às 18h UTC ele apenas registra e sai, sem tocar em nenhuma tabela.
+    const _horaUtc = new Date().getUTCHours()
+    if (_horaUtc >= 12 && _horaUtc < 18) {
+      console.log(
+        'cron_reconcile_summaries: ignorado — horário comercial (' +
+          _horaUtc +
+          'h UTC). O agendamento em execução ainda é o antigo; ver guarda no hook.',
+      )
+      return
+    }
+
     // 1. Garante que as tabelas SQLite existem (se não existirem, cria com índices)
     $app
       .db()
