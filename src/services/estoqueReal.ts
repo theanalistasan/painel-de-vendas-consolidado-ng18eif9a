@@ -138,6 +138,39 @@ export interface EstoqueRealVendasMesResult {
   serie: Array<{ mes: string; total: number }>
 }
 
+/** Linha do relatório "Maior valor imobilizado (custo × quantidade)". */
+export interface ValorImobilizadoItem {
+  codigo_item: string
+  descricao_item: string
+  nome_grupo: string
+  nome_subgrupo: string
+  custo_item: number
+  qtd: number
+  transito: number
+  aberto: number
+  real: number
+  valor: number
+}
+
+export interface ValorImobilizadoResult {
+  itens: ValorImobilizadoItem[]
+  totalItens: number
+  totais: { qtd: number; valor: number }
+}
+
+/** Colunas ordenáveis do relatório — usadas pelo cabeçalho e pelo CSV. */
+export type ValorImobilizadoCampo =
+  | 'codigo_item'
+  | 'descricao_item'
+  | 'nome_grupo'
+  | 'nome_subgrupo'
+  | 'custo_item'
+  | 'qtd'
+  | 'transito'
+  | 'aberto'
+  | 'real'
+  | 'valor'
+
 /** Repete uma chamada autenticada uma vez após refresh de sessão (padrão do projeto). */
 async function withAuthRetry<T>(run: () => Promise<T>): Promise<T> {
   try {
@@ -198,6 +231,19 @@ export async function fetchEstoqueRealDashboard(params?: {
 }): Promise<EstoqueRealDashboardResult> {
   return withAuthRetry(() =>
     pb.send<EstoqueRealDashboardResult>('/backend/v1/estoque-real/dashboard', {
+      method: 'POST',
+      body: { filters: params?.filters || {} },
+      signal: params?.signal,
+    }),
+  )
+}
+
+export async function fetchValorImobilizado(params?: {
+  filters?: EstoqueRealFiltros
+  signal?: AbortSignal
+}): Promise<ValorImobilizadoResult> {
+  return withAuthRetry(() =>
+    pb.send<ValorImobilizadoResult>('/backend/v1/estoque-real/valor-imobilizado', {
       method: 'POST',
       body: { filters: params?.filters || {} },
       signal: params?.signal,
@@ -268,6 +314,77 @@ export function estoqueRealParaCSV(depositos: DepositoInfo[], itens: EstoqueReal
       )
     })
   })
+
+  return linhas.join('\r\n')
+}
+
+/** Número no padrão que o Excel pt-BR abre (vírgula decimal, sem milhar). */
+const numeroCsv = (n: number) => (Number(n) || 0).toFixed(2).replace('.', ',')
+
+/**
+ * Exporta o relatório "Maior valor imobilizado (custo × quantidade)".
+ * Uma linha por item + linha TOTAL, separador ';' e vírgula decimal — padrão
+ * das exportações consolidadas do painel.
+ * Respeita a ordenação aplicada na tela (o cliente reordena antes de chamar).
+ */
+export function valorImobilizadoParaCSV(itens: ValorImobilizadoItem[]): string {
+  const cabecalho = [
+    'Código do Item',
+    'Descrição',
+    'Grupo',
+    'Subgrupo',
+    'Custo Unitário',
+    'Qtd em Estoque',
+    'Estoque em Trânsito',
+    'Pedidos em Aberto',
+    'Estoque Real',
+    'Valor (custo × quantidade)',
+  ]
+
+  const linhas: string[] = [cabecalho.join(';')]
+
+  let totQtd = 0
+  let totTransito = 0
+  let totAberto = 0
+  let totReal = 0
+  let totValor = 0
+
+  itens.forEach((t) => {
+    totQtd += t.qtd || 0
+    totTransito += t.transito || 0
+    totAberto += t.aberto || 0
+    totReal += t.real || 0
+    totValor += t.valor || 0
+    linhas.push(
+      [
+        t.codigo_item,
+        '"' + String(t.descricao_item || '').replace(/"/g, '""') + '"',
+        t.nome_grupo,
+        t.nome_subgrupo,
+        numeroCsv(t.custo_item),
+        numeroCsv(t.qtd),
+        numeroCsv(t.transito),
+        numeroCsv(t.aberto),
+        numeroCsv(t.real),
+        numeroCsv(t.valor),
+      ].join(';'),
+    )
+  })
+
+  linhas.push(
+    [
+      'TOTAL',
+      '"' + itens.length + ' itens"',
+      '',
+      '',
+      '',
+      numeroCsv(totQtd),
+      numeroCsv(totTransito),
+      numeroCsv(totAberto),
+      numeroCsv(totReal),
+      numeroCsv(totValor),
+    ].join(';'),
+  )
 
   return linhas.join('\r\n')
 }

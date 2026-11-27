@@ -677,6 +677,167 @@ routerAdd('POST', '/backend/v1/estoque-real/dashboard', (e) => {
 })
 
 // ---------------------------------------------------------------------------
+// POST /backend/v1/estoque-real/valor-imobilizado
+// Relatório "Maior valor imobilizado (custo × quantidade)" — lista COMPLETA
+// (não só o top 20 do dashboard), para permitir exportação integral.
+// A ordenação é feita no cliente; aqui devolvemos já agregado por item.
+// ---------------------------------------------------------------------------
+routerAdd('POST', '/backend/v1/estoque-real/valor-imobilizado', (e) => {
+  if (!e.hasSuperuserAuth() && !e.auth) {
+    return e.json(401, { error: 'Não autenticado' })
+  }
+  try {
+    const body = e.requestInfo().body || {}
+    const filters = body.filters || {}
+
+    const R = (function () {
+      const num = (v) => {
+        const n = Number(v)
+        return isFinite(n) ? n : 0
+      }
+
+      const depRows = arrayOf(new DynamicModel({ deposito: '' }))
+      $app
+        .db()
+        .newQuery(
+          "SELECT DISTINCT deposito FROM estoque_sap WHERE TRIM(COALESCE(deposito,'')) != '' ORDER BY CAST(deposito AS INTEGER), deposito",
+        )
+        .all(depRows)
+      const depositos = depRows.map((r) => String(r.deposito || '').trim()).filter(Boolean)
+
+      const lista = (v) => (Array.isArray(v) ? v.map((x) => String(x).trim()).filter(Boolean) : [])
+      const where = []
+      const bind = {}
+
+      const filDep = lista(filters.depositos)
+      if (filDep.length > 0 && filDep.length < depositos.length) {
+        const nomes = []
+        filDep.forEach((d, i) => {
+          nomes.push('{:dep' + i + '}')
+          bind['dep' + i] = d
+        })
+        where.push('deposito IN (' + nomes.join(',') + ')')
+      }
+      const grupos = lista(filters.grupos)
+      if (grupos.length > 0) {
+        const nomes = []
+        grupos.forEach((g, i) => {
+          nomes.push('{:grp' + i + '}')
+          bind['grp' + i] = g
+        })
+        where.push('nome_grupo IN (' + nomes.join(',') + ')')
+      }
+      const subgrupos = lista(filters.subgrupos)
+      if (subgrupos.length > 0) {
+        const nomes = []
+        subgrupos.forEach((s, i) => {
+          nomes.push('{:sub' + i + '}')
+          bind['sub' + i] = s
+        })
+        where.push('nome_subgrupo IN (' + nomes.join(',') + ')')
+      }
+      const busca = String(filters.busca || '').trim()
+      if (busca) {
+        where.push(
+          "(UPPER(codigo_item) LIKE {:busca} OR UPPER(COALESCE(descricao_item,'')) LIKE {:busca})",
+        )
+        bind.busca = '%' + busca.toUpperCase() + '%'
+      }
+      const whereSql = where.length > 0 ? 'WHERE ' + where.join(' AND ') : ''
+
+      // Situação: escolha única, aplicada por ITEM (ver comentário no dashboard).
+      const situacao = String(filters.situacao || '').trim()
+      let condSituacao = ''
+      if (situacao === 'estoque') {
+        condSituacao = 'SUM(COALESCE(quantidade_estoque,0)) > 0'
+      } else if (situacao === 'transito') {
+        condSituacao = 'SUM(COALESCE(em_transito,0)) > 0'
+      } else if (situacao === 'aberto') {
+        condSituacao = 'SUM(COALESCE(pedido_venda,0)) > 0'
+      }
+
+      let fonte = 'estoque_sap '
+      if (condSituacao) {
+        fonte =
+          '(SELECT * FROM estoque_sap WHERE codigo_item IN ( ' +
+          '  SELECT codigo_item FROM estoque_sap ' +
+          whereSql +
+          '  GROUP BY codigo_item HAVING ' +
+          condSituacao +
+          ' )) '
+      }
+
+      const rows = arrayOf(
+        new DynamicModel({
+          codigo_item: '',
+          descricao_item: '',
+          nome_grupo: '',
+          nome_subgrupo: '',
+          custo_item: '',
+          qtd: '',
+          transito: '',
+          aberto: '',
+          real: '',
+          valor: '',
+        }),
+      )
+      $app
+        .db()
+        .newQuery(
+          'SELECT codigo_item, ' +
+            "       MAX(COALESCE(descricao_item,'')) AS descricao_item, " +
+            "       MAX(COALESCE(nome_grupo,'')) AS nome_grupo, " +
+            "       MAX(COALESCE(nome_subgrupo,'')) AS nome_subgrupo, " +
+            '       MAX(COALESCE(custo_item,0)) AS custo_item, ' +
+            '       SUM(COALESCE(quantidade_estoque,0)) AS qtd, ' +
+            '       SUM(COALESCE(em_transito,0)) AS transito, ' +
+            '       SUM(COALESCE(pedido_venda,0)) AS aberto, ' +
+            '       SUM(COALESCE(estoque_liquido,0)) AS real, ' +
+            '       SUM(COALESCE(quantidade_estoque,0) * COALESCE(custo_item,0)) AS valor ' +
+            'FROM ' +
+            fonte +
+            whereSql +
+            ' GROUP BY codigo_item ORDER BY valor DESC, codigo_item ASC LIMIT 6000',
+        )
+        .bind(bind)
+        .all(rows)
+
+      const itens = rows.map((r) => ({
+        codigo_item: String(r.codigo_item || ''),
+        descricao_item: String(r.descricao_item || ''),
+        nome_grupo: String(r.nome_grupo || ''),
+        nome_subgrupo: String(r.nome_subgrupo || ''),
+        custo_item: num(r.custo_item),
+        qtd: num(r.qtd),
+        transito: num(r.transito),
+        aberto: num(r.aberto),
+        real: num(r.real),
+        valor: num(r.valor),
+      }))
+
+      // Totais do recorte inteiro (para o rodapé e o total do CSV).
+      let totQtd = 0
+      let totValor = 0
+      itens.forEach((x) => {
+        totQtd += x.qtd
+        totValor += x.valor
+      })
+
+      return {
+        itens: itens,
+        totalItens: itens.length,
+        totais: { qtd: totQtd, valor: totValor },
+      }
+    })()
+
+    return e.json(200, R)
+  } catch (err) {
+    console.error('estoque-real/valor-imobilizado:', err)
+    return e.json(500, { error: 'Erro ao carregar o valor imobilizado.' })
+  }
+})
+
+// ---------------------------------------------------------------------------
 // POST /backend/v1/estoque-real/vendas-mes
 // Série mensal de vendas — sai de `vendas`, NÃO de `ultima_venda` (que é a data
 // da última venda DO ITEM, não uma série). Ver plano §8.

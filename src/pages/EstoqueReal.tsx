@@ -37,13 +37,17 @@ import {
   fetchEstoqueRealMatriz,
   fetchEstoqueRealDashboard,
   fetchEstoqueRealVendasMes,
+  fetchValorImobilizado,
   estoqueRealParaCSV,
+  valorImobilizadoParaCSV,
   type DepositoInfo,
   type EstoqueRealItem,
   type EstoqueRealFiltros,
   type EstoqueRealSituacao,
   type EstoqueRealMatrizResult,
   type EstoqueRealDashboardResult,
+  type ValorImobilizadoItem,
+  type ValorImobilizadoCampo,
 } from '@/services/estoqueReal'
 import { formatCurrency, formatNumber, formatDate, formatDateTime } from '@/lib/formatters'
 import { isAbortLikeError } from '@/lib/abort'
@@ -139,6 +143,15 @@ export default function EstoqueReal() {
   const [serieVendas, setSerieVendas] = useState<Array<{ mes: string; total: number }>>([])
   const [loadingVendas, setLoadingVendas] = useState(true)
 
+  // -------- relatório "Maior valor imobilizado" (lista completa) --------
+  // O dashboard só traz o top 20; o relatório pede a lista inteira do recorte,
+  // para ordenar e exportar sem o corte.
+  const [valorItens, setValorItens] = useState<ValorImobilizadoItem[]>([])
+  const [loadingValor, setLoadingValor] = useState(true)
+  const [valorOrdem, setValorOrdem] = useState<ValorImobilizadoCampo>('valor')
+  const [valorDir, setValorDir] = useState<'asc' | 'desc'>('desc')
+  const [valorTopN, setValorTopN] = useState<20 | 50 | 100 | 0>(20)
+
   const filtros = useMemo<EstoqueRealFiltros>(
     () => ({
       depositos: depositosSel,
@@ -228,14 +241,17 @@ export default function EstoqueReal() {
     const load = async () => {
       setLoadingDash(true)
       setLoadingVendas(true)
+      setLoadingValor(true)
       try {
-        const [d, v] = await Promise.all([
+        const [d, v, vi] = await Promise.all([
           fetchEstoqueRealDashboard({ filters: filtros, signal: ctrl.signal }),
           fetchEstoqueRealVendasMes({ filters: filtros, meses: 12, signal: ctrl.signal }),
+          fetchValorImobilizado({ filters: filtros, signal: ctrl.signal }),
         ])
         if (!cancelled) {
           setDash(d)
           setSerieVendas(v.serie || [])
+          setValorItens(vi.itens || [])
         }
       } catch (err) {
         if (!cancelled && !isAbortLikeError(err)) {
@@ -245,6 +261,7 @@ export default function EstoqueReal() {
         if (!cancelled) {
           setLoadingDash(false)
           setLoadingVendas(false)
+          setLoadingValor(false)
         }
       }
     }
@@ -318,6 +335,97 @@ export default function EstoqueReal() {
     document.body.removeChild(a)
     URL.revokeObjectURL(url)
   }, [matriz, depositosVisiveis, toast])
+
+  // -------- relatório: ordenação, corte e exportação --------
+  const ordenarValor = (campo: ValorImobilizadoCampo) => {
+    if (valorOrdem === campo) {
+      setValorDir((d) => (d === 'asc' ? 'desc' : 'asc'))
+    } else {
+      setValorOrdem(campo)
+      // Texto começa em A→Z; número começa do maior, que é o que interessa.
+      const textuais: ValorImobilizadoCampo[] = [
+        'codigo_item',
+        'descricao_item',
+        'nome_grupo',
+        'nome_subgrupo',
+      ]
+      setValorDir(textuais.indexOf(campo) >= 0 ? 'asc' : 'desc')
+    }
+  }
+
+  const valorOrdenado = useMemo(() => {
+    const arr = valorItens.slice()
+    const txt = (v: unknown) => String(v ?? '').toUpperCase()
+    const num = (v: unknown) => Number(v) || 0
+    const textuais: ValorImobilizadoCampo[] = [
+      'codigo_item',
+      'descricao_item',
+      'nome_grupo',
+      'nome_subgrupo',
+    ]
+    const ehTexto = textuais.indexOf(valorOrdem) >= 0
+    arr.sort((a, b) => {
+      let cmp = 0
+      if (ehTexto) {
+        cmp = txt(a[valorOrdem]).localeCompare(txt(b[valorOrdem]), 'pt-BR')
+      } else {
+        cmp = num(a[valorOrdem]) - num(b[valorOrdem])
+      }
+      if (cmp === 0) cmp = txt(a.codigo_item).localeCompare(txt(b.codigo_item), 'pt-BR')
+      return valorDir === 'asc' ? cmp : -cmp
+    })
+    return arr
+  }, [valorItens, valorOrdem, valorDir])
+
+  const valorExibido = useMemo(
+    () => (valorTopN === 0 ? valorOrdenado : valorOrdenado.slice(0, valorTopN)),
+    [valorOrdenado, valorTopN],
+  )
+
+  const totaisValor = useMemo(() => {
+    let qtd = 0
+    let transito = 0
+    let aberto = 0
+    let real = 0
+    let valor = 0
+    valorExibido.forEach((t) => {
+      qtd += t.qtd
+      transito += t.transito
+      aberto += t.aberto
+      real += t.real
+      valor += t.valor
+    })
+    return { qtd, transito, aberto, real, valor }
+  }, [valorExibido])
+
+  const IconeOrdemValor = ({ campo }: { campo: ValorImobilizadoCampo }) => {
+    if (valorOrdem !== campo) return <ArrowUpDown className="w-3 h-3 opacity-40" />
+    return valorDir === 'asc' ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />
+  }
+
+  const exportarValor = useCallback(() => {
+    // Exporta o recorte INTEIRO na ordenação atual, não só o que está na tela:
+    // o corte de 20/50/100 é conveniência de leitura, não limite do relatório.
+    if (valorOrdenado.length === 0) {
+      toast({ title: 'Nada para exportar', description: 'Ajuste os filtros e tente de novo.' })
+      return
+    }
+    const csv = valorImobilizadoParaCSV(valorOrdenado)
+    const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    const hoje = new Date().toISOString().slice(0, 10)
+    a.download = `maior-valor-imobilizado-${hoje}.csv`
+    document.body.appendChild(a)
+    a.click()
+    document.body.removeChild(a)
+    URL.revokeObjectURL(url)
+    toast({
+      title: 'Relatório exportado',
+      description: `${valorOrdenado.length} itens no arquivo.`,
+    })
+  }, [valorOrdenado, toast])
 
   const kpis = dash?.kpis
 
@@ -870,55 +978,226 @@ export default function EstoqueReal() {
         </CardContent>
       </Card>
 
-      {/* ---------------- top valor ---------------- */}
-      {dash && dash.topValor.length > 0 && (
-        <Card className="shadow-xs">
-          <CardHeader className="pb-2">
+      {/* ---------------- relatório: maior valor imobilizado ---------------- */}
+      <Card className="shadow-xs">
+        <CardHeader className="pb-2 flex-row items-start justify-between space-y-0 gap-3">
+          <div>
             <CardTitle className="text-sm flex items-center gap-2">
               <Wallet className="w-4 h-4 text-[#0B6E99]" />
               Maior valor imobilizado (custo × quantidade)
             </CardTitle>
             <CardDescription className="text-xs">
-              Onde está concentrado o dinheiro parado — prioridade de análise comercial.
+              Onde está concentrado o dinheiro parado. Clique em qualquer coluna para classificar.
+              {valorItens.length > 0 && ` ${formatNumber(valorItens.length)} itens no recorte.`}
             </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs">
-                <thead className="text-slate-500">
-                  <tr className="border-b border-slate-200">
-                    <th className="text-left p-1.5 font-semibold">Item</th>
-                    <th className="text-left p-1.5 font-semibold">Descrição</th>
-                    <th className="text-left p-1.5 font-semibold">Grupo</th>
-                    <th className="text-right p-1.5 font-semibold">Qtd</th>
-                    <th className="text-right p-1.5 font-semibold">Estoque Real</th>
-                    <th className="text-right p-1.5 font-semibold">Valor (custo)</th>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <select
+              value={valorTopN}
+              onChange={(e) => setValorTopN(Number(e.target.value) as 20 | 50 | 100 | 0)}
+              className="h-7 px-1 border border-slate-300 rounded text-xs bg-white"
+              title="Quantidade de linhas exibidas (a exportação leva o recorte inteiro)"
+            >
+              <option value={20}>20 linhas</option>
+              <option value={50}>50 linhas</option>
+              <option value={100}>100 linhas</option>
+              <option value={0}>Todas</option>
+            </select>
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7 text-xs gap-1.5"
+              onClick={exportarValor}
+              disabled={loadingValor || valorItens.length === 0}
+            >
+              <Download className="w-3.5 h-3.5" />
+              Exportar CSV
+            </Button>
+          </div>
+        </CardHeader>
+        <CardContent className="p-0">
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead className="text-slate-500 bg-slate-100">
+                <tr>
+                  <th
+                    className="text-left p-2 font-semibold cursor-pointer whitespace-nowrap select-none"
+                    onClick={() => ordenarValor('codigo_item')}
+                    title="Classificar por código"
+                  >
+                    <span className="inline-flex items-center gap-1">
+                      Item <IconeOrdemValor campo="codigo_item" />
+                    </span>
+                  </th>
+                  <th
+                    className="text-left p-2 font-semibold cursor-pointer min-w-[240px] select-none"
+                    onClick={() => ordenarValor('descricao_item')}
+                    title="Classificar por descrição"
+                  >
+                    <span className="inline-flex items-center gap-1">
+                      Descrição <IconeOrdemValor campo="descricao_item" />
+                    </span>
+                  </th>
+                  <th
+                    className="text-left p-2 font-semibold cursor-pointer whitespace-nowrap select-none"
+                    onClick={() => ordenarValor('nome_grupo')}
+                    title="Classificar por grupo"
+                  >
+                    <span className="inline-flex items-center gap-1">
+                      Grupo <IconeOrdemValor campo="nome_grupo" />
+                    </span>
+                  </th>
+                  <th
+                    className="text-left p-2 font-semibold cursor-pointer whitespace-nowrap select-none"
+                    onClick={() => ordenarValor('nome_subgrupo')}
+                    title="Classificar por subgrupo"
+                  >
+                    <span className="inline-flex items-center gap-1">
+                      Subgrupo <IconeOrdemValor campo="nome_subgrupo" />
+                    </span>
+                  </th>
+                  <th
+                    className="text-right p-2 font-semibold cursor-pointer whitespace-nowrap select-none"
+                    onClick={() => ordenarValor('custo_item')}
+                    title="Classificar por custo unitário"
+                  >
+                    <span className="inline-flex items-center gap-1 justify-end">
+                      Custo Unit. <IconeOrdemValor campo="custo_item" />
+                    </span>
+                  </th>
+                  <th
+                    className="text-right p-2 font-semibold cursor-pointer whitespace-nowrap select-none"
+                    onClick={() => ordenarValor('qtd')}
+                    title="Classificar por quantidade em estoque"
+                  >
+                    <span className="inline-flex items-center gap-1 justify-end">
+                      Qtd <IconeOrdemValor campo="qtd" />
+                    </span>
+                  </th>
+                  <th
+                    className="text-right p-2 font-semibold cursor-pointer whitespace-nowrap select-none"
+                    onClick={() => ordenarValor('transito')}
+                    title="Classificar por estoque em trânsito"
+                  >
+                    <span className="inline-flex items-center gap-1 justify-end">
+                      Trânsito <IconeOrdemValor campo="transito" />
+                    </span>
+                  </th>
+                  <th
+                    className="text-right p-2 font-semibold cursor-pointer whitespace-nowrap select-none"
+                    onClick={() => ordenarValor('aberto')}
+                    title="Classificar por pedidos em aberto"
+                  >
+                    <span className="inline-flex items-center gap-1 justify-end">
+                      Pedidos <IconeOrdemValor campo="aberto" />
+                    </span>
+                  </th>
+                  <th
+                    className="text-right p-2 font-semibold cursor-pointer whitespace-nowrap select-none"
+                    onClick={() => ordenarValor('real')}
+                    title="Classificar por estoque real"
+                  >
+                    <span className="inline-flex items-center gap-1 justify-end">
+                      Estoque Real <IconeOrdemValor campo="real" />
+                    </span>
+                  </th>
+                  <th
+                    className="text-right p-2 font-bold text-[#0B6E99] cursor-pointer whitespace-nowrap select-none bg-blue-50"
+                    onClick={() => ordenarValor('valor')}
+                    title="Classificar por valor imobilizado"
+                  >
+                    <span className="inline-flex items-center gap-1 justify-end">
+                      Valor (custo) <IconeOrdemValor campo="valor" />
+                    </span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {loadingValor ? (
+                  <tr>
+                    <td colSpan={10} className="p-8 text-center text-slate-400">
+                      <RefreshCw className="w-5 h-5 animate-spin mx-auto mb-2" />
+                      Carregando o relatório…
+                    </td>
                   </tr>
-                </thead>
-                <tbody>
-                  {dash.topValor.map((t, i) => (
-                    <tr
-                      key={t.codigo_item + i}
-                      className="border-b border-slate-100 hover:bg-slate-50"
-                    >
-                      <td className="p-1.5 font-mono">{t.codigo_item}</td>
-                      <td className="p-1.5 truncate max-w-[320px]">{t.descricao_item}</td>
+                ) : valorExibido.length === 0 ? (
+                  <tr>
+                    <td colSpan={10} className="p-8 text-center text-slate-400">
+                      Nenhum item com valor de estoque no recorte atual.
+                    </td>
+                  </tr>
+                ) : (
+                  valorExibido.map((t) => (
+                    <tr key={t.codigo_item} className="border-b border-slate-100 hover:bg-slate-50">
+                      <td className="p-1.5 font-mono whitespace-nowrap">{t.codigo_item}</td>
                       <td className="p-1.5">
-                        <Badge variant="outline" className="text-[10px]">
+                        <div className="truncate max-w-[340px]" title={t.descricao_item}>
+                          {t.descricao_item}
+                        </div>
+                      </td>
+                      <td className="p-1.5">
+                        <Badge variant="outline" className="text-[10px] whitespace-nowrap">
                           {t.nome_grupo || '—'}
                         </Badge>
                       </td>
-                      <td className="p-1.5 text-right">{formatNumber(t.qtd)}</td>
-                      <td className="p-1.5 text-right">{formatNumber(t.real)}</td>
-                      <td className="p-1.5 text-right font-semibold">{formatCurrency(t.valor)}</td>
+                      <td className="p-1.5 text-[11px] text-slate-500 whitespace-nowrap">
+                        {t.nome_subgrupo || '—'}
+                      </td>
+                      <td className="p-1.5 text-right tabular-nums whitespace-nowrap">
+                        {formatCurrency(t.custo_item)}
+                      </td>
+                      <td className="p-1.5 text-right tabular-nums">{formatNumber(t.qtd)}</td>
+                      <td className="p-1.5 text-right tabular-nums text-amber-700">
+                        {formatNumber(t.transito)}
+                      </td>
+                      <td className="p-1.5 text-right tabular-nums text-slate-600">
+                        {formatNumber(t.aberto)}
+                      </td>
+                      <td
+                        className={cn(
+                          'p-1.5 text-right tabular-nums',
+                          t.real < 0 && 'text-red-600 font-semibold',
+                        )}
+                      >
+                        {formatNumber(t.real)}
+                      </td>
+                      <td className="p-1.5 text-right font-semibold tabular-nums bg-blue-50/40">
+                        {formatCurrency(t.valor)}
+                      </td>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </CardContent>
-        </Card>
-      )}
+                  ))
+                )}
+              </tbody>
+              {!loadingValor && valorExibido.length > 0 && (
+                <tfoot>
+                  <tr className="bg-slate-100 font-bold text-slate-700">
+                    <td className="p-2" colSpan={4}>
+                      TOTAL{' '}
+                      <span className="font-normal text-slate-500">
+                        ({valorExibido.length} de {valorItens.length} itens)
+                      </span>
+                    </td>
+                    <td className="p-2 text-right">—</td>
+                    <td className="p-2 text-right tabular-nums">{formatNumber(totaisValor.qtd)}</td>
+                    <td className="p-2 text-right tabular-nums">
+                      {formatNumber(totaisValor.transito)}
+                    </td>
+                    <td className="p-2 text-right tabular-nums">
+                      {formatNumber(totaisValor.aberto)}
+                    </td>
+                    <td className="p-2 text-right tabular-nums">
+                      {formatNumber(totaisValor.real)}
+                    </td>
+                    <td className="p-2 text-right tabular-nums bg-blue-50">
+                      {formatCurrency(totaisValor.valor)}
+                    </td>
+                  </tr>
+                </tfoot>
+              )}
+            </table>
+          </div>
+        </CardContent>
+      </Card>
     </div>
   )
 }
