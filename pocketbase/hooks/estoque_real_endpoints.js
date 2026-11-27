@@ -158,27 +158,19 @@ routerAdd('POST', '/backend/v1/estoque-real/matriz', (e) => {
 
       const whereSql = where.length > 0 ? 'WHERE ' + where.join(' AND ') : ''
 
-      // ---- Filtro de SITUAÇÃO ("mostrar apenas itens com ...") ----
+      // ---- Filtro de SITUAÇÃO (escolha ÚNICA: Todos | físico | trânsito | pedidos) ----
       // Tem de ser aplicado no nível do ITEM (HAVING sobre o total), nunca na
       // linha do depósito: um item pode ter físico em Cotia e trânsito em
       // Itajaí, e filtrar linha a linha zeraria o outro indicador no Total.
-      // Semântica: OU entre as situações marcadas. Nenhuma marcada = sem filtro.
-      const situacoes = lista(filters.situacoes)
+      // Vazio = Todos (sem filtro).
+      const situacao = String(filters.situacao || '').trim()
       let havingSql = ''
-      if (situacoes.length > 0) {
-        const conds = []
-        if (situacoes.indexOf('estoque') >= 0) {
-          conds.push('SUM(COALESCE(quantidade_estoque,0)) > 0')
-        }
-        if (situacoes.indexOf('transito') >= 0) {
-          conds.push('SUM(COALESCE(em_transito,0)) > 0')
-        }
-        if (situacoes.indexOf('aberto') >= 0) {
-          conds.push('SUM(COALESCE(pedido_venda,0)) > 0')
-        }
-        if (conds.length > 0) {
-          havingSql = ' HAVING (' + conds.join(' OR ') + ')'
-        }
+      if (situacao === 'estoque') {
+        havingSql = ' HAVING SUM(COALESCE(quantidade_estoque,0)) > 0'
+      } else if (situacao === 'transito') {
+        havingSql = ' HAVING SUM(COALESCE(em_transito,0)) > 0'
+      } else if (situacao === 'aberto') {
+        havingSql = ' HAVING SUM(COALESCE(pedido_venda,0)) > 0'
       }
 
       // ---- paginação e ordenação ----
@@ -456,37 +448,33 @@ routerAdd('POST', '/backend/v1/estoque-real/dashboard', (e) => {
       }
       const whereSql = where.length > 0 ? 'WHERE ' + where.join(' AND ') : ''
 
-      // ---- Filtro de SITUAÇÃO ("mostrar apenas itens com ...") ----
+      // ---- Filtro de SITUAÇÃO (escolha ÚNICA: Todos | físico | trânsito | pedidos) ----
       // Aplicado no nível do ITEM, não da linha do depósito: um item pode ter
       // físico em Cotia e trânsito em Itajaí, e filtrar linha a linha zeraria
-      // o outro indicador no total. `fonte` é a subconsulta que usamos em todas
-      // as agregações deste endpoint (KPIs, por depósito, por grupo, top, negativos)
-      // para que todas respeitem exatamente o mesmo recorte.
-      const situacoes = lista(filters.situacoes)
+      // o outro indicador no total. `fonte` é a subconsulta que usamos em TODAS
+      // as agregações deste endpoint (KPIs, por depósito, por grupo, top,
+      // negativos), para que todas respeitem exatamente o mesmo recorte.
+      const situacao = String(filters.situacao || '').trim()
+      let condSituacao = ''
+      if (situacao === 'estoque') {
+        condSituacao = 'SUM(COALESCE(quantidade_estoque,0)) > 0'
+      } else if (situacao === 'transito') {
+        condSituacao = 'SUM(COALESCE(em_transito,0)) > 0'
+      } else if (situacao === 'aberto') {
+        condSituacao = 'SUM(COALESCE(pedido_venda,0)) > 0'
+      }
+
       let fonte = 'estoque_sap '
-      if (situacoes.length > 0) {
-        const conds = []
-        if (situacoes.indexOf('estoque') >= 0) {
-          conds.push('SUM(COALESCE(quantidade_estoque,0)) > 0')
-        }
-        if (situacoes.indexOf('transito') >= 0) {
-          conds.push('SUM(COALESCE(em_transito,0)) > 0')
-        }
-        if (situacoes.indexOf('aberto') >= 0) {
-          conds.push('SUM(COALESCE(pedido_venda,0)) > 0')
-        }
-        if (conds.length > 0) {
-          // Subconsulta: devolve as LINHAS (item × depósito) apenas dos itens
-          // que passam no critério, preservando os valores por depósito.
-          fonte =
-            '(SELECT * FROM estoque_sap WHERE codigo_item IN ( ' +
-            '  SELECT codigo_item FROM estoque_sap ' +
-            whereSql +
-            '  GROUP BY codigo_item HAVING (' +
-            conds.join(' OR ') +
-            ') ' +
-            ')) '
-        }
+      if (condSituacao) {
+        // Subconsulta: devolve as LINHAS (item × depósito) apenas dos itens
+        // que passam no critério, preservando os valores por depósito.
+        fonte =
+          '(SELECT * FROM estoque_sap WHERE codigo_item IN ( ' +
+          '  SELECT codigo_item FROM estoque_sap ' +
+          whereSql +
+          '  GROUP BY codigo_item HAVING ' +
+          condSituacao +
+          ' )) '
       }
 
       // ⚠ ARMADILHA DO GOJA: em DynamicModel, campo numérico inicializado com

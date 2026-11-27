@@ -79,16 +79,17 @@ const INDICADORES = [
 ] as const
 
 /**
- * Controle "Mostrar apenas itens com…". É critério de SELEÇÃO do item, não de
- * exibição: marcar "Em trânsito" lista os itens que têm trânsito, e a linha
- * continua mostrando os quatro valores deles. Combinam por OU.
- * Um item só entra se tiver o indicador > 0 (o valor negativo de um depósito
- * não exclui o que o item tem em outro).
+ * Controle "Mostrar apenas itens com…" — ESCOLHA ÚNICA, no mesmo padrão visual
+ * da linha de Depósito (Todos + uma opção por vez).
+ * É critério de SELEÇÃO do item, não de exibição: escolher "Em trânsito" lista
+ * os itens que têm trânsito, e a linha continua mostrando os quatro valores
+ * deles. Um item só entra se o indicador for > 0 (o valor negativo de um
+ * depósito não exclui o que o item tem em outro).
  */
 const SITUACOES = [
-  { chave: 'estoque', rotulo: 'Com estoque físico', curto: 'Físico', cor: ROLAND_BLUE },
-  { chave: 'transito', rotulo: 'Em trânsito', curto: 'Trânsito', cor: AMBER_ACCENT },
-  { chave: 'aberto', rotulo: 'Com pedidos em aberto', curto: 'Pedidos', cor: SLATE_MUTED },
+  { chave: 'estoque', rotulo: 'Com Estoque Físico', cor: ROLAND_BLUE },
+  { chave: 'transito', rotulo: 'Em Trânsito', cor: AMBER_ACCENT },
+  { chave: 'aberto', rotulo: 'Com Pedidos em Aberto', cor: SLATE_MUTED },
 ] as const
 
 type ChaveIndicador = (typeof INDICADORES)[number]['chave']
@@ -118,8 +119,8 @@ export default function EstoqueReal() {
   const [subgrupoSel, setSubgrupoSel] = useState('')
   const [busca, setBusca] = useState('')
   const [buscaAplicada, setBuscaAplicada] = useState('')
-  // Situação: vazio = todos os itens. Marcadores combinam por OU.
-  const [situacoes, setSituacoes] = useState<EstoqueRealSituacao[]>([])
+  // Situação: escolha única. '' = Todos.
+  const [situacao, setSituacao] = useState<EstoqueRealSituacao>('')
 
   // -------- matriz --------
   const [matriz, setMatriz] = useState<EstoqueRealMatrizResult | null>(null)
@@ -144,9 +145,9 @@ export default function EstoqueReal() {
       grupos: grupoSel ? [grupoSel] : [],
       subgrupos: subgrupoSel ? [subgrupoSel] : [],
       busca: buscaAplicada,
-      situacoes,
+      situacao,
     }),
-    [depositosSel, grupoSel, subgrupoSel, buscaAplicada, situacoes],
+    [depositosSel, grupoSel, subgrupoSel, buscaAplicada, situacao],
   )
 
   // -------- carga das opções --------
@@ -274,15 +275,8 @@ export default function EstoqueReal() {
     setSubgrupoSel('')
     setBusca('')
     setBuscaAplicada('')
-    setSituacoes([])
+    setSituacao('')
     setPagina(1)
-  }
-
-  const alternarSituacao = (chave: EstoqueRealSituacao) => {
-    setPagina(1)
-    setSituacoes((prev) =>
-      prev.indexOf(chave) >= 0 ? prev.filter((s) => s !== chave) : prev.concat([chave]),
-    )
   }
 
   const alternarDeposito = (codigo: string) => {
@@ -423,76 +417,42 @@ export default function EstoqueReal() {
       {/* ---------------- filtros ---------------- */}
       <Card className="shadow-xs">
         <CardContent className="p-3 space-y-3">
-          {/* ---- Mostrar apenas itens com… ---- */}
-          <div className="flex flex-wrap items-center gap-2 pb-2 border-b border-slate-200">
-            <span className="text-xs font-semibold text-slate-600">Mostrar apenas itens:</span>
+          {/* ---- Situação do item: escolha única, no mesmo padrão da linha de Depósito ---- */}
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-semibold text-slate-600">Situação:</span>
             <button
               type="button"
               onClick={() => {
-                setSituacoes([])
+                setSituacao('')
                 setPagina(1)
               }}
               className={cn(
                 'px-2.5 py-1 rounded-full text-xs font-medium border transition-colors',
-                situacoes.length === 0
+                situacao === ''
                   ? 'bg-[#0B6E99] text-white border-[#0B6E99]'
                   : 'bg-white text-slate-600 border-slate-300 hover:border-[#0B6E99]',
               )}
             >
               Todos
             </button>
-            {SITUACOES.map((s) => {
-              const ativo = situacoes.indexOf(s.chave) >= 0
-              return (
-                <button
-                  key={s.chave}
-                  type="button"
-                  onClick={() => alternarSituacao(s.chave)}
-                  className={cn(
-                    'px-2.5 py-1 rounded-full text-xs font-medium border transition-colors inline-flex items-center gap-1.5',
-                    ativo
-                      ? 'bg-[#0B6E99] text-white border-[#0B6E99]'
-                      : 'bg-white text-slate-600 border-slate-300 hover:border-[#0B6E99]',
-                  )}
-                  title={s.rotulo}
-                >
-                  <span
-                    className="w-1.5 h-1.5 rounded-full"
-                    style={{ backgroundColor: ativo ? '#FFFFFF' : s.cor }}
-                  />
-                  {s.rotulo}
-                </button>
-              )
-            })}
-            <div className="flex items-center gap-1.5">
+            {SITUACOES.map((s) => (
               <button
+                key={s.chave}
                 type="button"
                 onClick={() => {
-                  setSituacoes(['estoque', 'transito'])
+                  setSituacao(s.chave)
                   setPagina(1)
                 }}
-                className="px-2 py-1 rounded text-[11px] font-medium text-[#0B6E99] hover:bg-blue-50 border border-transparent hover:border-blue-200"
-                title="Físico + em trânsito (o que existe para vender agora)"
+                className={cn(
+                  'px-2.5 py-1 rounded-full text-xs font-medium border transition-colors',
+                  situacao === s.chave
+                    ? 'bg-[#0B6E99] text-white border-[#0B6E99]'
+                    : 'bg-white text-slate-600 border-slate-300 hover:border-[#0B6E99]',
+                )}
               >
-                Físico + trânsito
+                {s.rotulo}
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setSituacoes(['estoque', 'transito', 'aberto'])
-                  setPagina(1)
-                }}
-                className="px-2 py-1 rounded text-[11px] font-medium text-[#0B6E99] hover:bg-blue-50 border border-transparent hover:border-blue-200"
-                title="Todo item com qualquer movimentação"
-              >
-                Tudo com movimentação
-              </button>
-            </div>
-            {situacoes.length > 0 && (
-              <Badge variant="outline" className="text-[10px] text-slate-500">
-                {situacoes.length > 1 ? 'qualquer um dos marcados' : 'somente o marcado'}
-              </Badge>
-            )}
+            ))}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -811,9 +771,9 @@ export default function EstoqueReal() {
                       className="p-8 text-center text-slate-400"
                     >
                       <div>Nenhum item encontrado com os filtros atuais.</div>
-                      {situacoes.length > 0 && (
+                      {situacao !== '' && (
                         <div className="text-[11px] mt-1">
-                          O filtro “mostrar apenas itens” está ativo — clique em{' '}
+                          O filtro de <strong>Situação</strong> está ativo — escolha{' '}
                           <strong>Todos</strong> para ampliar a lista.
                         </div>
                       )}
