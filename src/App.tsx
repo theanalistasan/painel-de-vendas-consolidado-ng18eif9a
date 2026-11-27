@@ -11,6 +11,7 @@ import FiltrosGlobais from './pages/FiltrosGlobais'
 import JpClassPage from './pages/JpClassPage'
 import PedidosAbertos from './pages/PedidosAbertos'
 import EstoqueFaltante from './pages/EstoqueFaltante'
+import EstoqueReal from './pages/EstoqueReal'
 import Canais from './pages/Canais'
 import Importar from './pages/Importar'
 import Admin from './pages/Admin'
@@ -40,6 +41,7 @@ const App = () => (
             <Route path="/vendas" element={<Navigate to="/dashboard/geral" replace />} />
             <Route path="/pedidos-abertos" element={<PedidosAbertos />} />
             <Route path="/estoque-faltante" element={<EstoqueFaltante />} />
+            <Route path="/estoque-real" element={<EstoqueReal />} />
             {/* Módulo de Manutenção de Canais aberto a todos os perfis autenticados */}
             <Route path="/canais" element={<Canais />} />
             {/* Rotas protegidas por senha de administrador (AdminGuard) */}

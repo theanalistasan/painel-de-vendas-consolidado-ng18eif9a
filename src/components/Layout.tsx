@@ -21,6 +21,7 @@ import {
   ClipboardList,
   AlertTriangle,
   SlidersHorizontal,
+  Boxes,
 } from 'lucide-react'
 import { useAuth } from '@/context/AuthContext'
 import { Button } from '@/components/ui/button'
@@ -51,6 +52,7 @@ export default function Layout() {
 
   const isPedidosAbertosActive = location.pathname === '/pedidos-abertos'
   const isEstoqueFaltanteActive = location.pathname === '/estoque-faltante'
+  const isEstoqueRealActive = location.pathname === '/estoque-real'
   const isCanaisPageActive = location.pathname === '/canais'
   const isFiltrosGlobaisActive = location.pathname === '/dashboard/filtros'
 
@@ -192,6 +194,8 @@ export default function Layout() {
         return 'Relatório de Pedidos em Aberto (SAP)'
       case '/estoque-faltante':
         return 'Estoque Faltante & MRP (SAP)'
+      case '/estoque-real':
+        return 'Estoque Real (SAP)'
       case '/canais':
         return 'Manutenção de Canais'
       case '/importar':
@@ -451,6 +455,27 @@ export default function Layout() {
                 )}
               />
               {!sidebarCollapsed && <span className="truncate">Estoque Faltante</span>}
+            </NavLink>
+          </div>
+          <div className="space-y-1">
+            <NavLink
+              to="/estoque-real"
+              title={sidebarCollapsed ? 'Estoque Real' : undefined}
+              className={cn(
+                'flex items-center rounded-full text-sm font-medium transition-all duration-200',
+                sidebarCollapsed ? 'justify-center w-10 h-10 mx-auto px-0' : 'gap-3 px-3.5 py-2.5',
+                isEstoqueRealActive
+                  ? 'bg-[#0B6E99] text-white shadow-sm font-bold'
+                  : 'text-slate-400 hover:text-white hover:bg-slate-800/80',
+              )}
+            >
+              <Boxes
+                className={cn(
+                  'w-4 h-4 shrink-0',
+                  isEstoqueRealActive ? 'text-white' : 'text-slate-400',
+                )}
+              />
+              {!sidebarCollapsed && <span className="truncate">Estoque Real</span>}
             </NavLink>
           </div>
 
@@ -745,6 +770,21 @@ export default function Layout() {
                 >
                   <AlertTriangle className="w-4 h-4" />
                   <span>Estoque Faltante</span>
+                </NavLink>
+              </div>
+              <div className="space-y-1">
+                <NavLink
+                  to="/estoque-real"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className={cn(
+                    'flex items-center gap-3 px-3.5 py-2.5 rounded-full text-sm font-medium transition-all',
+                    isEstoqueRealActive
+                      ? 'bg-[#0B6E99] text-white font-bold'
+                      : 'text-slate-400 hover:text-white hover:bg-slate-800',
+                  )}
+                >
+                  <Boxes className="w-4 h-4" />
+                  <span>Estoque Real</span>
                 </NavLink>
               </div>
 
