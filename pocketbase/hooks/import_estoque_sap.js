@@ -240,6 +240,17 @@ routerAdd(
       'disponivel',
     ]
 
+    // ATENÇÃO (2026-11-27): a planilha "Estoque Real" do SAP usa nomes de coluna
+    // DIFERENTES dos que o cabeçalho desta lista pressupunha. Conferido nos 15
+    // cabeçalhos reais do arquivo "Estoque Real - Nov26":
+    //   coluna 10 "Em Estoque"   -> estoque físico
+    //   coluna 11 "Pedido"       -> estoque EM TRÂNSITO   (não é pedido de venda!)
+    //   coluna 12 "Confirmado"   -> PEDIDOS DE VENDA EM ABERTO
+    //   coluna 13 "Estoque Real" -> valor final, JÁ CALCULADO PELA PLANILHA
+    // Antes deste patch, `em_transito` e `pedido_venda` ficavam 0 em 100% das
+    // linhas (as colunas não estavam em nenhuma lista) e `estoque_liquido` caía
+    // no fallback de subtração, ficando idêntico a `quantidade_estoque` nas
+    // 2.793 linhas. Ou seja: três campos errados, todos em silêncio.
     const TRANSITO_KEYS = [
       'em transito',
       'transito',
@@ -249,8 +260,14 @@ routerAdd(
       'quantidade transito',
       'onorder',
       'pedido de compra',
+      // "Pedido" da planilha Estoque Real = estoque em trânsito (Silvio, 27/11).
+      'pedido',
+      'estoque em transito',
     ]
 
+    // NÃO colocar 'pedido' aqui: na planilha, "Pedido" é TRÂNSITO, e este campo é
+    // o pedido de venda em aberto (coluna "Confirmado"). Trocar os dois inverte
+    // trânsito e carteira sem estourar erro nenhum.
     const PEDIDO_VENDA_KEYS = [
       'pedido venda',
       'pedido de venda',
@@ -261,14 +278,23 @@ routerAdd(
       'reservado',
       'empenhado',
       'qtd comprometida',
+      // "Confirmado" da planilha Estoque Real = pedido de venda em aberto.
+      'confirmado',
+      'pedido confirmado',
     ]
 
+    // "Estoque Real" é a coluna da planilha que já traz o número final. O Silvio
+    // definiu (27/11) que NÃO existe fórmula: a tela exibe o que a planilha traz.
+    // Portanto este campo é LIDO, nunca calculado. O fallback de subtração foi
+    // removido mais abaixo — ver o comentário no bloco de cálculo.
     const ESTOQUE_LIQUIDO_KEYS = [
       'estoque liquido',
       'saldo liquido',
       'qtd liquida',
       'disponivel liquido',
       'onhand available',
+      'estoque real',
+      'saldo real',
     ]
 
     const CUSTO_ITEM_KEYS = [
@@ -387,11 +413,23 @@ routerAdd(
       const qtdEstoque = parseNumber(getRowVal(normRow, ESTOQUE_KEYS))
       const emTransito = parseNumber(getRowVal(normRow, TRANSITO_KEYS))
       const pedidoVenda = parseNumber(getRowVal(normRow, PEDIDO_VENDA_KEYS))
-      let estoqueLiquido = parseNumber(getRowVal(normRow, ESTOQUE_LIQUIDO_KEYS))
-      // Se Estoque Líquido não veio explicitamente mas temos Em Estoque e Pedido Venda,
-      // calcula o valor sugerido caso não informado
-      if (!getRowVal(normRow, ESTOQUE_LIQUIDO_KEYS) && (qtdEstoque !== 0 || pedidoVenda !== 0)) {
-        estoqueLiquido = qtdEstoque - pedidoVenda
+      // "Estoque Real" é LIDO da planilha, nunca calculado (regra do Silvio, 27/11:
+      // "não tem cálculo, é apenas demonstração do que existe").
+      //
+      // O fallback antigo `quantidade_estoque - pedido_venda` foi REMOVIDO: ele
+      // era a razão de `estoque_liquido` ser idêntico a `quantidade_estoque` nas
+      // 2.793 linhas (com `pedido_venda` zerado, a subtração não subtraía nada).
+      // Um número plausível e errado é pior que um campo vazio: sem a coluna na
+      // planilha, o campo fica null (a tela mostra "—") e o import registra o
+      // contador `estoque_liquido_sem_fonte` no resumo.
+      const rawEstoqueLiquido = getRowVal(normRow, ESTOQUE_LIQUIDO_KEYS)
+      let estoqueLiquido = parseNumber(rawEstoqueLiquido)
+      if (
+        rawEstoqueLiquido === undefined ||
+        rawEstoqueLiquido === null ||
+        rawEstoqueLiquido === ''
+      ) {
+        estoqueLiquido = null
       }
 
       const custoItem = parseNumber(getRowVal(normRow, CUSTO_ITEM_KEYS))
