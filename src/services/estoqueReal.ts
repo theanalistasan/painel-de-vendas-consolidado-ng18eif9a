@@ -155,6 +155,8 @@ export interface ValorImobilizadoItem {
 export interface ValorImobilizadoResult {
   itens: ValorImobilizadoItem[]
   totalItens: number
+  /** true quando o servidor cortou a lista pelo `limite` pedido. */
+  truncado?: boolean
   totais: { qtd: number; valor: number }
 }
 
@@ -238,14 +240,19 @@ export async function fetchEstoqueRealDashboard(params?: {
   )
 }
 
+/**
+ * @param limite 0/omitido = lista completa. Com N, o servidor devolve os N
+ * maiores por valor (payload pequeno). A tela usa N; a exportação usa completo.
+ */
 export async function fetchValorImobilizado(params?: {
   filters?: EstoqueRealFiltros
+  limite?: number
   signal?: AbortSignal
 }): Promise<ValorImobilizadoResult> {
   return withAuthRetry(() =>
     pb.send<ValorImobilizadoResult>('/backend/v1/estoque-real/valor-imobilizado', {
       method: 'POST',
-      body: { filters: params?.filters || {} },
+      body: { filters: params?.filters || {}, limite: params?.limite || 0 },
       signal: params?.signal,
     }),
   )

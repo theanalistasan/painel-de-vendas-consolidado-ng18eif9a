@@ -148,6 +148,14 @@ export default function EstoqueReal() {
   // para ordenar e exportar sem o corte.
   const [valorItens, setValorItens] = useState<ValorImobilizadoItem[]>([])
   const [loadingValor, setLoadingValor] = useState(true)
+  // Total de itens do recorte e somatórios do recorte INTEIRO (vêm do servidor,
+  // não da lista curta que a tela exibe).
+  const [valorTotal, setValorTotal] = useState(0)
+  const [valorTotais, setValorTotais] = useState<{ qtd: number; valor: number }>({
+    qtd: 0,
+    valor: 0,
+  })
+  const [exportando, setExportando] = useState(false)
   const [valorOrdem, setValorOrdem] = useState<ValorImobilizadoCampo>('valor')
   const [valorDir, setValorDir] = useState<'asc' | 'desc'>('desc')
   const [valorTopN, setValorTopN] = useState<20 | 50 | 100 | 0>(20)
@@ -277,11 +285,20 @@ export default function EstoqueReal() {
       }
       if (cancelled) return
 
-      // 3) Relatório de valor imobilizado — a mais pesada das três; por último
-      // justamente para não atrasar as outras duas.
+      // 3) Relatório de valor imobilizado — pede só o que a tela mostra
+      // (valorTopN linhas, no máximo 200). A lista completa só é buscada na
+      // exportação: trazer 2.793 itens eram 550 KB de JSON a cada filtro.
       try {
-        const vi = await fetchValorImobilizado({ filters: filtros, signal: ctrl.signal })
-        if (!cancelled) setValorItens(vi.itens || [])
+        const vi = await fetchValorImobilizado({
+          filters: filtros,
+          limite: valorTopN === 0 ? 200 : valorTopN,
+          signal: ctrl.signal,
+        })
+        if (!cancelled) {
+          setValorItens(vi.itens || [])
+          setValorTotal(vi.totalItens || 0)
+          setValorTotais(vi.totais || { qtd: 0, valor: 0 })
+        }
       } catch (err) {
         if (!cancelled && !isAbortLikeError(err)) {
           console.error('estoque-real valor-imobilizado:', err)
@@ -295,7 +312,7 @@ export default function EstoqueReal() {
       cancelled = true
       ctrl.abort()
     }
-  }, [filtros])
+  }, [filtros, valorTopN])
 
   const depositosVisiveis = useMemo<DepositoInfo[]>(() => {
     if (!matriz?.depositos?.length) return opcoes.depositos
@@ -407,50 +424,84 @@ export default function EstoqueReal() {
     [valorOrdenado, valorTopN],
   )
 
-  const totaisValor = useMemo(() => {
-    let qtd = 0
-    let transito = 0
-    let aberto = 0
-    let real = 0
-    let valor = 0
-    valorExibido.forEach((t) => {
-      qtd += t.qtd
-      transito += t.transito
-      aberto += t.aberto
-      real += t.real
-      valor += t.valor
-    })
-    return { qtd, transito, aberto, real, valor }
-  }, [valorExibido])
+  // Totais do recorte INTEIRO (vêm do servidor). Somar só as linhas visíveis
+  // daria um total falso quando a tela mostra 20 de 2.793.
+  const totaisValor = useMemo(
+    () => ({
+      qtd: valorTotais.qtd,
+      valor: valorTotais.valor,
+    }),
+    [valorTotais],
+  )
 
   const IconeOrdemValor = ({ campo }: { campo: ValorImobilizadoCampo }) => {
     if (valorOrdem !== campo) return <ArrowUpDown className="w-3 h-3 opacity-40" />
     return valorDir === 'asc' ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />
   }
 
-  const exportarValor = useCallback(() => {
-    // Exporta o recorte INTEIRO na ordenação atual, não só o que está na tela:
-    // o corte de 20/50/100 é conveniência de leitura, não limite do relatório.
-    if (valorOrdenado.length === 0) {
+  const exportarValor = useCallback(async () => {
+    // Exporta o recorte INTEIRO, não só o que está na tela: o corte de
+    // 20/50/100 é conveniência de leitura, não limite do relatório. Como a tela
+    // agora recebe apenas a lista curta, o completo é buscado aqui.
+    if (valorTotal === 0) {
       toast({ title: 'Nada para exportar', description: 'Ajuste os filtros e tente de novo.' })
       return
     }
-    const csv = valorImobilizadoParaCSV(valorOrdenado)
-    const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    const hoje = new Date().toISOString().slice(0, 10)
-    a.download = `maior-valor-imobilizado-${hoje}.csv`
-    document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
-    URL.revokeObjectURL(url)
-    toast({
-      title: 'Relatório exportado',
-      description: `${valorOrdenado.length} itens no arquivo.`,
-    })
-  }, [valorOrdenado, toast])
+    setExportando(true)
+    try {
+      const completo = await fetchValorImobilizado({ filters: filtros, limite: 0 })
+      const itens = completo.itens || []
+      if (itens.length === 0) {
+        toast({ title: 'Nada para exportar', description: 'Ajuste os filtros e tente de novo.' })
+        return
+      }
+      // Reordena no cliente com a mesma regra da tela.
+      const textuais: ValorImobilizadoCampo[] = [
+        'codigo_item',
+        'descricao_item',
+        'nome_grupo',
+        'nome_subgrupo',
+      ]
+      const txt = (v: unknown) => String(v ?? '').toUpperCase()
+      const num = (v: unknown) => Number(v) || 0
+      const ehTexto = textuais.indexOf(valorOrdem) >= 0
+      const ordenado = itens.slice().sort((a, b) => {
+        const cmp = ehTexto
+          ? txt(a[valorOrdem]).localeCompare(txt(b[valorOrdem]), 'pt-BR')
+          : num(a[valorOrdem]) - num(b[valorOrdem])
+        const desempate =
+          cmp === 0 ? txt(a.codigo_item).localeCompare(txt(b.codigo_item), 'pt-BR') : cmp
+        return valorDir === 'asc' ? desempate : -desempate
+      })
+
+      const csv = valorImobilizadoParaCSV(ordenado)
+      const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      const hoje = new Date().toISOString().slice(0, 10)
+      a.download = `maior-valor-imobilizado-${hoje}.csv`
+      document.body.appendChild(a)
+      a.click()
+      document.body.removeChild(a)
+      URL.revokeObjectURL(url)
+      toast({
+        title: 'Relatório exportado',
+        description: `${ordenado.length} itens no arquivo.`,
+      })
+    } catch (err) {
+      if (!isAbortLikeError(err)) {
+        console.error('exportar valor imobilizado:', err)
+        toast({
+          title: 'Não foi possível exportar',
+          description: 'Tente novamente em alguns instantes.',
+          variant: 'destructive',
+        })
+      }
+    } finally {
+      setExportando(false)
+    }
+  }, [valorTotal, filtros, valorOrdem, valorDir, toast])
 
   const kpis = dash?.kpis
 
@@ -1016,7 +1067,7 @@ export default function EstoqueReal() {
             </CardTitle>
             <CardDescription className="text-xs">
               Onde está concentrado o dinheiro parado. Clique em qualquer coluna para classificar.
-              {valorItens.length > 0 && ` ${formatNumber(valorItens.length)} itens no recorte.`}
+              {valorTotal > 0 && ` ${formatNumber(valorTotal)} itens no recorte.`}
             </CardDescription>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -1036,10 +1087,14 @@ export default function EstoqueReal() {
               variant="outline"
               className="h-7 text-xs gap-1.5"
               onClick={exportarValor}
-              disabled={loadingValor || valorItens.length === 0}
+              disabled={loadingValor || exportando || valorTotal === 0}
             >
-              <Download className="w-3.5 h-3.5" />
-              Exportar CSV
+              {exportando ? (
+                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Download className="w-3.5 h-3.5" />
+              )}
+              {exportando ? 'Exportando…' : 'Exportar CSV'}
             </Button>
           </div>
         </CardHeader>
@@ -1200,22 +1255,18 @@ export default function EstoqueReal() {
                 <tfoot>
                   <tr className="bg-slate-100 font-bold text-slate-700">
                     <td className="p-2" colSpan={4}>
-                      TOTAL{' '}
+                      TOTAL DO RECORTE{' '}
                       <span className="font-normal text-slate-500">
-                        ({valorExibido.length} de {valorItens.length} itens)
+                        ({valorExibido.length} de {valorTotal} itens exibidos)
                       </span>
                     </td>
                     <td className="p-2 text-right">—</td>
                     <td className="p-2 text-right tabular-nums">{formatNumber(totaisValor.qtd)}</td>
-                    <td className="p-2 text-right tabular-nums">
-                      {formatNumber(totaisValor.transito)}
-                    </td>
-                    <td className="p-2 text-right tabular-nums">
-                      {formatNumber(totaisValor.aberto)}
-                    </td>
-                    <td className="p-2 text-right tabular-nums">
-                      {formatNumber(totaisValor.real)}
-                    </td>
+                    {/* Trânsito, Pedidos e Estoque Real por depósito já aparecem
+                        na matriz acima; repetir aqui somaria recortes diferentes. */}
+                    <td className="p-2 text-right">—</td>
+                    <td className="p-2 text-right">—</td>
+                    <td className="p-2 text-right">—</td>
                     <td className="p-2 text-right tabular-nums bg-blue-50">
                       {formatCurrency(totaisValor.valor)}
                     </td>
