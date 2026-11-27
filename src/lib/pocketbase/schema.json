@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-27T17:59:31.549Z",
+  "generatedAt": "2026-11-27T18:00:35.718Z",
   "collections": [
     {
       "name": "users",
@@ -1539,8 +1539,8 @@
       ],
       "indexes": [
         "CREATE INDEX idx_estoque_sap_data_carga ON estoque_sap (data_carga)",
-        "CREATE UNIQUE INDEX `estoque_sap_item_deposito_uq` ON `estoque_sap` (codigo_item, deposito) WHERE codigo_item = \"\" || deposito = \"\"",
-        "CREATE INDEX `idx_estoque_sap_item` ON `estoque_sap` (codigo_item)"
+        "CREATE INDEX `idx_estoque_sap_item` ON `estoque_sap` (codigo_item)",
+        "CREATE UNIQUE INDEX `estoque_sap_item_deposito_uq` ON `estoque_sap` (codigo_item, deposito)"
       ]
     },
     {
