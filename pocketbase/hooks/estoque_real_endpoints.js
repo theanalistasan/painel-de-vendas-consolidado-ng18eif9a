@@ -813,6 +813,18 @@ routerAdd('POST', '/backend/v1/estoque-real/valor-imobilizado', (e) => {
         .bind(bind)
         .all(rows)
 
+      // O que sai daqui pesa: 2.793 itens × 10 campos ≈ 550 KB de JSON, o que
+      // atrasa o primeiro render e já derrubou a conexão por "broken pipe".
+      // Quando o cliente declara o que quer (modo `enxuto`, pedido pelo seletor
+      // de linhas da tela), devolvemos só os N maiores por valor — a ordenação
+      // final e a exportação continuam sendo do cliente, sobre a lista completa
+      // quando ele pede `completo: true`.
+      const limite = Math.max(0, parseInt(body.limite || 0, 10) || 0)
+      let itensSaida = itens
+      if (limite > 0 && limite < itens.length) {
+        itensSaida = itens.slice(0, limite)
+      }
+
       const itens = rows.map((r) => ({
         codigo_item: String(r.codigo_item || ''),
         descricao_item: String(r.descricao_item || ''),
@@ -835,8 +847,11 @@ routerAdd('POST', '/backend/v1/estoque-real/valor-imobilizado', (e) => {
       })
 
       return {
-        itens: itens,
+        itens: itensSaida,
         totalItens: itens.length,
+        // Verdadeiro quando a lista veio cortada pelo `limite`: o cliente usa
+        // isso para saber que precisa pedir o completo antes de exportar.
+        truncado: itensSaida.length < itens.length,
         totais: { qtd: totQtd, valor: totValor },
       }
     })()
@@ -871,6 +886,19 @@ routerAdd('POST', '/backend/v1/estoque-real/vendas-mes', (e) => {
       const lista = (v) => (Array.isArray(v) ? v.map((x) => String(x).trim()).filter(Boolean) : [])
       const where = []
       const bind = {}
+
+      // ⚠ PERFORMANCE: sem um corte por data, `vendas` (142 mil linhas, 2019+)
+      // é varrida INTEIRA só para descartar tudo menos os últimos meses — e com
+      // GROUP BY em substr() a consulta levava ~14s, segurando o lock do SQLite
+      // e travando o resto do app. O corte abaixo usa o índice
+      // `idx_vendas_data_lancamento` e a consulta caiu para ~0,2s.
+      // Margem de 2 meses a mais no corte (o gráfico mostra os N mais recentes,
+      // então buscar N+2 é folga suficiente, inclusive em virada de ano).
+      const corte = new Date()
+      corte.setUTCMonth(corte.getUTCMonth() - (meses + 2))
+      const corteIso = corte.toISOString().slice(0, 10)
+      where.unshift('data_lancamento >= {:corte}')
+      bind.corte = corteIso
 
       const grupos = lista(filters.grupos)
       if (grupos.length > 0) {
