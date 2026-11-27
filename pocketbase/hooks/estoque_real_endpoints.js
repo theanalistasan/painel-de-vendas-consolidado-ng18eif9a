@@ -813,18 +813,6 @@ routerAdd('POST', '/backend/v1/estoque-real/valor-imobilizado', (e) => {
         .bind(bind)
         .all(rows)
 
-      // O que sai daqui pesa: 2.793 itens × 10 campos ≈ 550 KB de JSON, o que
-      // atrasa o primeiro render e já derrubou a conexão por "broken pipe".
-      // Quando o cliente declara o que quer (modo `enxuto`, pedido pelo seletor
-      // de linhas da tela), devolvemos só os N maiores por valor — a ordenação
-      // final e a exportação continuam sendo do cliente, sobre a lista completa
-      // quando ele pede `completo: true`.
-      const limite = Math.max(0, parseInt(body.limite || 0, 10) || 0)
-      let itensSaida = itens
-      if (limite > 0 && limite < itens.length) {
-        itensSaida = itens.slice(0, limite)
-      }
-
       const itens = rows.map((r) => ({
         codigo_item: String(r.codigo_item || ''),
         descricao_item: String(r.descricao_item || ''),
@@ -845,6 +833,19 @@ routerAdd('POST', '/backend/v1/estoque-real/valor-imobilizado', (e) => {
         totQtd += x.qtd
         totValor += x.valor
       })
+
+      // O que sai daqui pesa: 2.793 itens × 10 campos ≈ 550 KB de JSON, o que
+      // atrasa o primeiro render e já derrubou a conexão por "broken pipe".
+      // Com `limite` o servidor devolve só os N maiores por valor; sem ele,
+      // a lista inteira (usada na exportação).
+      // ⚠ Este bloco TEM de ficar depois de `const itens` — antes dela o
+      // acesso à variável dispara "Cannot access a variable before
+      // initialization" (TDZ) e a rota cai com 500.
+      const limite = Math.max(0, parseInt(body.limite || 0, 10) || 0)
+      let itensSaida = itens
+      if (limite > 0 && limite < itens.length) {
+        itensSaida = itens.slice(0, limite)
+      }
 
       return {
         itens: itensSaida,
