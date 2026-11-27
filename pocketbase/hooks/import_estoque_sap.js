@@ -345,27 +345,29 @@ routerAdd(
       console.warn('estoque_sap: aviso ao ler produtos:', pErr)
     }
 
-    // Índice de registros já existentes em estoque_sap por codigo_item normalizado
-    // (relevante para lotes subsequentes quando isSubsequentBatch === true)
+    // Índice de registros já existentes em estoque_sap, por ITEM + DEPÓSITO
+    // (o grão do índice único desde a migration 1742900050). Carregado em TODO
+    // lote, não só nos subsequentes: sem ele, um lote posterior tentaria inserir
+    // de novo a mesma dupla item+depósito e o índice único recusaria a linha.
     const existingDbMap = {}
-    if (isSubsequentBatch) {
-      try {
-        const dbRows = arrayOf(
-          new DynamicModel({
-            id: '',
-            codigo_item: '',
-          }),
-        )
-        $app.db().newQuery('SELECT id, codigo_item FROM estoque_sap').all(dbRows)
-        for (let i = 0; i < dbRows.length; i++) {
-          const c = normalizeStrict(dbRows[i].codigo_item)
-          if (c) {
-            existingDbMap[c] = dbRows[i].id
-          }
+    try {
+      const dbRows = arrayOf(
+        new DynamicModel({
+          id: '',
+          codigo_item: '',
+          deposito: '',
+        }),
+      )
+      $app.db().newQuery('SELECT id, codigo_item, deposito FROM estoque_sap').all(dbRows)
+      for (let i = 0; i < dbRows.length; i++) {
+        const c = normalizeStrict(dbRows[i].codigo_item)
+        const d = normalizeStrict(dbRows[i].deposito)
+        if (c) {
+          existingDbMap[c + '||' + d] = dbRows[i].id
         }
-      } catch (dbErr) {
-        console.warn('estoque_sap: aviso ao carregar registros existentes:', dbErr)
       }
+    } catch (dbErr) {
+      console.warn('estoque_sap: aviso ao carregar registros existentes:', dbErr)
     }
 
     // Deduplicação intra-arquivo por codigo_item (mantém a ocorrência mais recente da planilha)
@@ -474,27 +476,46 @@ routerAdd(
         data_carga: nowIso,
       }
 
-      if (intraMap[normCode] !== undefined) {
-        const existingIdx = intraMap[normCode]
+      // CHAVE DE DEDUPLICAÇÃO = ITEM + DEPÓSITO (corrigido 2026-11-27).
+      //
+      // Antes era só `normCode` (código do item). Como a planilha "Estoque Real"
+      // traz DUAS linhas por item — depósito 1 (Vendas Cotia-SP) e depósito 20
+      // (Vendas Itajaí-SC) — a segunda linha SUBSTITUÍA a primeira aqui, antes
+      // mesmo de chegar ao banco. Resultado: 5.586 linhas viravam 2.793 e o
+      // estoque total caía de 20.205 para 10.388 unidades, sem erro nenhum.
+      //
+      // Agora `D-ABC-1` e `D-ABC-20` são chaves diferentes e as duas linhas
+      // sobrevivem. O que continua deduplicado é a MESMA dupla item+depósito
+      // repetida no arquivo (o que é duplicata de verdade).
+      const normChave = normCode + '||' + normalizeStrict(deposito)
+      if (intraMap[normChave] !== undefined) {
+        const existingIdx = intraMap[normChave]
         intraDeduplicated[existingIdx] = parsed
         mescladosNoArquivo++
       } else {
-        intraMap[normCode] = intraDeduplicated.length
+        intraMap[normChave] = intraDeduplicated.length
         intraDeduplicated.push(parsed)
       }
     }
 
     mesclados += mescladosNoArquivo
 
-    // Gravação no banco com upsert por código do item
+    // Gravação no banco com upsert por ITEM + DEPÓSITO.
+    //
+    // Antes o mapa de existentes era indexado só por `codigo_item`, então a
+    // linha do depósito 20 encontrava o registro que a do depósito 1 acabara de
+    // gravar e o SOBRESCREVIA. Com o índice único agora em (codigo_item,
+    // deposito), a chave do mapa precisa espelhar exatamente esse grão — senão o
+    // importador continua achando que a segunda linha é "o mesmo registro".
     for (let i = 0; i < intraDeduplicated.length; i++) {
       const item = intraDeduplicated[i]
       const normCode = normalizeStrict(item.codigo_item)
+      const normChaveDb = normCode + '||' + normalizeStrict(item.deposito)
 
       try {
         let record = null
         let isUpdate = false
-        const existingId = existingDbMap[normCode]
+        const existingId = existingDbMap[normChaveDb]
 
         if (existingId) {
           try {
@@ -530,7 +551,8 @@ routerAdd(
         record.set('data_carga', item.data_carga)
 
         $app.save(record)
-        existingDbMap[normCode] = record.id
+        // Guarda pelo mesmo grão do índice: item + depósito.
+        existingDbMap[normChaveDb] = record.id
 
         if (isUpdate) {
           atualizados++
