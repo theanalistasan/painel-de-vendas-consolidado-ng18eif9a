@@ -1,7 +1,21 @@
 // Hook: cron_reconcile_summaries.js
-// Executa periodicamente a cada 2 horas para garantir que as tabelas de resumo
-// SQLite (resumo_vendas_mensal, resumo_clientes_ativos, resumo_vendas_uf_regiao)
+// Executa periodicamente para garantir que as tabelas de resumo SQLite
+// (resumo_vendas_mensal, resumo_clientes_ativos, resumo_vendas_uf_regiao)
 // existam e estejam atualizadas a partir da coleção `vendas`.
+//
+// AGENDAMENTO (corrigido 2026-11-27): roda em UTC, apenas fora do horário
+// comercial brasileiro (UTC-3):
+//   00, 02, 04, 06 UTC -> 21h, 23h, 01h, 03h local (madrugada)
+//   22 UTC             -> 19h local (fim do dia)
+// Entre 12h e 21h UTC (9h às 18h local) o cron NÃO dispara: é quando há gente
+// na tela. O SQLite aceita um escritor por vez, e cada execução segura o lock
+// por 20s a 6min — o que colocava toda leitura do painel na fila e fazia a
+// tela girar até o navegador desistir (broken pipe em dashboard_stats).
+//
+// O valor anterior era '0 */2 * * *' (12 execuções por dia, inclusive no meio
+// do expediente). Se os logs de `crons` mostrarem execuções em 08, 10, 12, 14,
+// 16, 18 ou 20 UTC, este hook NÃO foi redeployado: o agendamento em execução
+// ainda é o antigo, e a correção exige republicar para re-registrar o cron.
 
 // Endpoint de manutenção: reconciliação sob demanda
 routerAdd('POST', '/backend/v1/trigger/reconciliar-resumos', (e) => {
