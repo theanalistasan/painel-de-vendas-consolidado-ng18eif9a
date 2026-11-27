@@ -209,19 +209,21 @@ routerAdd('POST', '/backend/v1/estoque-real/matriz', (e) => {
       const totalPaginas = Math.max(1, Math.ceil(totalItens / porPagina))
       const paginaSegura = Math.min(pagina, totalPaginas)
 
+      // Campos que recebem SUM/float precisam começar como STRING (ver armadilha
+      // do Goja no bloco de KPIs do dashboard): `0.0` seria int64 e o Scan falha.
       const itemRows = arrayOf(
         new DynamicModel({
           codigo_item: '',
           descricao_item: '',
           nome_grupo: '',
           nome_subgrupo: '',
-          custo_item: 0.0,
+          custo_item: '',
           ultima_venda: '',
-          total_em_estoque: 0.0,
-          total_transito: 0.0,
-          total_aberto: 0.0,
-          total_real: 0.0,
-          total_valor: 0.0,
+          total_em_estoque: '',
+          total_transito: '',
+          total_aberto: '',
+          total_real: '',
+          total_valor: '',
           linhas_deposito: 0,
         }),
       )
@@ -259,10 +261,10 @@ routerAdd('POST', '/backend/v1/estoque-real/matriz', (e) => {
           new DynamicModel({
             codigo_item: '',
             deposito: '',
-            em_estoque: 0.0,
-            transito: 0.0,
-            aberto: 0.0,
-            real: 0.0,
+            em_estoque: '',
+            transito: '',
+            aberto: '',
+            real: '',
           }),
         )
         $app
@@ -313,11 +315,11 @@ routerAdd('POST', '/backend/v1/estoque-real/matriz', (e) => {
 
       const totRows = arrayOf(
         new DynamicModel({
-          em_estoque: 0.0,
-          transito: 0.0,
-          aberto: 0.0,
-          real: 0.0,
-          valor: 0.0,
+          em_estoque: '',
+          transito: '',
+          aberto: '',
+          real: '',
+          valor: '',
         }),
       )
       $app
@@ -430,15 +432,20 @@ routerAdd('POST', '/backend/v1/estoque-real/dashboard', (e) => {
       }
       const whereSql = where.length > 0 ? 'WHERE ' + where.join(' AND ') : ''
 
+      // ⚠ ARMADILHA DO GOJA: em DynamicModel, campo numérico inicializado com
+      // inteiro (`0`) vira int64 no Go e o Scan falha com "converting
+      // driver.Value type float64 to a int64". Todo campo que recebe SUM/float
+      // DEVE ser inicializado com STRING vazia e convertido com Number() depois.
+      // Campos que recebem COUNT podem ficar como número inteiro.
       // ---- KPIs ----
       const kRows = arrayOf(
         new DynamicModel({
           itens: 0,
-          em_estoque: 0.0,
-          transito: 0.0,
-          aberto: 0.0,
-          real: 0.0,
-          valor: 0.0,
+          em_estoque: '',
+          transito: '',
+          aberto: '',
+          real: '',
+          valor: '',
           negativos: 0,
           sem_venda: 0,
         }),
@@ -465,11 +472,11 @@ routerAdd('POST', '/backend/v1/estoque-real/dashboard', (e) => {
       const dRows = arrayOf(
         new DynamicModel({
           deposito: '',
-          em_estoque: 0.0,
-          transito: 0.0,
-          aberto: 0.0,
-          real: 0.0,
-          valor: 0.0,
+          em_estoque: '',
+          transito: '',
+          aberto: '',
+          real: '',
+          valor: '',
           itens: 0,
         }),
       )
@@ -494,8 +501,8 @@ routerAdd('POST', '/backend/v1/estoque-real/dashboard', (e) => {
         new DynamicModel({
           nome_grupo: '',
           deposito: '',
-          valor: 0.0,
-          qtd: 0.0,
+          valor: '',
+          qtd: '',
           itens: 0,
         }),
       )
@@ -518,9 +525,9 @@ routerAdd('POST', '/backend/v1/estoque-real/dashboard', (e) => {
           codigo_item: '',
           descricao_item: '',
           nome_grupo: '',
-          qtd: 0.0,
-          real: 0.0,
-          valor: 0.0,
+          qtd: '',
+          real: '',
+          valor: '',
         }),
       )
       $app
@@ -544,7 +551,7 @@ routerAdd('POST', '/backend/v1/estoque-real/dashboard', (e) => {
           codigo_item: '',
           descricao_item: '',
           deposito: '',
-          real: 0.0,
+          real: '',
         }),
       )
       $app
@@ -657,7 +664,7 @@ routerAdd('POST', '/backend/v1/estoque-real/vendas-mes', (e) => {
       where.push("data_lancamento != ''")
       where.push("UPPER(TRIM(COALESCE(codigo_item,''))) != 'SERVICOS'")
 
-      const rows = arrayOf(new DynamicModel({ mes: '', total: 0.0 }))
+      const rows = arrayOf(new DynamicModel({ mes: '', total: '' }))
       $app
         .db()
         .newQuery(
