@@ -235,6 +235,10 @@ export default function EstoqueReal() {
   }, [filtros, pagina, porPagina, ordenarPor, direcao, toast])
 
   // -------- carga do dashboard + série de vendas --------
+  // ⚠ NÃO usar Promise.all aqui. As três consultas são pesadas e, disparadas
+  // juntas, disputam o lock do SQLite: em 27/11 17:45 cada uma levou 14–34s e
+  // as três terminaram em "broken pipe" (o app parecia travado). Em sequência,
+  // cada uma responde em 1–4s. Se for mexer, mantenha SEQUENCIAL.
   useEffect(() => {
     const ctrl = new AbortController()
     let cancelled = false
@@ -242,27 +246,48 @@ export default function EstoqueReal() {
       setLoadingDash(true)
       setLoadingVendas(true)
       setLoadingValor(true)
+
+      // 1) KPIs e gráficos — é o que o olho procura primeiro.
       try {
-        const [d, v, vi] = await Promise.all([
-          fetchEstoqueRealDashboard({ filters: filtros, signal: ctrl.signal }),
-          fetchEstoqueRealVendasMes({ filters: filtros, meses: 12, signal: ctrl.signal }),
-          fetchValorImobilizado({ filters: filtros, signal: ctrl.signal }),
-        ])
-        if (!cancelled) {
-          setDash(d)
-          setSerieVendas(v.serie || [])
-          setValorItens(vi.itens || [])
-        }
+        const d = await fetchEstoqueRealDashboard({ filters: filtros, signal: ctrl.signal })
+        if (!cancelled) setDash(d)
       } catch (err) {
         if (!cancelled && !isAbortLikeError(err)) {
           console.error('estoque-real dashboard:', err)
         }
       } finally {
-        if (!cancelled) {
-          setLoadingDash(false)
-          setLoadingVendas(false)
-          setLoadingValor(false)
+        if (!cancelled) setLoadingDash(false)
+      }
+      if (cancelled) return
+
+      // 2) Série de vendas — leve.
+      try {
+        const v = await fetchEstoqueRealVendasMes({
+          filters: filtros,
+          meses: 12,
+          signal: ctrl.signal,
+        })
+        if (!cancelled) setSerieVendas(v.serie || [])
+      } catch (err) {
+        if (!cancelled && !isAbortLikeError(err)) {
+          console.error('estoque-real vendas-mes:', err)
         }
+      } finally {
+        if (!cancelled) setLoadingVendas(false)
+      }
+      if (cancelled) return
+
+      // 3) Relatório de valor imobilizado — a mais pesada das três; por último
+      // justamente para não atrasar as outras duas.
+      try {
+        const vi = await fetchValorImobilizado({ filters: filtros, signal: ctrl.signal })
+        if (!cancelled) setValorItens(vi.itens || [])
+      } catch (err) {
+        if (!cancelled && !isAbortLikeError(err)) {
+          console.error('estoque-real valor-imobilizado:', err)
+        }
+      } finally {
+        if (!cancelled) setLoadingValor(false)
       }
     }
     load()
@@ -548,7 +573,10 @@ export default function EstoqueReal() {
                 key={s.chave}
                 type="button"
                 onClick={() => {
-                  setSituacao(s.chave)
+                  // Clicar no que já está marcado volta para "Todos": antes um
+                  // clique duplo deixava a seleção vazia e o recorte caía em
+                  // item sem correspondência.
+                  setSituacao((atual) => (atual === s.chave ? '' : s.chave))
                   setPagina(1)
                 }}
                 className={cn(

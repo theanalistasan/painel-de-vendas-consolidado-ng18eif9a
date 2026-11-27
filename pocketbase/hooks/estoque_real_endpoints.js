@@ -341,8 +341,15 @@ routerAdd('POST', '/backend/v1/estoque-real/matriz', (e) => {
       $app
         .db()
         .newQuery(
-          'SELECT SUM(total_em_estoque) AS em_estoque, SUM(total_transito) AS transito, ' +
-            '       SUM(total_aberto) AS aberto, SUM(total_real) AS real, SUM(total_valor) AS valor ' +
+          // ⚠ SUM sobre conjunto vazio devolve NULL, e NULL não converte para o
+          // campo texto do DynamicModel ("converting NULL to string is
+          // unsupported"): a rota inteira caía com 500 quando o recorte não
+          // devolvia nenhum item. COALESCE garante 0.
+          'SELECT COALESCE(SUM(total_em_estoque),0) AS em_estoque, ' +
+            '       COALESCE(SUM(total_transito),0) AS transito, ' +
+            '       COALESCE(SUM(total_aberto),0) AS aberto, ' +
+            '       COALESCE(SUM(total_real),0) AS real, ' +
+            '       COALESCE(SUM(total_valor),0) AS valor ' +
             sqlBase,
         )
         .bind(bind)
@@ -498,14 +505,16 @@ routerAdd('POST', '/backend/v1/estoque-real/dashboard', (e) => {
       $app
         .db()
         .newQuery(
+          // Sem GROUP BY, SUM sobre conjunto vazio devolve NULL — e NULL não
+          // converte para texto no DynamicModel (500 na rota). COALESCE em todos.
           'SELECT COUNT(DISTINCT codigo_item) AS itens, ' +
-            '       SUM(COALESCE(quantidade_estoque,0)) AS em_estoque, ' +
-            '       SUM(COALESCE(em_transito,0)) AS transito, ' +
-            '       SUM(COALESCE(pedido_venda,0)) AS aberto, ' +
-            '       SUM(COALESCE(estoque_liquido,0)) AS real, ' +
-            '       SUM(COALESCE(quantidade_estoque,0) * COALESCE(custo_item,0)) AS valor, ' +
-            '       SUM(CASE WHEN COALESCE(estoque_liquido,0) < 0 THEN 1 ELSE 0 END) AS negativos, ' +
-            '       SUM(CASE WHEN ultima_venda IS NULL THEN 1 ELSE 0 END) AS sem_venda ' +
+            '       COALESCE(SUM(COALESCE(quantidade_estoque,0)),0) AS em_estoque, ' +
+            '       COALESCE(SUM(COALESCE(em_transito,0)),0) AS transito, ' +
+            '       COALESCE(SUM(COALESCE(pedido_venda,0)),0) AS aberto, ' +
+            '       COALESCE(SUM(COALESCE(estoque_liquido,0)),0) AS real, ' +
+            '       COALESCE(SUM(COALESCE(quantidade_estoque,0) * COALESCE(custo_item,0)),0) AS valor, ' +
+            '       COALESCE(SUM(CASE WHEN COALESCE(estoque_liquido,0) < 0 THEN 1 ELSE 0 END),0) AS negativos, ' +
+            '       COALESCE(SUM(CASE WHEN ultima_venda IS NULL THEN 1 ELSE 0 END),0) AS sem_venda ' +
             'FROM ' +
             fonte +
             whereSql,
@@ -529,12 +538,14 @@ routerAdd('POST', '/backend/v1/estoque-real/dashboard', (e) => {
       $app
         .db()
         .newQuery(
+          // Já há GROUP BY: as linhas devolvidas nunca são vazias por grupo,
+          // mas o COALESCE continua para não depender disso.
           'SELECT deposito, COUNT(*) AS itens, ' +
-            '       SUM(COALESCE(quantidade_estoque,0)) AS em_estoque, ' +
-            '       SUM(COALESCE(em_transito,0)) AS transito, ' +
-            '       SUM(COALESCE(pedido_venda,0)) AS aberto, ' +
-            '       SUM(COALESCE(estoque_liquido,0)) AS real, ' +
-            '       SUM(COALESCE(quantidade_estoque,0) * COALESCE(custo_item,0)) AS valor ' +
+            '       COALESCE(SUM(COALESCE(quantidade_estoque,0)),0) AS em_estoque, ' +
+            '       COALESCE(SUM(COALESCE(em_transito,0)),0) AS transito, ' +
+            '       COALESCE(SUM(COALESCE(pedido_venda,0)),0) AS aberto, ' +
+            '       COALESCE(SUM(COALESCE(estoque_liquido,0)),0) AS real, ' +
+            '       COALESCE(SUM(COALESCE(quantidade_estoque,0) * COALESCE(custo_item,0)),0) AS valor ' +
             'FROM ' +
             fonte +
             whereSql +
