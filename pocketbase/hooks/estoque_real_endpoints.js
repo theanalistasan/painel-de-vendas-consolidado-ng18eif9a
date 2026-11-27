@@ -158,6 +158,29 @@ routerAdd('POST', '/backend/v1/estoque-real/matriz', (e) => {
 
       const whereSql = where.length > 0 ? 'WHERE ' + where.join(' AND ') : ''
 
+      // ---- Filtro de SITUAÇÃO ("mostrar apenas itens com ...") ----
+      // Tem de ser aplicado no nível do ITEM (HAVING sobre o total), nunca na
+      // linha do depósito: um item pode ter físico em Cotia e trânsito em
+      // Itajaí, e filtrar linha a linha zeraria o outro indicador no Total.
+      // Semântica: OU entre as situações marcadas. Nenhuma marcada = sem filtro.
+      const situacoes = lista(filters.situacoes)
+      let havingSql = ''
+      if (situacoes.length > 0) {
+        const conds = []
+        if (situacoes.indexOf('estoque') >= 0) {
+          conds.push('SUM(COALESCE(quantidade_estoque,0)) > 0')
+        }
+        if (situacoes.indexOf('transito') >= 0) {
+          conds.push('SUM(COALESCE(em_transito,0)) > 0')
+        }
+        if (situacoes.indexOf('aberto') >= 0) {
+          conds.push('SUM(COALESCE(pedido_venda,0)) > 0')
+        }
+        if (conds.length > 0) {
+          havingSql = ' HAVING (' + conds.join(' OR ') + ')'
+        }
+      }
+
       // ---- paginação e ordenação ----
       const pagina = Math.max(1, parseInt(body.pagina || 1, 10) || 1)
       const porPagina = Math.min(500, Math.max(10, parseInt(body.porPagina || 50, 10) || 50))
@@ -197,6 +220,7 @@ routerAdd('POST', '/backend/v1/estoque-real/matriz', (e) => {
         '  FROM estoque_sap ' +
         whereSql +
         '  GROUP BY codigo_item ' +
+        havingSql +
         ') t '
 
       const cntRows = arrayOf(new DynamicModel({ total: 0 }))
@@ -432,6 +456,39 @@ routerAdd('POST', '/backend/v1/estoque-real/dashboard', (e) => {
       }
       const whereSql = where.length > 0 ? 'WHERE ' + where.join(' AND ') : ''
 
+      // ---- Filtro de SITUAÇÃO ("mostrar apenas itens com ...") ----
+      // Aplicado no nível do ITEM, não da linha do depósito: um item pode ter
+      // físico em Cotia e trânsito em Itajaí, e filtrar linha a linha zeraria
+      // o outro indicador no total. `fonte` é a subconsulta que usamos em todas
+      // as agregações deste endpoint (KPIs, por depósito, por grupo, top, negativos)
+      // para que todas respeitem exatamente o mesmo recorte.
+      const situacoes = lista(filters.situacoes)
+      let fonte = 'estoque_sap '
+      if (situacoes.length > 0) {
+        const conds = []
+        if (situacoes.indexOf('estoque') >= 0) {
+          conds.push('SUM(COALESCE(quantidade_estoque,0)) > 0')
+        }
+        if (situacoes.indexOf('transito') >= 0) {
+          conds.push('SUM(COALESCE(em_transito,0)) > 0')
+        }
+        if (situacoes.indexOf('aberto') >= 0) {
+          conds.push('SUM(COALESCE(pedido_venda,0)) > 0')
+        }
+        if (conds.length > 0) {
+          // Subconsulta: devolve as LINHAS (item × depósito) apenas dos itens
+          // que passam no critério, preservando os valores por depósito.
+          fonte =
+            '(SELECT * FROM estoque_sap WHERE codigo_item IN ( ' +
+            '  SELECT codigo_item FROM estoque_sap ' +
+            whereSql +
+            '  GROUP BY codigo_item HAVING (' +
+            conds.join(' OR ') +
+            ') ' +
+            ')) '
+        }
+      }
+
       // ⚠ ARMADILHA DO GOJA: em DynamicModel, campo numérico inicializado com
       // inteiro (`0`) vira int64 no Go e o Scan falha com "converting
       // driver.Value type float64 to a int64". Todo campo que recebe SUM/float
@@ -461,7 +518,8 @@ routerAdd('POST', '/backend/v1/estoque-real/dashboard', (e) => {
             '       SUM(COALESCE(quantidade_estoque,0) * COALESCE(custo_item,0)) AS valor, ' +
             '       SUM(CASE WHEN COALESCE(estoque_liquido,0) < 0 THEN 1 ELSE 0 END) AS negativos, ' +
             '       SUM(CASE WHEN ultima_venda IS NULL THEN 1 ELSE 0 END) AS sem_venda ' +
-            'FROM estoque_sap ' +
+            'FROM ' +
+            fonte +
             whereSql,
         )
         .bind(bind)
@@ -489,7 +547,8 @@ routerAdd('POST', '/backend/v1/estoque-real/dashboard', (e) => {
             '       SUM(COALESCE(pedido_venda,0)) AS aberto, ' +
             '       SUM(COALESCE(estoque_liquido,0)) AS real, ' +
             '       SUM(COALESCE(quantidade_estoque,0) * COALESCE(custo_item,0)) AS valor ' +
-            'FROM estoque_sap ' +
+            'FROM ' +
+            fonte +
             whereSql +
             ' GROUP BY deposito ORDER BY CAST(deposito AS INTEGER), deposito',
         )
@@ -512,7 +571,8 @@ routerAdd('POST', '/backend/v1/estoque-real/dashboard', (e) => {
           "SELECT COALESCE(NULLIF(nome_grupo,''),'Sem grupo') AS nome_grupo, deposito, " +
             '       SUM(COALESCE(quantidade_estoque,0) * COALESCE(custo_item,0)) AS valor, ' +
             '       SUM(COALESCE(quantidade_estoque,0)) AS qtd, COUNT(*) AS itens ' +
-            'FROM estoque_sap ' +
+            'FROM ' +
+            fonte +
             whereSql +
             ' GROUP BY nome_grupo, deposito ORDER BY nome_grupo, deposito',
         )
@@ -538,7 +598,8 @@ routerAdd('POST', '/backend/v1/estoque-real/dashboard', (e) => {
             '       SUM(COALESCE(quantidade_estoque,0)) AS qtd, ' +
             '       SUM(COALESCE(estoque_liquido,0)) AS real, ' +
             '       SUM(COALESCE(quantidade_estoque,0) * COALESCE(custo_item,0)) AS valor ' +
-            'FROM estoque_sap ' +
+            'FROM ' +
+            fonte +
             whereSql +
             ' GROUP BY codigo_item HAVING valor > 0 ORDER BY valor DESC LIMIT 20',
         )
@@ -559,7 +620,8 @@ routerAdd('POST', '/backend/v1/estoque-real/dashboard', (e) => {
         .newQuery(
           "SELECT codigo_item, COALESCE(descricao_item,'') AS descricao_item, deposito, " +
             '       COALESCE(estoque_liquido,0) AS real ' +
-            'FROM estoque_sap ' +
+            'FROM ' +
+            fonte +
             (whereSql ? whereSql + ' AND ' : 'WHERE ') +
             'COALESCE(estoque_liquido,0) < 0 ORDER BY estoque_liquido ASC LIMIT 50',
         )

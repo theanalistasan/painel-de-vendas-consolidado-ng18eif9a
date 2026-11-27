@@ -29,12 +29,21 @@ export interface EstoqueRealOpcoes {
   totalRegistros: number
 }
 
+/**
+ * Situação do item — o que o Comercial quer ver no recorte.
+ * Marcadores combinam por OU (um item entra se tiver qualquer um deles).
+ * Lista vazia = sem filtro (mostra tudo). Não confundir com os indicadores
+ * exibidos: aqui é o critério de QUEM aparece, não o que é mostrado.
+ */
+export type EstoqueRealSituacao = 'estoque' | 'transito' | 'aberto'
+
 export interface EstoqueRealFiltros {
   depositos?: string[]
   grupos?: string[]
   subgrupos?: string[]
   itens?: string[]
   busca?: string
+  situacoes?: EstoqueRealSituacao[]
 }
 
 /** Os quatro valores de UM depósito para UM item. */
