@@ -1010,9 +1010,19 @@ var __dashboardStatsHandler = (e) => {
       return isNaN(n) ? 0 : n
     }
 
+    // ── INSTRUMENTAÇÃO TEMPORÁRIA (remover após o diagnóstico) ──────────────
+    // Só em cache FRIO: numa execução cacheada não há nada a medir e o log
+    // seria ruído. Cada marca registra ms desde o início do handler.
+    const __perf = []
+    const __mark = (label) => {
+      __perf.push(label + '=' + (Date.now() - startTime))
+    }
+    __mark('pre')
+
     // ============================================================
     // 1) KPIs
     // ============================================================
+    __mark('sec1.start')
     // BUG 0.0.307 (card "Valores Consolidados" zerado): a query de KPIs somava
     // total_nf_sem_frete/total_nf_novo na resumo_vendas_mensal — colunas que NÃO
     // existem na tabela de resumo. A query falhava ("no such column"), o runAgg
@@ -1247,8 +1257,10 @@ var __dashboardStatsHandler = (e) => {
     }
 
     // ============================================================
+    __mark('sec1.end')
     // 2) Charts
     // ============================================================
+    __mark('sec2.start')
     // PERF (2026-11-18): divisão da resposta em partes.
     // Numa requisição parts='core' (a que pinta os KPIs da Visão Canais) TODA a
     // seção 2 é desnecessária: são ~14 agregações sobre a base bruta `vendas`,
@@ -1800,10 +1812,12 @@ var __dashboardStatsHandler = (e) => {
         console.error('dashboard_stats: vendasPorGrupoItemMensal falhou:', err)
       }
     } // fim do if (!onlyCore) — seção 2 (Charts)
+    __mark('sec2.end')
 
     // ============================================================
     // 3) recentSales — LIMIT 8 da tabela vendas
     // ============================================================
+    __mark('sec3.start')
     const recentSales = []
     try {
       // Sem recorte de período na base bruta (sem faixa de data), limitamos o
@@ -1877,8 +1891,10 @@ var __dashboardStatsHandler = (e) => {
     }
 
     // ============================================================
+    __mark('sec3.end')
     // 4) filterOptions — Buscado das tabelas de resumo (< 20ms!)
     // ============================================================
+    __mark('sec4.start')
     const distinctSummaryCol = (col, maxLimit) => {
       const rows = arrayOf(new DynamicModel({ a: '' }))
       try {
@@ -2223,8 +2239,10 @@ var __dashboardStatsHandler = (e) => {
     }
 
     // ============================================================
+    __mark('sec4.end')
     // 5) Queries de Análise
     // ============================================================
+    __mark('sec5.start')
     // PERF (2026-11-18): também não são necessárias na parte 'core'. Medidas em
     // ~0,1s (equipamentos/insumos/clientes ativos/canal). O bloco inteiro fica
     // sob `if (!onlyCore)`; em parts='all'/'charts' executa como sempre.
@@ -2741,6 +2759,7 @@ var __dashboardStatsHandler = (e) => {
         )
       }
     } // fim do if (!onlyCore) — seção 5 (Queries de Análise)
+    __mark('sec5.end')
 
     const chartsPayload = {
       vendasPorMes: vendasPorMes,
@@ -2794,6 +2813,11 @@ var __dashboardStatsHandler = (e) => {
         filterOptions: filterOptions,
       }
     }
+
+    // ── INSTRUMENTAÇÃO TEMPORÁRIA (remover após o diagnóstico) ──────────────
+    __mark('total')
+    console.log('dashboard_stats PERF [' + parts + '] ' + __perf.join(' '))
+    // ────────────────────────────────────────────────────────────────────────
 
     // Salva no cache por 5 minutos
     try {
