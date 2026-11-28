@@ -386,6 +386,220 @@ routerAdd('POST', '/backend/v1/estoque-real/matriz', (e) => {
 })
 
 // ---------------------------------------------------------------------------
+// POST /backend/v1/estoque-real/arvore
+// DADO PLANO (item × depósito) para o modo RELATÓRIO.
+//
+// Por que não agregar aqui: a hierarquia da árvore é REORDENÁVEL na tela
+// (Depósito › Categoria › Grupo, em qualquer ordem). Um `GROUP BY` de nível
+// cravaria a ordem no SQL e obrigaria três consultas — ou SQL dinâmico — a cada
+// troca de nível. Então esta rota devolve as folhas cruas e o cliente monta a
+// árvore, os subtotais, o filtro de saldo e a busca em memória.
+//
+// A única agregação do lado do servidor é o RESUMO (totais do recorte), que
+// responde ao mesmo recorte das folhas e serve de conferência para o TOTAL da
+// tela: se divergirem, é bug de montagem da árvore, não de dado.
+//
+// Regras herdadas e invioláveis:
+//  - `saldo` = coluna "Estoque Real" da planilha (estoque_liquido). Nunca
+//    calculado, nunca EE + Pedido − Confirmado.
+//  - `sem_saldo` marca a linha cujo estoque_liquido é NULL (coluna ausente no
+//    arquivo). O cliente mostra "—" e não soma no filtro de saldo: NULL não é 0.
+//  - Depósitos vêm de SELECT DISTINCT: nenhum 1/20 fixo aqui.
+// Body: { filters } -> { depositos, linhas, totalLinhas, totalItens, totais, truncado }
+// ---------------------------------------------------------------------------
+routerAdd('POST', '/backend/v1/estoque-real/arvore', (e) => {
+  if (!e.hasSuperuserAuth() && !e.auth) {
+    return e.json(401, { error: 'Não autenticado' })
+  }
+  try {
+    const body = e.requestInfo().body || {}
+    const filters = body.filters || {}
+
+    const R = (function () {
+      const NOMES_DEPOSITO = { 1: 'Vendas Cotia-SP', 20: 'Vendas Itajaí-SC' }
+      const num = (v) => {
+        const n = Number(v)
+        return isFinite(n) ? n : 0
+      }
+      const lista = (v) => (Array.isArray(v) ? v.map((x) => String(x).trim()).filter(Boolean) : [])
+
+      // ---- depósitos presentes (dinâmico) ----
+      const depRows = arrayOf(new DynamicModel({ deposito: '' }))
+      $app
+        .db()
+        .newQuery(
+          "SELECT DISTINCT deposito FROM estoque_sap WHERE TRIM(COALESCE(deposito,'')) != '' ORDER BY CAST(deposito AS INTEGER), deposito",
+        )
+        .all(depRows)
+      const depositos = depRows.map((r) => String(r.deposito || '').trim()).filter(Boolean)
+
+      // ---- WHERE dos filtros globais (mesma semântica da matriz) ----
+      const where = []
+      const bind = {}
+
+      const filDep = lista(filters.depositos)
+      if (filDep.length > 0 && filDep.length < depositos.length) {
+        const nomes = []
+        filDep.forEach((d, i) => {
+          nomes.push('{:dep' + i + '}')
+          bind['dep' + i] = d
+        })
+        where.push('deposito IN (' + nomes.join(',') + ')')
+      }
+
+      const grupos = lista(filters.grupos)
+      if (grupos.length > 0) {
+        const nomes = []
+        grupos.forEach((g, i) => {
+          nomes.push('{:grp' + i + '}')
+          bind['grp' + i] = g
+        })
+        where.push('nome_grupo IN (' + nomes.join(',') + ')')
+      }
+
+      const subgrupos = lista(filters.subgrupos)
+      if (subgrupos.length > 0) {
+        const nomes = []
+        subgrupos.forEach((s, i) => {
+          nomes.push('{:sub' + i + '}')
+          bind['sub' + i] = s
+        })
+        where.push('nome_subgrupo IN (' + nomes.join(',') + ')')
+      }
+
+      const busca = String(filters.busca || '').trim()
+      if (busca) {
+        where.push(
+          "(UPPER(codigo_item) LIKE {:busca} OR UPPER(COALESCE(descricao_item,'')) LIKE {:busca} OR UPPER(COALESCE(item_code,'')) LIKE {:busca})",
+        )
+        bind.busca = '%' + busca.toUpperCase() + '%'
+      }
+
+      const whereBase = where.length > 0 ? 'WHERE ' + where.join(' AND ') : ''
+
+      // ---- Situação do item (escolha única) ----
+      // Mesma regra da matriz: o critério é do ITEM, somando os depósitos
+      // visíveis — um item com físico em Cotia e trânsito em Itajaí não pode
+      // ser cortado por causa da linha de um depósito só.
+      const situacao = String(filters.situacao || '').trim()
+      let colSituacao = ''
+      if (situacao === 'estoque') colSituacao = 'quantidade_estoque'
+      else if (situacao === 'transito') colSituacao = 'em_transito'
+      else if (situacao === 'aberto') colSituacao = 'pedido_venda'
+
+      let whereFinal = whereBase
+      if (colSituacao) {
+        whereFinal =
+          (where.length > 0 ? whereBase + ' AND ' : 'WHERE ') +
+          'codigo_item IN (SELECT codigo_item FROM estoque_sap ' +
+          whereBase +
+          ' GROUP BY codigo_item HAVING SUM(COALESCE(' +
+          colSituacao +
+          ',0)) > 0)'
+      }
+
+      // ---- folhas: uma linha por item × depósito, SEM group by de nível ----
+      const LIMITE = 60000
+
+      // `sem_saldo` existe porque DynamicModel não aceita NULL vindo do SQL
+      // ("converting NULL to string is unsupported"): o indicador viaja ao lado
+      // do valor já coalescido, e é ele que faz a tela mostrar "—".
+      const rows = arrayOf(
+        new DynamicModel({
+          codigo_item: '',
+          descricao_item: '',
+          nome_grupo: '',
+          nome_subgrupo: '',
+          deposito: '',
+          em_estoque: '',
+          transito: '',
+          aberto: '',
+          saldo: '',
+          sem_saldo: 0,
+        }),
+      )
+      $app
+        .db()
+        .newQuery(
+          'SELECT codigo_item, ' +
+            "       COALESCE(descricao_item,'') AS descricao_item, " +
+            "       COALESCE(nome_grupo,'') AS nome_grupo, " +
+            "       COALESCE(nome_subgrupo,'') AS nome_subgrupo, " +
+            "       COALESCE(deposito,'') AS deposito, " +
+            '       COALESCE(quantidade_estoque,0) AS em_estoque, ' +
+            '       COALESCE(em_transito,0) AS transito, ' +
+            '       COALESCE(pedido_venda,0) AS aberto, ' +
+            '       COALESCE(estoque_liquido,0) AS saldo, ' +
+            '       CASE WHEN estoque_liquido IS NULL THEN 1 ELSE 0 END AS sem_saldo ' +
+            'FROM estoque_sap ' +
+            whereFinal +
+            ' ORDER BY codigo_item ASC, CAST(deposito AS INTEGER), deposito ASC LIMIT {:lim}',
+        )
+        .bind(Object.assign({}, bind, { lim: LIMITE }))
+        .all(rows)
+
+      const linhas = []
+      const itens = {}
+      const totais = { em_estoque: 0, transito: 0, aberto: 0, saldo: 0, sem_saldo: 0 }
+
+      for (let i = 0; i < rows.length; i++) {
+        const r = rows[i]
+        const semSaldo = num(r.sem_saldo) === 1
+        const linha = {
+          codigo_item: String(r.codigo_item || ''),
+          descricao_item: String(r.descricao_item || ''),
+          nome_grupo: String(r.nome_grupo || ''),
+          nome_subgrupo: String(r.nome_subgrupo || ''),
+          deposito: String(r.deposito || ''),
+          em_estoque: num(r.em_estoque),
+          transito: num(r.transito),
+          aberto: num(r.aberto),
+          saldo: num(r.saldo),
+          sem_saldo: semSaldo,
+        }
+        linhas.push(linha)
+
+        itens[linha.codigo_item] = true
+        totais.em_estoque += linha.em_estoque
+        totais.transito += linha.transito
+        totais.aberto += linha.aberto
+        // NULL não entra em soma nenhuma: fica contado em `sem_saldo`, para a
+        // tela poder avisar "N linhas sem saldo" em vez de fingir que é zero.
+        if (semSaldo) totais.sem_saldo += 1
+        else totais.saldo += linha.saldo
+      }
+
+      const totalLinhas = linhas.length
+      const totalItens = Object.keys(itens).length
+      const truncado = totalLinhas >= LIMITE
+
+      const cargaRows = arrayOf(new DynamicModel({ v: '' }))
+      $app.db().newQuery('SELECT MAX(data_carga) AS v FROM estoque_sap').all(cargaRows)
+
+      return {
+        depositos: depositos.map((d) => ({
+          codigo: d,
+          nome: NOMES_DEPOSITO[d] || '',
+          rotulo: NOMES_DEPOSITO[d] ? d + ' · ' + NOMES_DEPOSITO[d] : 'Depósito ' + d,
+          nomeCadastrado: !!NOMES_DEPOSITO[d],
+        })),
+        linhas: linhas,
+        totalLinhas: totalLinhas,
+        totalItens: totalItens,
+        totais: totais,
+        truncado: truncado,
+        ultimaCarga: cargaRows.length > 0 ? cargaRows[0].v : null,
+      }
+    })()
+
+    return e.json(200, R)
+  } catch (err) {
+    console.error('estoque-real/arvore:', err)
+    return e.json(500, { error: 'Erro ao carregar o relatório de estoque.' })
+  }
+})
+
+// ---------------------------------------------------------------------------
 // POST /backend/v1/estoque-real/dashboard
 // KPIs, comparativo por depósito, valor por grupo, top valor e alertas.
 // ---------------------------------------------------------------------------

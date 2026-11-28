@@ -52,6 +52,7 @@ import {
 import { formatCurrency, formatNumber, formatDate, formatDateTime } from '@/lib/formatters'
 import { isAbortLikeError } from '@/lib/abort'
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card'
+import RelatorioEstoqueReal from '@/components/RelatorioEstoqueReal'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { useToast } from '@/hooks/use-toast'
@@ -136,6 +137,13 @@ export default function EstoqueReal() {
   // Indicadores visíveis: por padrão mostra Em Estoque e Estoque Real (o
   // "detalhar" abre trânsito e carteira, como o plano sugere).
   const [detalhar, setDetalhar] = useState(false)
+
+  // Aba principal: o Relatório (árvore colapsável) é a visão de exploração; a
+  // Matriz continua existindo porque é a única que abre os quatro indicadores
+  // em colunas por depósito para um item — é a visão de conferência.
+  const [aba, setAba] = useState<'relatorio' | 'matriz'>(() =>
+    new URLSearchParams(window.location.search).get('aba') === 'matriz' ? 'matriz' : 'relatorio',
+  )
 
   // -------- dashboard --------
   const [dash, setDash] = useState<EstoqueRealDashboardResult | null>(null)
@@ -554,6 +562,49 @@ export default function EstoqueReal() {
         </div>
       </div>
 
+      {/* ---------------- abas: Relatório (árvore) × Matriz ---------------- */}
+      <div className="flex items-center gap-1 border-b border-slate-200">
+        <button
+          type="button"
+          onClick={() => setAba('relatorio')}
+          className={cn(
+            'px-3 py-1.5 text-xs font-medium border-b-2 -mb-px transition-colors',
+            aba === 'relatorio'
+              ? 'border-[#0B6E99] text-[#0B6E99]'
+              : 'border-transparent text-slate-500 hover:text-slate-800',
+          )}
+        >
+          Relatório (árvore)
+        </button>
+        <button
+          type="button"
+          onClick={() => setAba('matriz')}
+          className={cn(
+            'px-3 py-1.5 text-xs font-medium border-b-2 -mb-px transition-colors',
+            aba === 'matriz'
+              ? 'border-[#0B6E99] text-[#0B6E99]'
+              : 'border-transparent text-slate-500 hover:text-slate-800',
+          )}
+        >
+          Matriz por item
+        </button>
+      </div>
+
+      {aba === 'relatorio' && (
+        <Card className="shadow-xs">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm">Relatório por estrutura</CardTitle>
+            <CardDescription className="text-xs">
+              Árvore colapsável por depósito, categoria e grupo — na ordem que você escolher. O item
+              é sempre a folha.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="p-3">
+            <RelatorioEstoqueReal filtros={filtros} depositosGlobais={opcoes.depositos} />
+          </CardContent>
+        </Card>
+      )}
+
       {/* ---------------- KPIs ---------------- */}
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
         <KpiSimples
@@ -878,184 +929,186 @@ export default function EstoqueReal() {
       )}
 
       {/* ---------------- matriz / relatório ---------------- */}
-      <Card className="shadow-xs">
-        <CardHeader className="pb-2 flex-row items-center justify-between space-y-0">
-          <div>
-            <CardTitle className="text-sm">Posição por item</CardTitle>
-            <CardDescription className="text-xs">
-              Uma linha por item, com os indicadores abertos por depósito e o Total ao final.
-              {matriz && ` ${formatNumber(matriz.totalItens)} itens no recorte.`}
-            </CardDescription>
-          </div>
-          <div className="flex items-center gap-2">
-            <Button
-              size="sm"
-              variant={detalhar ? 'default' : 'outline'}
-              className="h-7 text-[11px]"
-              onClick={() => setDetalhar((d) => !d)}
-            >
-              {detalhar ? 'Resumir' : 'Detalhar trânsito e carteira'}
-            </Button>
-          </div>
-        </CardHeader>
-        <CardContent className="p-0">
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs border-collapse">
-              <thead>
-                <tr className="bg-slate-100 text-slate-600">
-                  <th
-                    className="text-left p-2 font-semibold sticky left-0 bg-slate-100 z-10 cursor-pointer whitespace-nowrap"
-                    onClick={() => ordenar('codigo_item')}
-                  >
-                    <span className="inline-flex items-center gap-1">
-                      Item <IconeOrdem campo="codigo_item" />
-                    </span>
-                  </th>
-                  <th
-                    className="text-left p-2 font-semibold cursor-pointer min-w-[220px]"
-                    onClick={() => ordenar('descricao_item')}
-                  >
-                    <span className="inline-flex items-center gap-1">
-                      Descrição <IconeOrdem campo="descricao_item" />
-                    </span>
-                  </th>
-                  <th className="text-left p-2 font-semibold">Indicador</th>
-                  {depositosVisiveis.map((d) => (
-                    <th
-                      key={d.codigo}
-                      className="text-right p-2 font-semibold whitespace-nowrap"
-                      title={d.nomeCadastrado === false ? 'Depósito sem nome cadastrado' : d.nome}
-                    >
-                      {d.rotulo}
-                    </th>
-                  ))}
-                  <th
-                    className="text-right p-2 font-bold text-[#0B6E99] cursor-pointer whitespace-nowrap bg-blue-50"
-                    title="Soma dos depósitos exibidos"
-                    onClick={() => ordenar('total_em_estoque')}
-                  >
-                    <span className="inline-flex items-center gap-1">
-                      Total <IconeOrdem campo="total_em_estoque" />
-                    </span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {loadingMatriz ? (
-                  <tr>
-                    <td
-                      colSpan={5 + depositosVisiveis.length}
-                      className="p-8 text-center text-slate-400"
-                    >
-                      <RefreshCw className="w-5 h-5 animate-spin mx-auto mb-2" />
-                      Carregando posição de estoque…
-                    </td>
-                  </tr>
-                ) : !matriz || matriz.itens.length === 0 ? (
-                  <tr>
-                    <td
-                      colSpan={5 + depositosVisiveis.length}
-                      className="p-8 text-center text-slate-400"
-                    >
-                      <div>Nenhum item encontrado com os filtros atuais.</div>
-                      {situacao !== '' && (
-                        <div className="text-[11px] mt-1">
-                          O filtro de <strong>Situação</strong> está ativo — escolha{' '}
-                          <strong>Todos</strong> para ampliar a lista.
-                        </div>
-                      )}
-                    </td>
-                  </tr>
-                ) : (
-                  matriz.itens.map((item, idx) => (
-                    <LinhaItem
-                      key={item.codigo_item}
-                      item={item}
-                      depositos={depositosVisiveis}
-                      indicadores={indicadoresVisiveis}
-                      zebra={idx % 2 === 1}
-                    />
-                  ))
-                )}
-              </tbody>
-              {matriz && matriz.itens.length > 0 && (
-                <tfoot>
-                  <tr className="bg-slate-100 font-bold text-slate-700">
-                    <td className="p-2 sticky left-0 bg-slate-100" colSpan={3}>
-                      TOTAL DO RECORTE
-                    </td>
-                    {depositosVisiveis.map((d) => {
-                      const dep = dash?.porDeposito.find((x) => x.deposito === d.codigo)
-                      return (
-                        <td key={d.codigo} className="p-2 text-right text-[11px]">
-                          <div>{dep ? formatNumber(dep.em_estoque) : '—'}</div>
-                          {detalhar && (
-                            <div className="text-[10px] font-normal text-slate-500">
-                              {dep ? formatNumber(dep.transito) : '—'} /{' '}
-                              {dep ? formatNumber(dep.aberto) : '—'}
-                            </div>
-                          )}
-                          <div className="text-[10px] font-normal text-emerald-700">
-                            {dep ? formatNumber(dep.real) : '—'}
-                          </div>
-                        </td>
-                      )
-                    })}
-                    <td className="p-2 text-right bg-blue-50">
-                      {formatNumber(matriz.totais.em_estoque)}
-                    </td>
-                  </tr>
-                </tfoot>
-              )}
-            </table>
-          </div>
-
-          {/* paginação */}
-          {matriz && matriz.totalPaginas > 1 && (
-            <div className="flex items-center justify-between p-2 border-t border-slate-200 text-xs">
-              <div className="flex items-center gap-2 text-slate-500">
-                <span>
-                  Página {matriz.pagina} de {matriz.totalPaginas}
-                </span>
-                <select
-                  value={porPagina}
-                  onChange={(e) => {
-                    setPorPagina(Number(e.target.value))
-                    setPagina(1)
-                  }}
-                  className="h-7 px-1 border border-slate-300 rounded text-xs"
-                >
-                  {[25, 50, 100, 200].map((n) => (
-                    <option key={n} value={n}>
-                      {n} por página
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="flex items-center gap-1">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-7 px-2"
-                  disabled={matriz.pagina <= 1}
-                  onClick={() => setPagina((p) => Math.max(1, p - 1))}
-                >
-                  <ChevronLeft className="w-3.5 h-3.5" />
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-7 px-2"
-                  disabled={matriz.pagina >= matriz.totalPaginas}
-                  onClick={() => setPagina((p) => Math.min(matriz.totalPaginas, p + 1))}
-                >
-                  <ChevronRight className="w-3.5 h-3.5" />
-                </Button>
-              </div>
+      {aba === 'matriz' && (
+        <Card className="shadow-xs">
+          <CardHeader className="pb-2 flex-row items-center justify-between space-y-0">
+            <div>
+              <CardTitle className="text-sm">Posição por item</CardTitle>
+              <CardDescription className="text-xs">
+                Uma linha por item, com os indicadores abertos por depósito e o Total ao final.
+                {matriz && ` ${formatNumber(matriz.totalItens)} itens no recorte.`}
+              </CardDescription>
             </div>
-          )}
-        </CardContent>
-      </Card>
+            <div className="flex items-center gap-2">
+              <Button
+                size="sm"
+                variant={detalhar ? 'default' : 'outline'}
+                className="h-7 text-[11px]"
+                onClick={() => setDetalhar((d) => !d)}
+              >
+                {detalhar ? 'Resumir' : 'Detalhar trânsito e carteira'}
+              </Button>
+            </div>
+          </CardHeader>
+          <CardContent className="p-0">
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs border-collapse">
+                <thead>
+                  <tr className="bg-slate-100 text-slate-600">
+                    <th
+                      className="text-left p-2 font-semibold sticky left-0 bg-slate-100 z-10 cursor-pointer whitespace-nowrap"
+                      onClick={() => ordenar('codigo_item')}
+                    >
+                      <span className="inline-flex items-center gap-1">
+                        Item <IconeOrdem campo="codigo_item" />
+                      </span>
+                    </th>
+                    <th
+                      className="text-left p-2 font-semibold cursor-pointer min-w-[220px]"
+                      onClick={() => ordenar('descricao_item')}
+                    >
+                      <span className="inline-flex items-center gap-1">
+                        Descrição <IconeOrdem campo="descricao_item" />
+                      </span>
+                    </th>
+                    <th className="text-left p-2 font-semibold">Indicador</th>
+                    {depositosVisiveis.map((d) => (
+                      <th
+                        key={d.codigo}
+                        className="text-right p-2 font-semibold whitespace-nowrap"
+                        title={d.nomeCadastrado === false ? 'Depósito sem nome cadastrado' : d.nome}
+                      >
+                        {d.rotulo}
+                      </th>
+                    ))}
+                    <th
+                      className="text-right p-2 font-bold text-[#0B6E99] cursor-pointer whitespace-nowrap bg-blue-50"
+                      title="Soma dos depósitos exibidos"
+                      onClick={() => ordenar('total_em_estoque')}
+                    >
+                      <span className="inline-flex items-center gap-1">
+                        Total <IconeOrdem campo="total_em_estoque" />
+                      </span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {loadingMatriz ? (
+                    <tr>
+                      <td
+                        colSpan={5 + depositosVisiveis.length}
+                        className="p-8 text-center text-slate-400"
+                      >
+                        <RefreshCw className="w-5 h-5 animate-spin mx-auto mb-2" />
+                        Carregando posição de estoque…
+                      </td>
+                    </tr>
+                  ) : !matriz || matriz.itens.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={5 + depositosVisiveis.length}
+                        className="p-8 text-center text-slate-400"
+                      >
+                        <div>Nenhum item encontrado com os filtros atuais.</div>
+                        {situacao !== '' && (
+                          <div className="text-[11px] mt-1">
+                            O filtro de <strong>Situação</strong> está ativo — escolha{' '}
+                            <strong>Todos</strong> para ampliar a lista.
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  ) : (
+                    matriz.itens.map((item, idx) => (
+                      <LinhaItem
+                        key={item.codigo_item}
+                        item={item}
+                        depositos={depositosVisiveis}
+                        indicadores={indicadoresVisiveis}
+                        zebra={idx % 2 === 1}
+                      />
+                    ))
+                  )}
+                </tbody>
+                {matriz && matriz.itens.length > 0 && (
+                  <tfoot>
+                    <tr className="bg-slate-100 font-bold text-slate-700">
+                      <td className="p-2 sticky left-0 bg-slate-100" colSpan={3}>
+                        TOTAL DO RECORTE
+                      </td>
+                      {depositosVisiveis.map((d) => {
+                        const dep = dash?.porDeposito.find((x) => x.deposito === d.codigo)
+                        return (
+                          <td key={d.codigo} className="p-2 text-right text-[11px]">
+                            <div>{dep ? formatNumber(dep.em_estoque) : '—'}</div>
+                            {detalhar && (
+                              <div className="text-[10px] font-normal text-slate-500">
+                                {dep ? formatNumber(dep.transito) : '—'} /{' '}
+                                {dep ? formatNumber(dep.aberto) : '—'}
+                              </div>
+                            )}
+                            <div className="text-[10px] font-normal text-emerald-700">
+                              {dep ? formatNumber(dep.real) : '—'}
+                            </div>
+                          </td>
+                        )
+                      })}
+                      <td className="p-2 text-right bg-blue-50">
+                        {formatNumber(matriz.totais.em_estoque)}
+                      </td>
+                    </tr>
+                  </tfoot>
+                )}
+              </table>
+            </div>
+
+            {/* paginação */}
+            {matriz && matriz.totalPaginas > 1 && (
+              <div className="flex items-center justify-between p-2 border-t border-slate-200 text-xs">
+                <div className="flex items-center gap-2 text-slate-500">
+                  <span>
+                    Página {matriz.pagina} de {matriz.totalPaginas}
+                  </span>
+                  <select
+                    value={porPagina}
+                    onChange={(e) => {
+                      setPorPagina(Number(e.target.value))
+                      setPagina(1)
+                    }}
+                    className="h-7 px-1 border border-slate-300 rounded text-xs"
+                  >
+                    {[25, 50, 100, 200].map((n) => (
+                      <option key={n} value={n}>
+                        {n} por página
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex items-center gap-1">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-7 px-2"
+                    disabled={matriz.pagina <= 1}
+                    onClick={() => setPagina((p) => Math.max(1, p - 1))}
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-7 px-2"
+                    disabled={matriz.pagina >= matriz.totalPaginas}
+                    onClick={() => setPagina((p) => Math.min(matriz.totalPaginas, p + 1))}
+                  >
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </Button>
+                </div>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       {/* ---------------- relatório: maior valor imobilizado ---------------- */}
       <Card className="shadow-xs">

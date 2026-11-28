@@ -88,6 +88,46 @@ export interface EstoqueRealMatrizResult {
   }
 }
 
+/**
+ * Modo RELATÓRIO — dado PLANO (item × depósito).
+ *
+ * O servidor devolve as folhas sem agregação de nível, porque a hierarquia da
+ * árvore é reordenável na tela: agregar por nível no SQL cravaria a ordem.
+ * A montagem da árvore vive em `lib/estoqueArvore.ts`.
+ */
+export interface LinhaEstoqueArvore {
+  codigo_item: string
+  descricao_item: string
+  nome_grupo: string
+  nome_subgrupo: string
+  deposito: string
+  em_estoque: number
+  transito: number
+  aberto: number
+  /** Coluna "Estoque Real" da planilha. NUNCA recalculado. */
+  saldo: number
+  /** true quando `estoque_liquido` é NULL na base: a tela mostra "—", não 0. */
+  sem_saldo: boolean
+}
+
+export interface EstoqueRealArvoreResult {
+  depositos: DepositoInfo[]
+  linhas: LinhaEstoqueArvore[]
+  totalLinhas: number
+  totalItens: number
+  /** Totais do recorte, do servidor: conferência do TOTAL montado na tela. */
+  totais: {
+    em_estoque: number
+    transito: number
+    aberto: number
+    saldo: number
+    sem_saldo: number
+  }
+  /** true quando o servidor cortou a lista pelo limite de segurança. */
+  truncado: boolean
+  ultimaCarga: string | null
+}
+
 export interface EstoqueRealDashboardResult {
   kpis: {
     itensDistintos: number
@@ -222,6 +262,19 @@ export async function fetchEstoqueRealMatriz(params?: {
         ordenarPor: params?.ordenarPor || 'total_valor',
         direcao: params?.direcao || 'desc',
       },
+      signal: params?.signal,
+    }),
+  )
+}
+
+export async function fetchEstoqueRealArvore(params?: {
+  filters?: EstoqueRealFiltros
+  signal?: AbortSignal
+}): Promise<EstoqueRealArvoreResult> {
+  return withAuthRetry(() =>
+    pb.send<EstoqueRealArvoreResult>('/backend/v1/estoque-real/arvore', {
+      method: 'POST',
+      body: { filters: params?.filters || {} },
       signal: params?.signal,
     }),
   )
