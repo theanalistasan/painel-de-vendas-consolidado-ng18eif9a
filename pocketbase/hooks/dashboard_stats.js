@@ -2275,28 +2275,77 @@ var __dashboardStatsHandler = (e) => {
           "   OR UPPER(TRIM(COALESCE(grupo_item,''))) IN ('PEÇAS', 'PECAS', 'TINTAS', 'ACESSÓRIOS', 'ACESSORIOS')) " +
           'GROUP BY substr(data_lancamento, 1, 7), 2'
 
-        // ⚠ ARMADILHA DO GOJA: `b: 0.0` vira int64 no Go e o Scan falha em
-        // qualquer valor com decimais ("converting driver.Value type float64
-        // (1.734e+06) to a int64") — era o que derrubava esta série EM TODA
-        // execução do 'charts' (log 28/11 15:03). Campo que recebe SUM/float
-        // tem de nascer como STRING e ser convertido com toNum() depois.
-        const histRows = arrayOf(
-          new DynamicModel({
-            a: '',
-            cat: '',
-            b: '',
-          }),
-        )
-        $app.db().newQuery(histSql).all(histRows)
+        // PERF (2026-11-28): esta série (2015+ → hoje) era a consulta mais cara
+        // do 'charts' — 913 ms de 1173 ms medidos em cache frio. Mas ela só muda
+        // quando entra venda nova: ficava refeita a cada troca de filtro sem
+        // qualquer ganho. Agora é cacheada por 30 min, com chave que inclui o
+        // WHERE dos filtros globais (é o que a consulta respeita).
+        //
+        // ⚠ Duas armadilhas que já quebraram esta série:
+        //  1. `b: 0.0` no DynamicModel vira int64 no Go e o Scan MORRIA em
+        //     qualquer valor decimal ("converting float64 (1.734e+06) to int64")
+        //     — o gráfico de Equipamentos/Insumos ficou VAZIO em produção até
+        //     28/11. Campo de SUM nasce como STRING e vira toNum() depois.
+        //  2. o cache guarda os arrays JÁ processados; devolver o mesmo objeto
+        //     para duas respostas é seguro porque ninguém muta o conteúdo depois.
+        const HIST_TTL_MS = 1800000 // 30 min
+        const histCacheKey =
+          'equip-insumos:' +
+          sqlWhereGlobalRestrictedVendas +
+          ':len' +
+          String(sqlWhereGlobalRestrictedVendas.length)
+        let histCache = null
+        try {
+          if (typeof globalThis !== 'undefined' && globalThis) {
+            if (
+              !globalThis.__skipHistCache ||
+              typeof globalThis.__skipHistCache.get !== 'function'
+            ) {
+              globalThis.__skipHistCache = new Map()
+            }
+            histCache = globalThis.__skipHistCache
+          }
+        } catch (histCacheErr) {
+          histCache = null
+        }
 
-        const equipPorMes = {}
-        const insumoPorMes = {}
-        for (let i = 0; i < histRows.length; i++) {
-          const periodo = histRows[i].a
-          if (!periodo || periodo.indexOf('-') < 0) continue
-          const valor = toNum(histRows[i].b)
-          if (String(histRows[i].cat) === 'EQUIPAMENTOS') equipPorMes[periodo] = valor
-          else insumoPorMes[periodo] = valor
+        let equipPorMes = null
+        let insumoPorMes = null
+        const histHit = histCache ? histCache.get(histCacheKey) : null
+        if (histHit && histHit.expiresAt > Date.now()) {
+          equipPorMes = histHit.equipPorMes
+          insumoPorMes = histHit.insumoPorMes
+        }
+
+        if (!equipPorMes || !insumoPorMes) {
+          const histRows = arrayOf(
+            new DynamicModel({
+              a: '',
+              cat: '',
+              b: '',
+            }),
+          )
+          $app.db().newQuery(histSql).all(histRows)
+
+          equipPorMes = {}
+          insumoPorMes = {}
+          for (let hi = 0; hi < histRows.length; hi++) {
+            const periodoH = histRows[hi].a
+            if (!periodoH || periodoH.indexOf('-') < 0) continue
+            const valorH = toNum(histRows[hi].b)
+            if (String(histRows[hi].cat) === 'EQUIPAMENTOS') equipPorMes[periodoH] = valorH
+            else insumoPorMes[periodoH] = valorH
+          }
+
+          if (histCache) {
+            try {
+              histCache.set(histCacheKey, {
+                equipPorMes: equipPorMes,
+                insumoPorMes: insumoPorMes,
+                expiresAt: Date.now() + HIST_TTL_MS,
+              })
+            } catch (_) {}
+          }
         }
 
         // Ordena por mês (mesmo resultado do antigo ORDER BY 1 ASC)
