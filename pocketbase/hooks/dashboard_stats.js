@@ -2339,6 +2339,7 @@ var __dashboardStatsHandler = (e) => {
         console.error('dashboard_stats: historico equipamentos/insumos falhou:', err)
       }
 
+      __mark('s5.3.start')
       // 5.3) clientesAtivosEquipamentos, clientesAtivosInsumos e segregados (Tintas, Acessórios, Peças)
       // REGRA DE NEGÓCIO (Ciclo C): Mostra SEMPRE os últimos 6 meses da base (terminando no último mês disponível, ex: Ago-2026),
       // comparados com o mesmo mês do ano anterior e retrasado, independente de período/canal/vendedor/base.
@@ -2577,6 +2578,7 @@ var __dashboardStatsHandler = (e) => {
       }
 
       // ============================================================
+      __mark('s5.5.start')
       // 5.5) Vendas por Canal & Vendas por Deploy (Visão Geral & Canais)
       // Agregação rápida cruzando canais_clientes (eh_canal = SIM/1/true) com resumo_vendas_mensal
       // Respeita todos os filtros ativos (sqlWhere)
