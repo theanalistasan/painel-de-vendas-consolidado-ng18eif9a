@@ -1514,6 +1514,7 @@ var __dashboardStatsHandler = (e) => {
         })
       }
 
+      __mark('s2.2.start')
       // 2.2) vendasPorAno — Mostra SEMPRE todos os anos da base respeitando SOMENTE os 5 filtros globais (Ciclo C)
       const anoSql =
         'SELECT CAST(ano AS TEXT) AS a, COALESCE(SUM(total_linha),0) AS b, ' +
@@ -1542,6 +1543,7 @@ var __dashboardStatsHandler = (e) => {
         anoAnterior = faturamento
       }
 
+      __mark('s2.3.start')
       // 2.3–2.6) grupoItem, topVendedores, topClientes e estado
       // OTIMIZAÇÃO: as 4 agregações usavam 4 varreduras completas do resumo com o MESMO
       // sqlWhere. Agora uma única varredura (UNION ALL com rótulo de dimensão) produz as
@@ -1651,6 +1653,7 @@ var __dashboardStatsHandler = (e) => {
         valueLiquido: r.v2 || 0,
       }))
 
+      __mark('s2.7.start')
       // 2.7) revendasFaturamento
       const revendaConfigs = [
         { id: 'adenil', patterns: ['ADENIL', 'ADENILL'] },
@@ -1746,6 +1749,7 @@ var __dashboardStatsHandler = (e) => {
         console.error('dashboard_stats: revendasFaturamento falhou:', err)
       }
 
+      __mark('s2.8.start')
       // 2.8) vendasPorGrupoItemMensal — últimos 6 meses
       // REGRA DE NEGÓCIO (Visão Canais): este gráfico mostra SEMPRE os últimos 6 meses
       // completos da base, IGNORANDO o filtro de período (ano/mês/dia/dataDe/dataAte)
@@ -2293,11 +2297,16 @@ var __dashboardStatsHandler = (e) => {
           "   OR UPPER(TRIM(COALESCE(grupo_item,''))) IN ('PEÇAS', 'PECAS', 'TINTAS', 'ACESSÓRIOS', 'ACESSORIOS')) " +
           'GROUP BY substr(data_lancamento, 1, 7), 2'
 
+        // ⚠ ARMADILHA DO GOJA: `b: 0.0` vira int64 no Go e o Scan falha em
+        // qualquer valor com decimais ("converting driver.Value type float64
+        // (1.734e+06) to a int64") — era o que derrubava esta série EM TODA
+        // execução do 'charts' (log 28/11 15:03). Campo que recebe SUM/float
+        // tem de nascer como STRING e ser convertido com toNum() depois.
         const histRows = arrayOf(
           new DynamicModel({
             a: '',
             cat: '',
-            b: 0.0,
+            b: '',
           }),
         )
         $app.db().newQuery(histSql).all(histRows)
