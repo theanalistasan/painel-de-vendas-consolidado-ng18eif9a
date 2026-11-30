@@ -57,6 +57,11 @@ var __dashboardStatsHandler = (e) => {
     }
     const onlyCore = parts === 'core'
     const onlyCharts = parts === 'charts'
+    const __t0 = Date.now()
+    const __marks = []
+    const __mk = (l) => {
+      __marks.push(l + '@' + (Date.now() - __t0))
+    }
 
     // PERF (2026-11-18): `filterOptions.vendedorCliente` é a MAIOR parte do
     // payload — 1.334 itens, 81,8 KB de 107 KB (76% de cada resposta), vinda de
@@ -1246,6 +1251,7 @@ var __dashboardStatsHandler = (e) => {
       console.error('dashboard_stats: breakdown porAno falhou:', porAnoErr)
     }
 
+    __mk('sec2.in')
     // ============================================================
     // 2) Charts
     // ============================================================
@@ -1799,6 +1805,7 @@ var __dashboardStatsHandler = (e) => {
       } catch (err) {
         console.error('dashboard_stats: vendasPorGrupoItemMensal falhou:', err)
       }
+      __mk('sec2.out')
     } // fim do if (!onlyCore) — seção 2 (Charts)
 
     // ============================================================
@@ -2222,6 +2229,7 @@ var __dashboardStatsHandler = (e) => {
       maxDataLancamento: maxLancamento,
     }
 
+    __mk('sec5.in')
     // ============================================================
     // 5) Queries de Análise
     // ============================================================
@@ -2794,6 +2802,7 @@ var __dashboardStatsHandler = (e) => {
           canalAggErr,
         )
       }
+      __mk('sec5.out')
     } // fim do if (!onlyCore) — seção 5 (Queries de Análise)
 
     const chartsPayload = {
@@ -2848,6 +2857,17 @@ var __dashboardStatsHandler = (e) => {
         filterOptions: filterOptions,
       }
     }
+
+    try {
+      console.log(
+        'dashboard_stats PERF2 parts=' +
+          parts +
+          ' ' +
+          __marks.join(' ') +
+          ' total=' +
+          (Date.now() - __t0),
+      )
+    } catch (_) {}
 
     // Salva no cache por 5 minutos
     try {
