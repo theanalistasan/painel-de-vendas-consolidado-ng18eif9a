@@ -62,6 +62,11 @@ var __dashboardStatsHandler = (e) => {
     const __mk = (l) => {
       __marks.push(l + '@' + (Date.now() - __t0))
     }
+    const __t0 = Date.now()
+    const __marks = []
+    const __mk = (l) => {
+      __marks.push(l + '@' + (Date.now() - __t0))
+    }
 
     // PERF (2026-11-18): `filterOptions.vendedorCliente` é a MAIOR parte do
     // payload — 1.334 itens, 81,8 KB de 107 KB (76% de cada resposta), vinda de
@@ -1015,6 +1020,7 @@ var __dashboardStatsHandler = (e) => {
       return isNaN(n) ? 0 : n
     }
 
+    __mk('sec1.in')
     // ============================================================
     // 1) KPIs
     // ============================================================
@@ -1251,6 +1257,7 @@ var __dashboardStatsHandler = (e) => {
       console.error('dashboard_stats: breakdown porAno falhou:', porAnoErr)
     }
 
+    __mk('sec2.in')
     __mk('sec2.in')
     // ============================================================
     // 2) Charts
@@ -1887,6 +1894,7 @@ var __dashboardStatsHandler = (e) => {
       console.error('dashboard_stats: recentSales falhou:', err)
     }
 
+    __mk('sec4.in')
     // ============================================================
     // 4) filterOptions — Buscado das tabelas de resumo (< 20ms!)
     // ============================================================
@@ -2864,7 +2872,7 @@ var __dashboardStatsHandler = (e) => {
 
     try {
       console.log(
-        'dashboard_stats PERF2 parts=' +
+        'dashboard_stats PERF3 parts=' +
           parts +
           ' ' +
           __marks.join(' ') +
