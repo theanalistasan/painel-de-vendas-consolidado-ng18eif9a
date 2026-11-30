@@ -57,11 +57,6 @@ var __dashboardStatsHandler = (e) => {
     }
     const onlyCore = parts === 'core'
     const onlyCharts = parts === 'charts'
-    const __t0 = Date.now()
-    const __marks = []
-    const __mk = (l) => {
-      __marks.push(l + '@' + (Date.now() - __t0))
-    }
 
     // PERF (2026-11-18): `filterOptions.vendedorCliente` é a MAIOR parte do
     // payload — 1.334 itens, 81,8 KB de 107 KB (76% de cada resposta), vinda de
@@ -1015,7 +1010,6 @@ var __dashboardStatsHandler = (e) => {
       return isNaN(n) ? 0 : n
     }
 
-    __mk('sec1.in')
     // ============================================================
     // 1) KPIs
     // ============================================================
@@ -1252,8 +1246,6 @@ var __dashboardStatsHandler = (e) => {
       console.error('dashboard_stats: breakdown porAno falhou:', porAnoErr)
     }
 
-    __mk('sec2.in')
-    __mk('sec2.in')
     // ============================================================
     // 2) Charts
     // ============================================================
@@ -1510,7 +1502,6 @@ var __dashboardStatsHandler = (e) => {
         })
       }
 
-      __mk('2.1.fim')
       // 2.2) vendasPorAno — Mostra SEMPRE todos os anos da base respeitando SOMENTE os 5 filtros globais (Ciclo C)
       const anoSql =
         'SELECT CAST(ano AS TEXT) AS a, COALESCE(SUM(total_linha),0) AS b, ' +
@@ -1539,7 +1530,6 @@ var __dashboardStatsHandler = (e) => {
         anoAnterior = faturamento
       }
 
-      __mk('2.2.fim')
       // 2.3–2.6) grupoItem, topVendedores, topClientes e estado
       // OTIMIZAÇÃO: as 4 agregações usavam 4 varreduras completas do resumo com o MESMO
       // sqlWhere. Agora uma única varredura (UNION ALL com rótulo de dimensão) produz as
@@ -1649,7 +1639,6 @@ var __dashboardStatsHandler = (e) => {
         valueLiquido: r.v2 || 0,
       }))
 
-      __mk('2.6.fim')
       // 2.7) revendasFaturamento
       const revendaConfigs = [
         { id: 'adenil', patterns: ['ADENIL', 'ADENILL'] },
@@ -1745,7 +1734,6 @@ var __dashboardStatsHandler = (e) => {
         console.error('dashboard_stats: revendasFaturamento falhou:', err)
       }
 
-      __mk('2.7.fim')
       // 2.8) vendasPorGrupoItemMensal — últimos 6 meses
       // REGRA DE NEGÓCIO (Visão Canais): este gráfico mostra SEMPRE os últimos 6 meses
       // completos da base, IGNORANDO o filtro de período (ano/mês/dia/dataDe/dataAte)
@@ -1811,7 +1799,6 @@ var __dashboardStatsHandler = (e) => {
       } catch (err) {
         console.error('dashboard_stats: vendasPorGrupoItemMensal falhou:', err)
       }
-      __mk('sec2.out')
     } // fim do if (!onlyCore) — seção 2 (Charts)
 
     // ============================================================
@@ -1889,7 +1876,6 @@ var __dashboardStatsHandler = (e) => {
       console.error('dashboard_stats: recentSales falhou:', err)
     }
 
-    __mk('sec4.in')
     // ============================================================
     // 4) filterOptions — Buscado das tabelas de resumo (< 20ms!)
     // ============================================================
@@ -2236,7 +2222,6 @@ var __dashboardStatsHandler = (e) => {
       maxDataLancamento: maxLancamento,
     }
 
-    __mk('sec5.in')
     // ============================================================
     // 5) Queries de Análise
     // ============================================================
@@ -2809,7 +2794,6 @@ var __dashboardStatsHandler = (e) => {
           canalAggErr,
         )
       }
-      __mk('sec5.out')
     } // fim do if (!onlyCore) — seção 5 (Queries de Análise)
 
     const chartsPayload = {
@@ -2865,17 +2849,6 @@ var __dashboardStatsHandler = (e) => {
       }
     }
 
-    try {
-      console.log(
-        'dashboard_stats PERF3 parts=' +
-          parts +
-          ' ' +
-          __marks.join(' ') +
-          ' total=' +
-          (Date.now() - __t0),
-      )
-    } catch (_) {}
-
     // Salva no cache por 5 minutos
     try {
       if (typeof globalThis !== 'undefined' && globalThis) {
@@ -2902,9 +2875,25 @@ var __dashboardStatsHandler = (e) => {
           const firstKey = globalThis.__skipDashboardCache.keys().next().value
           if (firstKey) globalThis.__skipDashboardCache.delete(firstKey)
         }
+        // PERF (2026-11-30): sem filtro de período a carga é a mais cara
+        // (medido: 7,5-8,9 s a frio x 0,31 s com ano/mês bem delimitado) porque
+        // os gráficos varrem `vendas` inteira em 7 consultas (2.3-2.6 ~2,0 s e
+        // 2.7 revendasFaturamento ~3,7 s). O painel abre SEM período por padrão,
+        // então todo mundo pagava o pior caso a cada 5 min. Sem período o
+        // resultado só muda quando entra venda nova — e importação e consolidação
+        // limpam este cache explicitamente. Portanto: 30 min sem período,
+        // 5 min quando há recorte de período.
+        const temFiltroPeriodo = !!(
+          f &&
+          ((f.ano && f.ano.length) ||
+            (f.mes && f.mes.length) ||
+            (f.dia && f.dia.length) ||
+            f.dataDe ||
+            f.dataAte)
+        )
         globalThis.__skipDashboardCache.set(cacheKey, {
           data: responsePayload,
-          expiresAt: Date.now() + 300000,
+          expiresAt: Date.now() + (temFiltroPeriodo ? 300000 : 1800000),
         })
       }
     } catch (cacheWriteErr) {

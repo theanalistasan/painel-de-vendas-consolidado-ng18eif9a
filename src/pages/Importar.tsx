@@ -378,6 +378,20 @@ function BaseImportCard({
       }
       setResult(finalResult)
 
+      // PERF (2026-11-30): WARM-UP do cache do dashboard. Importação e
+      // consolidação limpam `__skipDashboardCache`, então a primeira pessoa que
+      // abrisse o painel pagava a carga fria (medido: 7,5-8,9 s). Aqui
+      // recalculamos a visão padrão em background, ainda na tela de importação,
+      // para o painel já estar quente quando alguém entrar.
+      void (async () => {
+        try {
+          const { fetchDashboardStats } = await import('@/services/sales')
+          await fetchDashboardStats({}, { timeoutMs: 120000 })
+        } catch {
+          // warm-up é best-effort: falhar aqui não afeta a importação
+        }
+      })()
+
       // Notifica o parent para armazenar o resultado desta base específica
       // e atualizar o total de registros na base consultando o backend.
       if (onImported) onImported(finalResult)
