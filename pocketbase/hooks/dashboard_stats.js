@@ -62,11 +62,6 @@ var __dashboardStatsHandler = (e) => {
     const __mk = (l) => {
       __marks.push(l + '@' + (Date.now() - __t0))
     }
-    const __t0 = Date.now()
-    const __marks = []
-    const __mk = (l) => {
-      __marks.push(l + '@' + (Date.now() - __t0))
-    }
 
     // PERF (2026-11-18): `filterOptions.vendedorCliente` é a MAIOR parte do
     // payload — 1.334 itens, 81,8 KB de 107 KB (76% de cada resposta), vinda de
