@@ -1508,6 +1508,7 @@ var __dashboardStatsHandler = (e) => {
         })
       }
 
+      __mk('2.1.fim')
       // 2.2) vendasPorAno — Mostra SEMPRE todos os anos da base respeitando SOMENTE os 5 filtros globais (Ciclo C)
       const anoSql =
         'SELECT CAST(ano AS TEXT) AS a, COALESCE(SUM(total_linha),0) AS b, ' +
@@ -1536,6 +1537,7 @@ var __dashboardStatsHandler = (e) => {
         anoAnterior = faturamento
       }
 
+      __mk('2.2.fim')
       // 2.3–2.6) grupoItem, topVendedores, topClientes e estado
       // OTIMIZAÇÃO: as 4 agregações usavam 4 varreduras completas do resumo com o MESMO
       // sqlWhere. Agora uma única varredura (UNION ALL com rótulo de dimensão) produz as
@@ -1645,6 +1647,7 @@ var __dashboardStatsHandler = (e) => {
         valueLiquido: r.v2 || 0,
       }))
 
+      __mk('2.6.fim')
       // 2.7) revendasFaturamento
       const revendaConfigs = [
         { id: 'adenil', patterns: ['ADENIL', 'ADENILL'] },
@@ -1740,6 +1743,7 @@ var __dashboardStatsHandler = (e) => {
         console.error('dashboard_stats: revendasFaturamento falhou:', err)
       }
 
+      __mk('2.7.fim')
       // 2.8) vendasPorGrupoItemMensal — últimos 6 meses
       // REGRA DE NEGÓCIO (Visão Canais): este gráfico mostra SEMPRE os últimos 6 meses
       // completos da base, IGNORANDO o filtro de período (ano/mês/dia/dataDe/dataAte)
