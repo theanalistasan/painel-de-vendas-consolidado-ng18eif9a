@@ -1,39 +1,54 @@
-// Coleta de Estoque Real / Estoque Faltante direto do SAP B1 (Service Layer -> SQLQueries).
+// Coleta de Estoque Real / Estoque Faltante direto do SAP B1 (Service Layer).
 // Substitui a importacao manual da planilha "Estoque Real": cada rodada SUBSTITUI a base inteira.
 //
-// Job: 'sap_coleta_estoque_real' — 15 */3 * * * UTC
-//   BRT (UTC-3): 09:15, 12:15, 15:15, 18:15, 21:15, 00:15, 03:15, 06:15 — cada 3 horas, iniciando 09:15.
+// Job: 'sap_coleta_estoque_real' — 45 11,15,19 * * 1-5  (UTC)
+//   America/Sao_Paulo (UTC-3): 08:45, 12:45 e 16:45, segunda a sexta.
 //
-// Regra de escopo do Skip (PocketBase JSVM): TODA a logica vive DENTRO de cada callback.
+// COMO O SERVICE LAYER REALMENTE FUNCIONA (validado em PRD, SL 1000300):
+//   1) POST /SQLQueries NAO executa SQL — CRIA uma consulta salva.
+//      Executar e' POST /SQLQueries('<CODIGO>')/List com body {"ParamList":"nome='valor'&..."}.
+//   2) Apagar/recriar a consulta a cada pagina custa ~45 s por pagina. Aqui a consulta
+//      tem CODIGO FIXO (EST_PAINEL), e' criada uma vez e depois so' atualizada por PATCH
+//      (~0,5 s), e a paginacao e' por keyset (ItemCode, WhsCode) com ORDER BY.
+//   3) O SL devolve no maximo 20 linhas por execucao -> TOP 19.
+//   4) OMGP (nome do grupo de material) e' bloqueada no SQL: o nome vem de GET /MaterialGroups.
+//      A expressao IFNULL(a,0)-IFNULL(b,0) e' rejeitada -> estoque_liquido e' calculado aqui.
+//   5) A sessao vai no header Cookie: B1SESSION=<SessionId> do /Login (dura 30 min).
+//
+// Regra de escopo do Skip (PocketBase JSVM): TODA a logica vive DENTRO do callback.
 // Nenhum helper, const ou function no topo do arquivo (o deploy rejeita com "Hook scoping error").
 
-cronAdd('sap_coleta_estoque_real', '15 */3 * * *', () => {
-  const SQL_ESTOQUE = `SELECT
-    T1."ItemCode"      AS codigo_item,
-    T1."ItemName"      AS descricao_item,
-    T1."FrgnName"      AS descricao_ingles,
-    T1."MatGrp"        AS codigo_grupo,
-    T3."Descrip"       AS nome_grupo,
-    T1."ItmsGrpCod"    AS codigo_subgrupo,
-    T2."ItmsGrpNam"    AS nome_subgrupo,
-    T1."SWW"           AS item_code,
-    T0."WhsCode"       AS deposito,
-    T0."OnHand"        AS quantidade_estoque,
-    T0."OnOrder"       AS em_transito,
-    T0."IsCommited"    AS pedido_venda,
-    (IFNULL(T0."OnHand",0) - IFNULL(T0."IsCommited",0)) AS estoque_liquido,
-    T0."AvgPrice"      AS custo_item,
-    T1."U_ULTIMAVENDA" AS ultima_venda
-FROM "SBO_ROLAND_PRD"."OITM" T1
-LEFT JOIN "SBO_ROLAND_PRD"."OITW" T0 ON T1."ItemCode" = T0."ItemCode"
-LEFT JOIN "SBO_ROLAND_PRD"."OITB" T2 ON T2."ItmsGrpCod" = T1."ItmsGrpCod"
-LEFT JOIN "SBO_ROLAND_PRD"."OMGP" T3 ON T3."MatGrp" = T1."MatGrp"
-WHERE T1."validFor" = 'Y'
-  AND T0."WhsCode" IN ('01','20')
-  AND T1."MatGrp" IN (1,2,4,5,30)`
-
-  const inicioIso = new Date().toISOString()
+cronAdd('sap_coleta_estoque_real', '45 11,15,19 * * 1-5', () => {
   const startedAt = Date.now()
+  const inicioIso = new Date().toISOString()
+
+  const SQL_CODE = 'EST_PAINEL'
+  const TOP_N = 19
+  const MIN_LINHAS = 1000
+  const MAX_PAGINAS = 600
+  const DEPOSITOS = "('01','20')"
+  const MATGRP = '(1,2,4,5,30)'
+
+  const SQL_ESTOQUE =
+    'SELECT TOP ' +
+    TOP_N +
+    ' T1."ItemCode" AS "codigo_item", T1."ItemName" AS "descricao_item",' +
+    ' T1."FrgnName" AS "descricao_ingles", T1."MatGrp" AS "codigo_grupo",' +
+    ' T1."ItmsGrpCod" AS "codigo_subgrupo", T2."ItmsGrpNam" AS "nome_subgrupo",' +
+    ' T1."SWW" AS "item_code", T0."WhsCode" AS "deposito",' +
+    ' T0."OnHand" AS "quantidade_estoque", T0."OnOrder" AS "em_transito",' +
+    ' T0."IsCommited" AS "pedido_venda", T0."AvgPrice" AS "custo_item",' +
+    ' T1."U_ULTIMAVENDA" AS "ultima_venda"' +
+    ' FROM "OITM" T1' +
+    ' LEFT JOIN "OITW" T0 ON T1."ItemCode" = T0."ItemCode"' +
+    ' LEFT JOIN "OITB" T2 ON T2."ItmsGrpCod" = T1."ItmsGrpCod"' +
+    ' WHERE T1."validFor" = \'Y\'' +
+    ' AND T0."WhsCode" IN ' +
+    DEPOSITOS +
+    ' AND T1."MatGrp" IN ' +
+    MATGRP +
+    ' AND (T1."ItemCode" > :pc OR (T1."ItemCode" = :pc AND T0."WhsCode" > :pw))' +
+    ' ORDER BY T1."ItemCode", T0."WhsCode"'
 
   const logAction = (action, details) => {
     try {
@@ -49,13 +64,6 @@ WHERE T1."validFor" = 'Y'
     }
   }
 
-  const SAP_URL = String(
-    $secrets.get('SAP_B1_URL') || 'https://roland.ananim.com.br/b1s/v1',
-  ).replace(/\/+$/, '')
-  const SAP_DB = $secrets.get('SAP_B1_COMPANY') || 'SBO_ROLAND_PRD'
-  const SAP_USER = $secrets.get('SAP_B1_USER') || ''
-  const SAP_PASS = $secrets.get('SAP_B1_PASSWORD') || ''
-
   const falhar = (etapa, msg) => {
     $app.logger().error('sap_coleta_estoque: ' + etapa, 'err', msg)
     logAction(
@@ -69,12 +77,36 @@ WHERE T1."validFor" = 'Y'
     return { ok: false, etapa: etapa, detalhe: String(msg).slice(0, 400) }
   }
 
+  const SAP_URL = String(
+    $secrets.get('SAP_B1_URL') || 'https://roland.ananim.com.br/b1s/v1',
+  ).replace(/\/+$/, '')
+  const SAP_DB = $secrets.get('SAP_B1_COMPANY') || 'SBO_ROLAND_PRD'
+  const SAP_USER = $secrets.get('SAP_B1_USER') || ''
+  const SAP_PASS = $secrets.get('SAP_B1_PASSWORD') || ''
+
   if (!SAP_USER || !SAP_PASS) {
     return falhar('Credenciais', 'Segredos SAP_B1_USER / SAP_B1_PASSWORD nao configurados.')
   }
 
-  // 1) LOGIN
   let sid = ''
+
+  // Chamada generica ao Service Layer. A sessao SEMPRE vai como Cookie: B1SESSION=<SessionId>.
+  const slCall = (method, path, body, timeout) => {
+    const headers = { 'Content-Type': 'application/json' }
+    if (sid) headers.Cookie = 'B1SESSION=' + sid
+    const opts = { url: SAP_URL + path, method: method, headers: headers, timeout: timeout || 90 }
+    if (body !== undefined && body !== null) opts.body = JSON.stringify(body)
+    const res = $http.send(opts)
+    let json = null
+    try {
+      json = res.json
+    } catch (pErr) {
+      json = null
+    }
+    return { status: res.statusCode, json: json, raw: String(res.raw || '') }
+  }
+
+  // 1) LOGIN — falha aqui aborta sem tocar a base
   try {
     const loginRes = $http.send({
       url: SAP_URL + '/Login',
@@ -94,134 +126,257 @@ WHERE T1."validFor" = 'Y'
     return falhar('Login', String(loginErr.message || loginErr))
   }
 
-  // 2) CONSULTA (SQL do Gerenciador de Consultas replicado no Service Layer)
-  let rows = []
-  try {
-    const qRes = $http.send({
-      url: SAP_URL + '/SQLQueries',
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Cookie: 'B1SESSION=' + sid },
-      body: JSON.stringify({ SqlText: SQL_ESTOQUE }),
-      timeout: 180,
-    })
-    if (qRes.statusCode !== 200) {
-      throw new Error('HTTP ' + qRes.statusCode + ' — ' + String(qRes.raw || '').slice(0, 500))
+  const logout = () => {
+    try {
+      slCall('POST', '/Logout', null, 30)
+    } catch (loErr) {
+      /* sessao expira sozinha em 30 min */
     }
-    rows = qRes.json && qRes.json.value ? qRes.json.value : []
-    if (!rows.length && Array.isArray(qRes.json)) rows = qRes.json
-  } catch (qErr) {
-    return falhar('Consulta SQLQueries', String(qErr.message || qErr))
   }
 
-  // 3) GUARDA anti-base-vazia / consulta parcial
-  if (!rows.length || rows.length < 1000) {
-    $app
-      .logger()
-      .warn('sap_coleta_estoque: retorno suspeito, base preservada', 'linhas', rows.length)
-    return falhar(
-      'Retorno vazio/parcial',
-      'SAP retornou ' + rows.length + ' linha(s). Base NAO alterada.',
-    )
-  }
-
-  // 4) MAPEAMENTO para a colecao estoque_sap
-  const num = (v) => {
-    const n = Number(v)
-    return isFinite(n) ? n : 0
-  }
-  const dataCurta = (v) => {
-    const s = String(v || '').trim()
-    if (!/^\d{4}-\d{2}-\d{2}/.test(s)) return ''
-    return s.slice(0, 10) + ' 00:00:00.000Z'
-  }
-  const depositoNorm = (v) => {
-    const s = String(v || '').trim()
-    const n = parseInt(s, 10)
-    return isFinite(n) ? String(n) : s
-  }
-
-  const registros = []
-  const vistos = {}
-  for (let i = 0; i < rows.length; i++) {
-    const r = rows[i]
-    const codigo = String(r.codigo_item || '').trim()
-    if (!codigo) continue
-    const dep = depositoNorm(r.deposito)
-    const chave = codigo + '||' + dep
-    if (vistos[chave]) continue
-    vistos[chave] = 1
-    registros.push({
-      codigo_item: codigo,
-      descricao_item: String(r.descricao_item || ''),
-      descricao_ingles: String(r.descricao_ingles || ''),
-      codigo_grupo: String(r.codigo_grupo == null ? '' : r.codigo_grupo),
-      nome_grupo: String(r.nome_grupo || ''),
-      codigo_subgrupo: String(r.codigo_subgrupo == null ? '' : r.codigo_subgrupo),
-      nome_subgrupo: String(r.nome_subgrupo || ''),
-      item_code: String(r.item_code || ''),
-      deposito: dep,
-      quantidade_estoque: num(r.quantidade_estoque),
-      em_transito: num(r.em_transito),
-      pedido_venda: num(r.pedido_venda),
-      estoque_liquido: num(r.estoque_liquido),
-      custo_item: num(r.custo_item),
-      ultima_venda: dataCurta(r.ultima_venda),
-    })
-  }
-
-  // 5) GRAVACAO — substituicao atomica (sem historico)
-  let gravados = 0
   try {
-    const col = $app.findCollectionByNameOrId('estoque_sap')
-    $app.runInTransaction((txApp) => {
-      txApp.db().newQuery('DELETE FROM estoque_sap').execute()
-      for (let i = 0; i < registros.length; i++) {
-        const r = registros[i]
-        const rec = new Record(col)
-        rec.set('codigo_item', r.codigo_item)
-        if (r.descricao_item) rec.set('descricao_item', r.descricao_item)
-        if (r.descricao_ingles) rec.set('descricao_ingles', r.descricao_ingles)
-        if (r.codigo_grupo) rec.set('codigo_grupo', r.codigo_grupo)
-        if (r.nome_grupo) rec.set('nome_grupo', r.nome_grupo)
-        if (r.codigo_subgrupo) rec.set('codigo_subgrupo', r.codigo_subgrupo)
-        if (r.nome_subgrupo) rec.set('nome_subgrupo', r.nome_subgrupo)
-        if (r.item_code) rec.set('item_code', r.item_code)
-        rec.set('deposito', r.deposito)
-        rec.set('grupo_item', r.codigo_item)
-        rec.set('quantidade_estoque', r.quantidade_estoque)
-        rec.set('em_transito', r.em_transito)
-        rec.set('pedido_venda', r.pedido_venda)
-        rec.set('estoque_liquido', r.estoque_liquido)
-        rec.set('custo_item', r.custo_item)
-        if (r.ultima_venda) rec.set('ultima_venda', r.ultima_venda)
-        rec.set('data_carga', new Date().toISOString())
-        txApp.save(rec)
-        gravados++
+    // 2) CONSULTA SALVA DE CODIGO FIXO: cria uma vez, depois so' PATCH quando o SQL muda.
+    //    (Recriar por pagina custaria ~45 s por pagina em vez de ~0,5 s.)
+    let estadoConsulta = ''
+    try {
+      const atual = slCall('GET', "/SQLQueries('" + SQL_CODE + "')", null, 60)
+      if (atual.status === 200 && atual.json) {
+        const textoAtual = String(atual.json.SqlText || '')
+          .replace(/\s+/g, ' ')
+          .trim()
+        const textoNovo = SQL_ESTOQUE.replace(/\s+/g, ' ').trim()
+        if (textoAtual === textoNovo) {
+          estadoConsulta = 'mantida'
+        } else {
+          const p = slCall('PATCH', "/SQLQueries('" + SQL_CODE + "')", { SqlText: SQL_ESTOQUE }, 60)
+          if (p.status !== 200 && p.status !== 204) {
+            throw new Error('PATCH HTTP ' + p.status + ' — ' + p.raw.slice(0, 300))
+          }
+          estadoConsulta = 'atualizada'
+        }
+      } else {
+        const c = slCall(
+          'POST',
+          '/SQLQueries',
+          { SqlCode: SQL_CODE, SqlName: SQL_CODE, SqlText: SQL_ESTOQUE },
+          60,
+        )
+        if (c.status !== 200 && c.status !== 201) {
+          // corrida: outra rodada criou no meio -> tenta PATCH
+          const p2 = slCall(
+            'PATCH',
+            "/SQLQueries('" + SQL_CODE + "')",
+            { SqlText: SQL_ESTOQUE },
+            60,
+          )
+          if (p2.status !== 200 && p2.status !== 204) {
+            throw new Error(
+              'criacao HTTP ' +
+                c.status +
+                ' (' +
+                c.raw.slice(0, 200) +
+                ') / PATCH HTTP ' +
+                p2.status,
+            )
+          }
+          estadoConsulta = 'atualizada'
+        } else {
+          estadoConsulta = 'criada'
+        }
       }
-    })
-  } catch (txErr) {
-    return falhar('Gravacao (transacao revertida)', String(txErr.message || txErr))
-  }
+    } catch (qErr) {
+      return falhar('Preparo da consulta ' + SQL_CODE, String(qErr.message || qErr))
+    }
 
-  const resumo = {
-    ok: true,
-    linhasSap: rows.length,
-    gravados: gravados,
-    itens: Object.keys(vistos).length,
-    duracaoMs: Date.now() - startedAt,
+    // 3) NOME DO GRUPO DE MATERIAL — OMGP e' bloqueada no SQL, vem da entidade REST.
+    const grupos = {}
+    try {
+      let gskip = 0
+      for (let gp = 0; gp < 30; gp++) {
+        const g = slCall('GET', '/MaterialGroups?$skip=' + gskip, null, 60)
+        if (g.status !== 200) throw new Error('HTTP ' + g.status + ' — ' + g.raw.slice(0, 200))
+        const vals = (g.json && g.json.value) || []
+        if (!vals.length) break
+        for (let i = 0; i < vals.length; i++) {
+          grupos[String(vals[i].MaterialGroupCode || '').trim()] = String(vals[i].Description || '')
+        }
+        gskip += vals.length
+      }
+      if (!Object.keys(grupos).length) throw new Error('MaterialGroups devolveu vazio')
+    } catch (gErr) {
+      return falhar('GET /MaterialGroups', String(gErr.message || gErr))
+    }
+
+    // 4) PAGINACAO POR KEYSET — 19 linhas por chamada, 280 paginas na base atual (~150 s)
+    const rows = []
+    let pagina = 0
+    let pc = ''
+    let pw = ''
+    const tColeta = Date.now()
+    try {
+      for (pagina = 1; pagina <= MAX_PAGINAS; pagina++) {
+        const param =
+          "pc='" + String(pc).replace(/'/g, "''") + "'&pw='" + String(pw).replace(/'/g, "''") + "'"
+        const r = slCall('POST', "/SQLQueries('" + SQL_CODE + "')/List", { ParamList: param }, 90)
+        if (r.status !== 200) {
+          throw new Error('pagina ' + pagina + ' HTTP ' + r.status + ' — ' + r.raw.slice(0, 300))
+        }
+        const vals = (r.json && r.json.value) || (Array.isArray(r.json) ? r.json : [])
+        if (!vals.length) break
+        for (let i = 0; i < vals.length; i++) rows.push(vals[i])
+        const ult = vals[vals.length - 1]
+        pc = String(ult.codigo_item || '')
+        pw = String(ult.deposito || '')
+        if (vals.length < TOP_N) break
+      }
+      if (pagina > MAX_PAGINAS) {
+        throw new Error('limite de ' + MAX_PAGINAS + ' paginas atingido (possivel loop de keyset)')
+      }
+    } catch (lErr) {
+      logout()
+      return falhar('Execucao da consulta ' + SQL_CODE, String(lErr.message || lErr))
+    }
+    const duracaoColeta = Date.now() - tColeta
+
+    // 5) GUARDA anti-base-vazia / consulta parcial
+    if (!rows.length || rows.length < MIN_LINHAS) {
+      logout()
+      $app
+        .logger()
+        .warn('sap_coleta_estoque: retorno suspeito, base preservada', 'linhas', rows.length)
+      return falhar(
+        'Retorno vazio/parcial',
+        'SAP retornou ' + rows.length + ' linha(s). Base NAO alterada.',
+      )
+    }
+
+    // 6) MAPEAMENTO para a colecao estoque_sap
+    const num = (v) => {
+      const n = Number(v)
+      return isFinite(n) ? n : 0
+    }
+    const dataCurta = (v) => {
+      const s = String(v || '').trim()
+      if (!/^\d{4}-\d{2}-\d{2}/.test(s)) return ''
+      return s.slice(0, 10) + ' 00:00:00.000Z'
+    }
+    const depositoNorm = (v) => {
+      const s = String(v || '').trim()
+      const n = parseInt(s, 10)
+      return isFinite(n) ? String(n) : s
+    }
+
+    const registros = []
+    const vistos = {}
+    const codigosVistos = {}
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i]
+      const codigo = String(r.codigo_item || '').trim()
+      if (!codigo) continue
+      const dep = depositoNorm(r.deposito)
+      const chave = codigo + '||' + dep
+      if (vistos[chave]) continue
+      vistos[chave] = 1
+      codigosVistos[codigo] = 1
+      const cg = String(r.codigo_grupo == null ? '' : r.codigo_grupo).trim()
+      registros.push({
+        codigo_item: codigo,
+        descricao_item: String(r.descricao_item || ''),
+        descricao_ingles: String(r.descricao_ingles || ''),
+        codigo_grupo: cg,
+        nome_grupo: String(grupos[cg] || ''),
+        codigo_subgrupo: String(r.codigo_subgrupo == null ? '' : r.codigo_subgrupo),
+        nome_subgrupo: String(r.nome_subgrupo || ''),
+        item_code: String(r.item_code || ''),
+        deposito: dep,
+        quantidade_estoque: num(r.quantidade_estoque),
+        em_transito: num(r.em_transito),
+        pedido_venda: num(r.pedido_venda),
+        // IFNULL(a,0)-IFNULL(b,0) e' rejeitado pelo SQL do SL -> calculado aqui
+        estoque_liquido: num(r.quantidade_estoque) - num(r.pedido_venda),
+        custo_item: num(r.custo_item),
+        ultima_venda: dataCurta(r.ultima_venda),
+      })
+    }
+    const itens = Object.keys(codigosVistos).length
+
+    // 7) GRAVACAO — substituicao atomica (sem historico)
+    let gravados = 0
+    const agoraIso = new Date().toISOString()
+    try {
+      const col = $app.findCollectionByNameOrId('estoque_sap')
+      $app.runInTransaction((txApp) => {
+        txApp.db().newQuery('DELETE FROM estoque_sap').execute()
+        for (let i = 0; i < registros.length; i++) {
+          const r = registros[i]
+          const rec = new Record(col)
+          rec.set('codigo_item', r.codigo_item)
+          if (r.descricao_item) rec.set('descricao_item', r.descricao_item)
+          if (r.descricao_ingles) rec.set('descricao_ingles', r.descricao_ingles)
+          if (r.codigo_grupo) rec.set('codigo_grupo', r.codigo_grupo)
+          if (r.nome_grupo) rec.set('nome_grupo', r.nome_grupo)
+          if (r.codigo_subgrupo) rec.set('codigo_subgrupo', r.codigo_subgrupo)
+          if (r.nome_subgrupo) rec.set('nome_subgrupo', r.nome_subgrupo)
+          if (r.item_code) rec.set('item_code', r.item_code)
+          rec.set('deposito', r.deposito)
+          rec.set('grupo_item', r.codigo_item)
+          rec.set('quantidade_estoque', r.quantidade_estoque)
+          rec.set('em_transito', r.em_transito)
+          rec.set('pedido_venda', r.pedido_venda)
+          rec.set('estoque_liquido', r.estoque_liquido)
+          rec.set('custo_item', r.custo_item)
+          if (r.ultima_venda) rec.set('ultima_venda', r.ultima_venda)
+          rec.set('data_carga', agoraIso)
+          txApp.save(rec)
+          gravados++
+        }
+      })
+    } catch (txErr) {
+      logout()
+      return falhar('Gravacao (transacao revertida)', String(txErr.message || txErr))
+    }
+
+    logout()
+
+    const resumo = {
+      ok: true,
+      linhasSap: rows.length,
+      gravados: gravados,
+      itens: itens,
+      paginas: pagina,
+      consulta: estadoConsulta,
+      grupos: Object.keys(grupos).length,
+      somaEstoque: Math.round(registros.reduce((s, r) => s + r.quantidade_estoque, 0) * 100) / 100,
+      somaTransito: Math.round(registros.reduce((s, r) => s + r.em_transito, 0) * 100) / 100,
+      somaConfirmado: Math.round(registros.reduce((s, r) => s + r.pedido_venda, 0) * 100) / 100,
+      valorImobilizado:
+        Math.round(registros.reduce((s, r) => s + r.quantidade_estoque * r.custo_item, 0) * 100) /
+        100,
+      duracaoColetaMs: duracaoColeta,
+      duracaoMs: Date.now() - startedAt,
+    }
+    logAction(
+      'sap_coleta_estoque_ok',
+      'Coleta concluida em ' +
+        inicioIso +
+        ': ' +
+        gravados +
+        ' linhas gravadas (' +
+        itens +
+        ' item/deposito, ' +
+        pagina +
+        ' paginas) em ' +
+        resumo.duracaoMs +
+        'ms.',
+    )
+    $app.logger().info('sap_coleta_estoque: ok', 'gravados', gravados, 'ms', resumo.duracaoMs)
+    return resumo
+  } catch (fatalErr) {
+    try {
+      logout()
+    } catch (e2) {
+      /* ignore */
+    }
+    return falhar('Erro inesperado', String(fatalErr.message || fatalErr))
   }
-  logAction(
-    'sap_coleta_estoque_ok',
-    'Coleta concluida em ' +
-      inicioIso +
-      ': ' +
-      gravados +
-      ' linhas gravadas (' +
-      resumo.itens +
-      ' item/deposito) em ' +
-      resumo.duracaoMs +
-      'ms.',
-  )
-  $app.logger().info('sap_coleta_estoque: ok', 'gravados', gravados, 'ms', resumo.duracaoMs)
-  return resumo
 })
