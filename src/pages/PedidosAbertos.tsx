@@ -2466,8 +2466,8 @@ export default function PedidosAbertos() {
                     </th>
                     {renderThHeader('Cliente (Código)', 'nome_cliente', '')}
                     {renderThHeader('Valor em Aberto', 'valor_em_aberto', 'text-right')}
-                    {renderThHeader('Canal / Deploy', 'nome_canal', '')}
                     {renderThHeader('Nº Pedido / Linha', 'numero_pedido', '')}
+                    {renderThHeader('Canal / Deploy', 'nome_canal', '')}
                     {renderThHeader('Data', 'data_pedido', '')}
                     {renderThHeader('Tipo de Cliente', 'tipo_cliente', '')}
                     {renderThHeader('Status Linha', 'status_linha', 'text-center', true)}
@@ -3958,6 +3958,14 @@ export default function PedidosAbertos() {
                       <td className="p-3 text-right whitespace-nowrap font-bold text-amber-700">
                         {formatCurrency(Number(item.valor_em_aberto) || 0)}
                       </td>
+                      <td className="p-3 font-semibold text-slate-900 whitespace-nowrap">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-mono text-xs text-[#0B6E99] font-bold">
+                            {item.numero_pedido}
+                          </span>
+                          <span className="text-[11px] text-slate-400">/ L{item.linha}</span>
+                        </div>
+                      </td>
                       <td className="p-3 whitespace-nowrap">
                         {item.nome_canal ? (
                           <div className="space-y-0.5">
@@ -3973,14 +3981,6 @@ export default function PedidosAbertos() {
                         ) : (
                           <span className="text-slate-400 text-[11px] italic">—</span>
                         )}
-                      </td>
-                      <td className="p-3 font-semibold text-slate-900 whitespace-nowrap">
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-mono text-xs text-[#0B6E99] font-bold">
-                            {item.numero_pedido}
-                          </span>
-                          <span className="text-[11px] text-slate-400">/ L{item.linha}</span>
-                        </div>
                       </td>
                       <td className="p-3 text-slate-600 whitespace-nowrap">
                         {item.data_pedido ? formatDate(item.data_pedido) : '-'}
