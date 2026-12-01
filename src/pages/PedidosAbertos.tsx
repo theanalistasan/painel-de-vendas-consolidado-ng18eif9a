@@ -1244,9 +1244,18 @@ export default function PedidosAbertos() {
     list.sort((a, b) => b.totalValorEmAberto - a.totalValorEmAberto)
     list.forEach((g) => {
       g.items.sort((a, b) => comparePedidos(a, b))
+      // No filtro 'Parcial', agrupa visualmente por status dentro de cada cliente:
+      // primeiro as linhas fechadas (item ja entregue), depois as abertas (a faturar/transito).
+      if (statusLinhaFilter === 'Parcial') {
+        g.items.sort((a, b) => {
+          const ordem = (x: PedidoAberto) => (normalizaStatusLinha(x) === 'fechada' ? 0 : 1)
+          const d = ordem(a) - ordem(b)
+          return d !== 0 ? d : comparePedidos(a, b)
+        })
+      }
     })
     return list
-  }, [viewMode, allFilteredPedidos, paginatedPedidos, comparePedidos])
+  }, [viewMode, allFilteredPedidos, paginatedPedidos, comparePedidos, statusLinhaFilter])
 
   // Agrupamento por Canal: soma de TODOS os campos de valor, qtd aberta, qtd solicitada,
   // nº pedidos distintos, nº itens e nº clientes distintos
