@@ -3471,13 +3471,88 @@ export default function PedidosAbertos() {
                                 porStatus.fechada.push(item)
                               else porStatus.aberta.push(item)
                             }
-                            const ordemStatus: ('aberta' | 'fechada')[] = ['aberta', 'fechada']
-                            return ordemStatus.map((status) => {
-                              const linhas = porStatus[status]
+                            // Terceiro nivel: 'Aberta' se divide pela disponibilidade do item.
+                            // estoque = tem saldo fisico; transito = sem fisico mas com transito;
+                            // zero = sem estoque fisico E sem transito.
+                            const disp = (it: PedidoAberto): 'estoque' | 'transito' | 'zero' => {
+                              const est = Number(it.em_estoque) || 0
+                              const tra = Number(it.em_transito) || 0
+                              if (est > 0) return 'estoque'
+                              if (tra > 0) return 'transito'
+                              return 'zero'
+                            }
+                            const nos: {
+                              chave: string
+                              titulo: string
+                              descricao: string
+                              linhas: typeof group.items
+                              tom: 'fechada' | 'estoque' | 'transito' | 'zero'
+                            }[] = [
+                              {
+                                chave: 'fechada',
+                                titulo: 'Fechada',
+                                descricao: 'item já entregue ao cliente',
+                                linhas: porStatus.fechada,
+                                tom: 'fechada',
+                              },
+                              {
+                                chave: 'aberta-estoque',
+                                titulo: 'Aberta (Estoque Físico)',
+                                descricao: 'disponível em estoque físico',
+                                linhas: porStatus.aberta.filter((i) => disp(i) === 'estoque'),
+                                tom: 'estoque',
+                              },
+                              {
+                                chave: 'aberta-transito',
+                                titulo: 'Aberta (Trânsito)',
+                                descricao: 'sem estoque físico, produto em trânsito',
+                                linhas: porStatus.aberta.filter((i) => disp(i) === 'transito'),
+                                tom: 'transito',
+                              },
+                              {
+                                chave: 'aberta-zero',
+                                titulo: 'Aberta (Zero)',
+                                descricao: 'sem estoque físico e sem trânsito',
+                                linhas: porStatus.aberta.filter((i) => disp(i) === 'zero'),
+                                tom: 'zero',
+                              },
+                            ]
+                            const tomCls = {
+                              fechada: {
+                                linha: 'bg-slate-100/80 hover:bg-slate-200/70',
+                                ponto: 'bg-slate-500',
+                                botao: 'hover:bg-slate-300/60 text-slate-700',
+                                badge: 'text-slate-600 border-slate-300',
+                                titulo: 'text-slate-700',
+                              },
+                              estoque: {
+                                linha: 'bg-emerald-50/80 hover:bg-emerald-100/70',
+                                ponto: 'bg-emerald-500',
+                                botao: 'hover:bg-emerald-200/60 text-emerald-800',
+                                badge: 'text-emerald-800 border-emerald-300',
+                                titulo: 'text-emerald-900',
+                              },
+                              transito: {
+                                linha: 'bg-sky-50/80 hover:bg-sky-100/70',
+                                ponto: 'bg-sky-500',
+                                botao: 'hover:bg-sky-200/60 text-sky-800',
+                                badge: 'text-sky-800 border-sky-300',
+                                titulo: 'text-sky-900',
+                              },
+                              zero: {
+                                linha: 'bg-rose-50/80 hover:bg-rose-100/70',
+                                ponto: 'bg-rose-500',
+                                botao: 'hover:bg-rose-200/60 text-rose-800',
+                                badge: 'text-rose-800 border-rose-300',
+                                titulo: 'text-rose-900',
+                              },
+                            }
+                            return nos.map((no) => {
+                              const linhas = no.linhas
                               if (linhas.length === 0) return null
-                              const subKey = group.key + '::' + status
+                              const subKey = group.key + '::' + no.chave
                               const subAberto = expandedStatusLinha.has(subKey)
-                              const ehFechada = status === 'fechada'
+                              const cls = tomCls[no.tom]
                               const totalValor = linhas.reduce(
                                 (s, it) => s + (Number(it.valor_em_aberto) || 0),
                                 0,
@@ -3493,14 +3568,10 @@ export default function PedidosAbertos() {
                                     onClick={() => toggleStatusLinhaGroup(subKey)}
                                     className={cn(
                                       'cursor-pointer select-none border-b border-slate-100',
-                                      ehFechada
-                                        ? 'bg-slate-100/80 hover:bg-slate-200/70'
-                                        : 'bg-amber-50/70 hover:bg-amber-100/70',
+                                      cls.linha,
                                     )}
                                     title={
-                                      ehFechada
-                                        ? 'Itens ja entregues ao cliente — clique para recolher'
-                                        : 'Itens aguardando faturar ou em transito — clique para recolher'
+                                      no.titulo + ' — ' + no.descricao + '. Clique para recolher.'
                                     }
                                   >
                                     <td className="py-2 px-2 text-center align-middle">
@@ -3510,12 +3581,7 @@ export default function PedidosAbertos() {
                                           e.stopPropagation()
                                           toggleStatusLinhaGroup(subKey)
                                         }}
-                                        className={cn(
-                                          'p-1 rounded transition-colors',
-                                          ehFechada
-                                            ? 'hover:bg-slate-300/60 text-slate-700'
-                                            : 'hover:bg-amber-200/60 text-amber-800',
-                                        )}
+                                        className={cn('p-1 rounded transition-colors', cls.botao)}
                                       >
                                         {subAberto ? (
                                           <ChevronDown className="w-3.5 h-3.5" />
@@ -3529,17 +3595,20 @@ export default function PedidosAbertos() {
                                         <span
                                           className={cn(
                                             'inline-block w-2 h-2 rounded-full shrink-0',
-                                            ehFechada ? 'bg-slate-500' : 'bg-amber-500',
+                                            cls.ponto,
                                           )}
                                         />
-                                        <span className="text-[11px] font-black uppercase tracking-wide text-slate-700">
-                                          {ehFechada ? 'Fechada' : 'Aberta'}
+                                        <span
+                                          className={cn(
+                                            'text-[11px] font-black uppercase tracking-wide',
+                                            cls.titulo,
+                                          )}
+                                        >
+                                          {no.titulo}
                                         </span>
                                       </div>
                                       <div className="text-[10px] text-slate-500 font-medium">
-                                        {ehFechada
-                                          ? 'item ja entregue'
-                                          : 'aguardando faturar / transito'}
+                                        {no.descricao}
                                       </div>
                                     </td>
                                     <td className="py-2 px-3 text-right whitespace-nowrap font-bold text-slate-700">
@@ -3551,9 +3620,7 @@ export default function PedidosAbertos() {
                                           variant="outline"
                                           className={cn(
                                             'text-[10px] font-bold bg-white',
-                                            ehFechada
-                                              ? 'text-slate-600 border-slate-300'
-                                              : 'text-amber-800 border-amber-300',
+                                            cls.badge,
                                           )}
                                         >
                                           {linhas.length} linha(s)
