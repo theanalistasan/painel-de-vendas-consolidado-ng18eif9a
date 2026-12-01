@@ -2883,7 +2883,8 @@ export default function PedidosAbertos() {
                                 </div>
                               </td>
                             </tr>
-                          ))}
+                            ))
+                          }
                       </React.Fragment>
                     )
                   })
