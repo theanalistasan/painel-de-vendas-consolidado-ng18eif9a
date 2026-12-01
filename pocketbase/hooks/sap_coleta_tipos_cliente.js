@@ -1,8 +1,8 @@
 // Coleta de Tipos de Cliente (Característica do PN) direto do SAP B1 (Service Layer).
 // Substitui a importacao manual da planilha: cada rodada SUBSTITUI a base inteira.
 //
-// Job: 'sap_coleta_tipos_cliente' — 30 11,19 * * 1-5 (UTC)
-//   America/Sao_Paulo (UTC-3): 08:30 e 16:30, segunda a sexta.
+// Job: 'sap_coleta_tipos_cliente' — 50 11 * * 1-5 (UTC)
+//   America/Sao_Paulo (UTC-3): 08:50, uma vez ao dia, segunda a sexta.
 //
 // COMO O SERVICE LAYER REALMENTE FUNCIONA (validado em PRD, SL 1000300):
 //   1) POST /SQLQueries NAO executa SQL — CRIA uma consulta salva.
@@ -21,7 +21,7 @@
 // Regra de escopo do Skip (PocketBase JSVM): TODA a logica vive DENTRO do callback.
 // Nenhum helper, const ou function no topo do arquivo (o deploy rejeita com "Hook scoping error").
 
-cronAdd('sap_coleta_tipos_cliente', '30 11,19 * * 1-5', () => {
+cronAdd('sap_coleta_tipos_cliente', '50 11 * * 1-5', () => {
   const startedAt = Date.now()
   const inicioIso = new Date().toISOString()
 
