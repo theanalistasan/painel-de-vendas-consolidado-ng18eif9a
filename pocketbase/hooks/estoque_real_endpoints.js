@@ -207,7 +207,12 @@ routerAdd('POST', '/backend/v1/estoque-real/matriz', (e) => {
         '         SUM(COALESCE(em_transito,0)) AS total_transito, ' +
         '         SUM(COALESCE(pedido_venda,0)) AS total_aberto, ' +
         '         SUM(COALESCE(estoque_liquido,0)) AS total_real, ' +
-        '         SUM(COALESCE(quantidade_estoque,0)) * MAX(COALESCE(custo_item,0)) AS total_valor, ' +
+        // ⚠ custo POR LINHA (depósito), nunca MAX(custo_item): o AvgPrice do
+        // depósito 20 (Itajaí) é maior que o do 1 (Cotia) e, com MAX, o
+        // equipamento que só tem estoque em Cotia era valorizado pelo custo de
+        // Itajaí — 9 itens, R$ 68.442,45 a mais (01/12/2026). É a MESMA conta do
+        // KPI `valorEstoque` e do `valor-imobilizado`: SUM(qtd × custo) linha a linha.
+        '         SUM(COALESCE(quantidade_estoque,0) * COALESCE(custo_item,0)) AS total_valor, ' +
         '         COUNT(*) AS linhas_deposito ' +
         '  FROM estoque_sap ' +
         whereSql +
