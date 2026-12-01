@@ -932,6 +932,11 @@ export default function PedidosAbertos() {
         }
       }
 
+      // Base para o mapa de pedidos parciais: precisa ser o recorte ANTES dos filtros de
+      // cadastro — o conceito e do PEDIDO (tem linha aberta e linha fechada), nao das linhas
+      // que sobraram de um filtro.
+      const baseParaParciais = items
+
       // Aplica recorte em memória resiliente para Tipo de Cliente, Status do Cadastro e Tipo de PN
       if (hasTipoClienteFilter || hasStatusCadastroFilter || hasTipoPnFilter) {
         const tcSet = hasTipoClienteFilter ? new Set(activeFilters.tipoCliente) : null
@@ -968,7 +973,9 @@ export default function PedidosAbertos() {
       // 'Parcial' depende do pedido inteiro: monta o mapa ANTES de filtrar, com a lista completa do recorte.
       if (activeStatusLinha !== 'todos') {
         const parciais =
-          activeStatusLinha === 'Parcial' ? montaMapaPedidosParciais(items, currentMap) : undefined
+          activeStatusLinha === 'Parcial'
+            ? montaMapaPedidosParciais(baseParaParciais, currentMap)
+            : undefined
         items = items.filter((item) => matchesStatusLinha(item, activeStatusLinha, parciais))
       }
 
