@@ -3444,7 +3444,7 @@ export default function PedidosAbertos() {
                             </tr>
                           ))}
                         {/* CASCATA: em implementacao, desativada ate validacao */}
-                        {false &&
+                        {statusLinhaFilter === ('__cascata_desativada__' as StatusLinhaFilter) &&
                           (() => {
                             // Agrupa as linhas do cliente por status: aberta (aguardando faturar / em
                             // transito) e fechada (item ja entregue ao cliente).
