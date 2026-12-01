@@ -1244,10 +1244,15 @@ export default function PedidosAbertos() {
     list.sort((a, b) => b.totalValorEmAberto - a.totalValorEmAberto)
     list.forEach((g) => {
       g.items.sort((a, b) => comparePedidos(a, b))
-      // Nos filtros 'Parcial' e 'Aberta', ordena as linhas do cliente na mesma sequencia
-      // dos sub-grupos da cascata: fechada, estoque fisico, transito, zero.
+      // Nos filtros 'Parcial' e 'Aberta' a lista e exibida em sub-grupos (cascata), que
+      // precisam ficar contiguos. A ordenacao escolhida pelo usuario manda:
+      //   1. ordena as linhas pela coluna ativa (comparePedidos respeita sort.field/dir);
+      //   2. particiona por sub-grupo preservando essa ordem;
+      //   3. ordena os sub-grupos pelo seu melhor item na ordenacao ativa.
+      // Assim, ao classificar por 'Valor em Aberto', o sub-grupo com o maior valor vem
+      // primeiro e, dentro de cada um, as linhas seguem o valor — sem quebrar a cascata.
       if (statusLinhaFilter === 'Parcial' || statusLinhaFilter === 'Aberta') {
-        const ordem = (x: PedidoAberto) => {
+        const bucket = (x: PedidoAberto) => {
           if (normalizaStatusLinha(x) === 'fechada') return 0
           const est = Number(x.em_estoque) || 0
           const tra = Number(x.em_transito) || 0
@@ -1255,10 +1260,18 @@ export default function PedidosAbertos() {
           if (tra > 0) return 2
           return 3
         }
-        g.items.sort((a, b) => {
-          const d = ordem(a) - ordem(b)
-          return d !== 0 ? d : comparePedidos(a, b)
-        })
+        const buckets = new Map<number, PedidoAberto[]>()
+        for (const it of g.items) {
+          const k = bucket(it)
+          const arr = buckets.get(k)
+          if (arr) arr.push(it)
+          else buckets.set(k, [it])
+        }
+        // O primeiro item de cada bucket, ja na ordem do usuario, representa o sub-grupo.
+        const ordemBuckets = Array.from(buckets.entries()).sort((a, b) =>
+          comparePedidos(a[1][0], b[1][0]),
+        )
+        g.items = ordemBuckets.flatMap(([, arr]) => arr)
       }
     })
     return list
@@ -3555,6 +3568,26 @@ export default function PedidosAbertos() {
                                 badge: 'text-rose-800 border-rose-300',
                                 titulo: 'text-rose-900',
                               },
+                            }
+                            // Os sub-grupos seguem a ordenacao ativa quando ela e de valor/quantidade;
+                            // caso contrario mantem a ordem natural (fechada, fisico, transito, zero).
+                            const somaDe = (arr: typeof group.items) =>
+                              arr.reduce((s, it) => s + (Number(it.valor_em_aberto) || 0), 0)
+                            const qtdDe = (arr: typeof group.items) =>
+                              arr.reduce((s, it) => s + (Number(it.qtd_aberto) || 0), 0)
+                            const metrica: 'valor' | 'qtd' | null =
+                              sort.field === 'valor_em_aberto'
+                                ? 'valor'
+                                : sort.field === 'qtd_aberto'
+                                  ? 'qtd'
+                                  : null
+                            if (metrica) {
+                              const dir = sort.dir === 'desc' ? -1 : 1
+                              nos.sort((a, b) => {
+                                const va = metrica === 'valor' ? somaDe(a.linhas) : qtdDe(a.linhas)
+                                const vb = metrica === 'valor' ? somaDe(b.linhas) : qtdDe(b.linhas)
+                                return (va - vb) * dir
+                              })
                             }
                             return nos.map((no) => {
                               const linhas = no.linhas
