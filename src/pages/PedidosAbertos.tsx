@@ -3304,159 +3304,164 @@ export default function PedidosAbertos() {
                           </td>
                         </tr>
 
-                        {/* Linhas detalhadas quando expandido */}
+                        {/* Linhas detalhadas: cascata Cliente > Status Linha no filtro 'Parcial' */}
                         {isExpanded &&
-                          group.items.map((item) => (
-                            <tr
-                              key={item.id}
-                              className="bg-white hover:bg-slate-50/80 transition-colors border-b border-slate-100/80"
-                            >
-                              <td className="py-2.5 px-2 text-center text-slate-300">
-                                <span className="inline-block w-1.5 h-1.5 rounded-full bg-slate-300" />
-                              </td>
-                              <td className="p-3 min-w-[200px]">
-                                <div
-                                  className="font-medium text-slate-800 truncate"
-                                  title={item.nome_cliente}
+                          (() => {
+                            // Fora do 'Parcial' o detalhe e uma lista plana, como antes.
+                            if (statusLinhaFilter !== 'Parcial') {
+                              return group.items.map((item) => (
+                                <tr
+                                  key={item.id}
+                                  className="bg-white hover:bg-slate-50/80 transition-colors border-b border-slate-100/80"
                                 >
-                                  {item.nome_cliente || 'Cliente não identificado'}
-                                </div>
-                                {item.codigo_cliente && (
-                                  <div className="text-[11px] text-slate-400 font-mono">
-                                    {item.codigo_cliente}
-                                  </div>
-                                )}
-                              </td>
-                              <td className="p-3 text-right whitespace-nowrap font-bold text-amber-700">
-                                {formatCurrency(Number(item.valor_em_aberto) || 0)}
-                              </td>
-                              <td className="p-3 whitespace-nowrap">
-                                {item.nome_canal ? (
-                                  <div className="space-y-0.5">
-                                    <span className="inline-block text-[11px] font-bold text-[#0B6E99]">
-                                      {item.nome_canal}
-                                    </span>
-                                    {item.deploy && (
-                                      <div className="text-[10px] text-slate-500 font-medium">
-                                        Deploy: {item.deploy}
+                                  <td className="py-2.5 px-2 text-center text-slate-300">
+                                    <span className="inline-block w-1.5 h-1.5 rounded-full bg-slate-300" />
+                                  </td>
+                                  <td className="p-3 min-w-[200px]">
+                                    <div
+                                      className="font-medium text-slate-800 truncate"
+                                      title={item.nome_cliente}
+                                    >
+                                      {item.nome_cliente || 'Cliente não identificado'}
+                                    </div>
+                                    {item.codigo_cliente && (
+                                      <div className="text-[11px] text-slate-400 font-mono">
+                                        {item.codigo_cliente}
                                       </div>
                                     )}
-                                  </div>
-                                ) : (
-                                  <span className="text-slate-400 text-[11px] italic">—</span>
-                                )}
-                              </td>
-                              <td className="p-3 font-semibold text-slate-900 whitespace-nowrap">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="font-mono text-xs text-[#0B6E99] font-bold">
-                                    {item.numero_pedido}
-                                  </span>
-                                  <span className="text-[11px] text-slate-400">
-                                    / L{item.linha}
-                                  </span>
-                                </div>
-                              </td>
-                              <td className="p-3 text-slate-600 whitespace-nowrap">
-                                {item.data_pedido ? formatDate(item.data_pedido) : '-'}
-                              </td>
-                              <td className="p-3 whitespace-nowrap">
-                                {renderTipoClienteBadge(resolveClienteInfo(item).tipo_cliente)}
-                              </td>
-                              <td className="p-3 text-center whitespace-nowrap">
-                                <Badge
-                                  variant="outline"
-                                  className={
-                                    item.status_linha?.toLowerCase() === 'fechada'
-                                      ? 'bg-slate-100 text-slate-600 border-slate-200'
-                                      : 'bg-amber-50 text-amber-700 border-amber-200 font-semibold'
-                                  }
-                                >
-                                  {item.status_linha || 'Aberta'}
-                                </Badge>
-                              </td>
-                              <td className="p-3 text-center whitespace-nowrap text-[11px]">
-                                <div className="flex items-center justify-center gap-2">
-                                  <span
-                                    className={`font-semibold ${
-                                      item.em_estoque > 0 ? 'text-emerald-600' : 'text-slate-400'
-                                    }`}
-                                    title="Em Estoque"
-                                  >
-                                    Est: {formatNumber(item.em_estoque)}
-                                  </span>
-                                  <span className="text-slate-300">|</span>
-                                  <span
-                                    className={`font-semibold ${
-                                      item.em_transito > 0 ? 'text-sky-600' : 'text-slate-400'
-                                    }`}
-                                    title="Em Trânsito"
-                                  >
-                                    Trân: {formatNumber(item.em_transito)}
-                                  </span>
-                                </div>
-                                {item.deposito && (
-                                  <div className="text-[10px] text-slate-400 mt-0.5">
-                                    Depósito: {item.deposito}
-                                  </div>
-                                )}
-                              </td>
-                              <td className="p-3 whitespace-nowrap">
-                                {renderStatusCadastroCell(resolveClienteInfo(item).status_cadastro)}
-                              </td>
-                              <td className="p-3 whitespace-nowrap">
-                                {renderTipoPnCell(resolveClienteInfo(item).tipo_pn)}
-                              </td>
-                              <td className="p-3 min-w-[220px]">
-                                <div className="font-mono text-xs font-semibold text-slate-800">
-                                  {item.codigo_item || '-'}
-                                </div>
-                                <div
-                                  className="text-[11px] text-slate-600 truncate"
-                                  title={item.descricao_item}
-                                >
-                                  {item.descricao_item || '-'}
-                                </div>
-                                {item.grupo_item && (
-                                  <span className="inline-block text-[10px] text-slate-400 uppercase tracking-tight mt-0.5">
-                                    Grupo: {item.grupo_item}
-                                  </span>
-                                )}
-                              </td>
-                              <td className="p-3 text-center whitespace-nowrap">
-                                <div className="font-bold text-slate-900">
-                                  {formatNumber(item.qtd_aberto)}
-                                </div>
-                                <div className="text-[10px] text-slate-400">
-                                  de {formatNumber(item.qtd_solicitada)} ped.
-                                </div>
-                              </td>
-                              <td className="p-3 text-right text-slate-700 whitespace-nowrap font-medium">
-                                {formatCurrency(
-                                  Number(item.preco_apos_desconto) ||
-                                    Number(item.preco_unitario) ||
-                                    0,
-                                )}
-                                {Number(item.desconto_percentual) > 0 && (
-                                  <span className="block text-[10px] text-rose-500">
-                                    -{Math.round(Number(item.desconto_percentual))}%
-                                  </span>
-                                )}
-                              </td>
-                              <td className="p-3 min-w-[170px]">
-                                <div
-                                  className="font-medium text-slate-800 truncate"
-                                  title={item.nome_vendedor}
-                                >
-                                  {item.nome_vendedor || '-'}
-                                </div>
-                              </td>
-                            </tr>
-                          ))}
-                        {/* CASCATA: em implementacao, desativada ate validacao */}
-                        {statusLinhaFilter === ('__cascata_desativada__' as StatusLinhaFilter) &&
-                          (() => {
-                            // Agrupa as linhas do cliente por status: aberta (aguardando faturar / em
-                            // transito) e fechada (item ja entregue ao cliente).
+                                  </td>
+                                  <td className="p-3 text-right whitespace-nowrap font-bold text-amber-700">
+                                    {formatCurrency(Number(item.valor_em_aberto) || 0)}
+                                  </td>
+                                  <td className="p-3 whitespace-nowrap">
+                                    {item.nome_canal ? (
+                                      <div className="space-y-0.5">
+                                        <span className="inline-block text-[11px] font-bold text-[#0B6E99]">
+                                          {item.nome_canal}
+                                        </span>
+                                        {item.deploy && (
+                                          <div className="text-[10px] text-slate-500 font-medium">
+                                            Deploy: {item.deploy}
+                                          </div>
+                                        )}
+                                      </div>
+                                    ) : (
+                                      <span className="text-slate-400 text-[11px] italic">—</span>
+                                    )}
+                                  </td>
+                                  <td className="p-3 font-semibold text-slate-900 whitespace-nowrap">
+                                    <div className="flex items-center gap-1.5">
+                                      <span className="font-mono text-xs text-[#0B6E99] font-bold">
+                                        {item.numero_pedido}
+                                      </span>
+                                      <span className="text-[11px] text-slate-400">
+                                        / L{item.linha}
+                                      </span>
+                                    </div>
+                                  </td>
+                                  <td className="p-3 text-slate-600 whitespace-nowrap">
+                                    {item.data_pedido ? formatDate(item.data_pedido) : '-'}
+                                  </td>
+                                  <td className="p-3 whitespace-nowrap">
+                                    {renderTipoClienteBadge(resolveClienteInfo(item).tipo_cliente)}
+                                  </td>
+                                  <td className="p-3 text-center whitespace-nowrap">
+                                    <Badge
+                                      variant="outline"
+                                      className={
+                                        item.status_linha?.toLowerCase() === 'fechada'
+                                          ? 'bg-slate-100 text-slate-600 border-slate-200'
+                                          : 'bg-amber-50 text-amber-700 border-amber-200 font-semibold'
+                                      }
+                                    >
+                                      {item.status_linha || 'Aberta'}
+                                    </Badge>
+                                  </td>
+                                  <td className="p-3 text-center whitespace-nowrap text-[11px]">
+                                    <div className="flex items-center justify-center gap-2">
+                                      <span
+                                        className={`font-semibold ${
+                                          item.em_estoque > 0
+                                            ? 'text-emerald-600'
+                                            : 'text-slate-400'
+                                        }`}
+                                        title="Em Estoque"
+                                      >
+                                        Est: {formatNumber(item.em_estoque)}
+                                      </span>
+                                      <span className="text-slate-300">|</span>
+                                      <span
+                                        className={`font-semibold ${
+                                          item.em_transito > 0 ? 'text-sky-600' : 'text-slate-400'
+                                        }`}
+                                        title="Em Trânsito"
+                                      >
+                                        Trân: {formatNumber(item.em_transito)}
+                                      </span>
+                                    </div>
+                                    {item.deposito && (
+                                      <div className="text-[10px] text-slate-400 mt-0.5">
+                                        Depósito: {item.deposito}
+                                      </div>
+                                    )}
+                                  </td>
+                                  <td className="p-3 whitespace-nowrap">
+                                    {renderStatusCadastroCell(
+                                      resolveClienteInfo(item).status_cadastro,
+                                    )}
+                                  </td>
+                                  <td className="p-3 whitespace-nowrap">
+                                    {renderTipoPnCell(resolveClienteInfo(item).tipo_pn)}
+                                  </td>
+                                  <td className="p-3 min-w-[220px]">
+                                    <div className="font-mono text-xs font-semibold text-slate-800">
+                                      {item.codigo_item || '-'}
+                                    </div>
+                                    <div
+                                      className="text-[11px] text-slate-600 truncate"
+                                      title={item.descricao_item}
+                                    >
+                                      {item.descricao_item || '-'}
+                                    </div>
+                                    {item.grupo_item && (
+                                      <span className="inline-block text-[10px] text-slate-400 uppercase tracking-tight mt-0.5">
+                                        Grupo: {item.grupo_item}
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="p-3 text-center whitespace-nowrap">
+                                    <div className="font-bold text-slate-900">
+                                      {formatNumber(item.qtd_aberto)}
+                                    </div>
+                                    <div className="text-[10px] text-slate-400">
+                                      de {formatNumber(item.qtd_solicitada)} ped.
+                                    </div>
+                                  </td>
+                                  <td className="p-3 text-right text-slate-700 whitespace-nowrap font-medium">
+                                    {formatCurrency(
+                                      Number(item.preco_apos_desconto) ||
+                                        Number(item.preco_unitario) ||
+                                        0,
+                                    )}
+                                    {Number(item.desconto_percentual) > 0 && (
+                                      <span className="block text-[10px] text-rose-500">
+                                        -{Math.round(Number(item.desconto_percentual))}%
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="p-3 min-w-[170px]">
+                                    <div
+                                      className="font-medium text-slate-800 truncate"
+                                      title={item.nome_vendedor}
+                                    >
+                                      {item.nome_vendedor || '-'}
+                                    </div>
+                                  </td>
+                                </tr>
+                              ))
+                            }
+                            // CASCATA: agrupa as linhas do cliente por status — aberta (aguardando
+                            // faturar / em transito) e fechada (item ja entregue ao cliente).
                             const porStatus: Record<string, typeof group.items> = {
                               aberta: [],
                               fechada: [],
