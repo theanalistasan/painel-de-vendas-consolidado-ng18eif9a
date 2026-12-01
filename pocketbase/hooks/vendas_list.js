@@ -734,7 +734,6 @@ var __vendasListHandler = (e) => {
           'SELECT ' +
             "COALESCE(NULLIF(TRIM(tipo_cliente),''), '(Não Classificado)') AS tipo_cliente, " +
             "COUNT(DISTINCT NULLIF(TRIM(codigo_cliente),'')) AS clientes_distintos, " +
-            "COUNT(DISTINCT CASE WHEN NULLIF(TRIM(numero_documento_netsales),'') IS NOT NULL THEN TRIM(codigo_cliente) END) AS clientes_com_pedido, " +
             "GROUP_CONCAT(DISTINCT NULLIF(TRIM(codigo_cliente),'')) AS clientes, " +
             "COUNT(DISTINCT COALESCE(NULLIF(numero_nfe,''),'(Sem NFe)')) AS nfs_qtd, " +
             'COUNT(*) AS itens_qtd, ' +
