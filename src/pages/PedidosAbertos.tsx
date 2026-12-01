@@ -1244,11 +1244,18 @@ export default function PedidosAbertos() {
     list.sort((a, b) => b.totalValorEmAberto - a.totalValorEmAberto)
     list.forEach((g) => {
       g.items.sort((a, b) => comparePedidos(a, b))
-      // No filtro 'Parcial', agrupa visualmente por status dentro de cada cliente:
-      // primeiro as linhas fechadas (item ja entregue), depois as abertas (a faturar/transito).
-      if (statusLinhaFilter === 'Parcial') {
+      // Nos filtros 'Parcial' e 'Aberta', ordena as linhas do cliente na mesma sequencia
+      // dos sub-grupos da cascata: fechada, estoque fisico, transito, zero.
+      if (statusLinhaFilter === 'Parcial' || statusLinhaFilter === 'Aberta') {
+        const ordem = (x: PedidoAberto) => {
+          if (normalizaStatusLinha(x) === 'fechada') return 0
+          const est = Number(x.em_estoque) || 0
+          const tra = Number(x.em_transito) || 0
+          if (est > 0) return 1
+          if (tra > 0) return 2
+          return 3
+        }
         g.items.sort((a, b) => {
-          const ordem = (x: PedidoAberto) => (normalizaStatusLinha(x) === 'fechada' ? 0 : 1)
           const d = ordem(a) - ordem(b)
           return d !== 0 ? d : comparePedidos(a, b)
         })
@@ -3307,8 +3314,10 @@ export default function PedidosAbertos() {
                         {/* Linhas detalhadas: cascata Cliente > Status Linha no filtro 'Parcial' */}
                         {isExpanded &&
                           (() => {
-                            // Fora do 'Parcial' o detalhe e uma lista plana, como antes.
-                            if (statusLinhaFilter !== 'Parcial') {
+                            // A cascata por disponibilidade vale no 'Parcial' e no 'Aberta'.
+                            // (No 'Aberta' nao ha linha fechada, entao esse sub-grupo simplesmente
+                            // nao aparece; sobram Estoque Fisico, Transito e Zero.)
+                            if (statusLinhaFilter !== 'Parcial' && statusLinhaFilter !== 'Aberta') {
                               return group.items.map((item) => (
                                 <tr
                                   key={item.id}
