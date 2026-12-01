@@ -247,6 +247,8 @@ export default function PedidosAbertos() {
     return 'none'
   })
   const [expandedClients, setExpandedClients] = useState<Set<string>>(new Set())
+  // Sub-grupos de status da linha dentro do cliente (cascata no filtro 'Parcial')
+  const [expandedStatusLinha, setExpandedStatusLinha] = useState<Set<string>>(new Set())
   const [expandedCanais, setExpandedCanais] = useState<Set<string>>(new Set())
   const [expandedFaturamentos, setExpandedFaturamentos] = useState<Set<string>>(new Set())
   const [expandedPedidos, setExpandedPedidos] = useState<Set<string>>(new Set())
@@ -1150,6 +1152,18 @@ export default function PedidosAbertos() {
   const handleStatusLinhaChange = (val: StatusLinhaFilter) => {
     setStatusLinhaFilter(val)
     setPage(1)
+    // A cascata por status so existe no 'Parcial'; ao trocar de filtro, zera os sub-grupos.
+    setExpandedStatusLinha(new Set())
+  }
+
+  // Cascata Cliente -> Status Linha: o sub-grupo e identificado por "codigo::aberta|fechada"
+  const toggleStatusLinhaGroup = (key: string) => {
+    setExpandedStatusLinha((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
   }
 
   const handleSearchSubmit = (e: React.FormEvent) => {
@@ -2720,8 +2734,11 @@ export default function PedidosAbertos() {
                         </tr>
 
                         {/* Linhas detalhadas quando canal de faturamento expandido */}
-                        {isExpanded &&
-                          group.items.map((item) => (
+                        {isExpanded && (() => {
+                          // CASCATA: Cliente -> Status Linha (Aberta / Fechada).
+                          // Ativa apenas no filtro 'Parcial', onde o cliente tem os dois grupos.
+                          if (statusLinhaFilter !== 'Parcial') {
+                            return group.items.map((item) => (
                             <tr
                               key={item.id}
                               className="bg-white hover:bg-slate-50/80 transition-colors border-b border-slate-100/80"
@@ -3428,7 +3445,265 @@ export default function PedidosAbertos() {
                                 </div>
                               </td>
                             </tr>
-                          ))}
+                            ))
+                          }
+                          // Agrupa as linhas do cliente por status: aberta (aguardando faturar / em
+                          // transito) e fechada (item ja entregue ao cliente).
+                          const porStatus: Record<string, typeof group.items> = {
+                            aberta: [],
+                            fechada: [],
+                          }
+                          for (const item of group.items) {
+                            if (normalizaStatusLinha(item) === 'fechada') porStatus.fechada.push(item)
+                            else porStatus.aberta.push(item)
+                          }
+                          const ordemStatus: ('aberta' | 'fechada')[] = ['aberta', 'fechada']
+                          return ordemStatus.map((status) => {
+                            const linhas = porStatus[status]
+                            if (linhas.length === 0) return null
+                            const subKey = group.key + '::' + status
+                            const subAberto = expandedStatusLinha.has(subKey)
+                            const ehFechada = status === 'fechada'
+                            const totalValor = linhas.reduce(
+                              (s, it) => s + (Number(it.valor_em_aberto) || 0),
+                              0,
+                            )
+                            const totalQtdAberto = linhas.reduce(
+                              (s, it) => s + (Number(it.qtd_aberto) || 0),
+                              0,
+                            )
+                            return (
+                              <React.Fragment key={subKey}>
+                                {/* Sub-cabecalho do status dentro do cliente */}
+                                <tr
+                                  onClick={() => toggleStatusLinhaGroup(subKey)}
+                                  className={cn(
+                                    'cursor-pointer select-none border-b border-slate-100',
+                                    ehFechada
+                                      ? 'bg-slate-100/80 hover:bg-slate-200/70'
+                                      : 'bg-amber-50/70 hover:bg-amber-100/70',
+                                  )}
+                                  title={
+                                    ehFechada
+                                      ? 'Itens ja entregues ao cliente — clique para recolher'
+                                      : 'Itens aguardando faturar ou em transito — clique para recolher'
+                                  }
+                                >
+                                  <td className="py-2 px-2 text-center align-middle">
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation()
+                                        toggleStatusLinhaGroup(subKey)
+                                      }}
+                                      className={cn(
+                                        'p-1 rounded transition-colors',
+                                        ehFechada
+                                          ? 'hover:bg-slate-300/60 text-slate-700'
+                                          : 'hover:bg-amber-200/60 text-amber-800',
+                                      )}
+                                    >
+                                      {subAberto ? (
+                                        <ChevronDown className="w-3.5 h-3.5" />
+                                      ) : (
+                                        <ChevronRight className="w-3.5 h-3.5" />
+                                      )}
+                                    </button>
+                                  </td>
+                                  <td className="py-2 px-3">
+                                    <div className="flex items-center gap-2">
+                                      <span
+                                        className={cn(
+                                          'inline-block w-2 h-2 rounded-full shrink-0',
+                                          ehFechada ? 'bg-slate-500' : 'bg-amber-500',
+                                        )}
+                                      />
+                                      <span className="text-[11px] font-black uppercase tracking-wide text-slate-700">
+                                        {ehFechada ? 'Fechada' : 'Aberta'}
+                                      </span>
+                                    </div>
+                                    <div className="text-[10px] text-slate-500 font-medium">
+                                      {ehFechada
+                                        ? 'item ja entregue'
+                                        : 'aguardando faturar / transito'}
+                                    </div>
+                                  </td>
+                                  <td className="py-2 px-3 text-right whitespace-nowrap font-bold text-slate-700">
+                                    {formatCurrency(totalValor)}
+                                  </td>
+                                  <td className="py-2 px-3" colSpan={12}>
+                                    <div className="flex items-center gap-2 flex-wrap">
+                                      <Badge
+                                        variant="outline"
+                                        className={cn(
+                                          'text-[10px] font-bold bg-white',
+                                          ehFechada
+                                            ? 'text-slate-600 border-slate-300'
+                                            : 'text-amber-800 border-amber-300',
+                                        )}
+                                      >
+                                        {linhas.length} linha(s)
+                                        {totalQtdAberto > 0
+                                          ? ` • ${formatNumber(totalQtdAberto)} un. a faturar`
+                                          : ''}
+                                      </Badge>
+                                      <span className="text-[10px] text-slate-400">
+                                        {subAberto ? 'Recolher ▲' : 'Ver itens ▼'}
+                                      </span>
+                                    </div>
+                                  </td>
+                                </tr>
+                                {subAberto &&
+                                  linhas.map((item) => (
+                                    <tr
+                                      key={item.id}
+                                      className="bg-white hover:bg-slate-50/80 transition-colors border-b border-slate-100/80"
+                                    >
+                                      <td className="py-2.5 px-2 text-center text-slate-300">
+                                        <span className="inline-block w-1.5 h-1.5 rounded-full bg-slate-300" />
+                                      </td>
+                                      <td className="p-3 min-w-[200px]">
+                                        <div
+                                          className="font-medium text-slate-800 truncate"
+                                          title={item.nome_cliente}
+                                        >
+                                          {item.nome_cliente || 'Cliente nao identificado'}
+                                        </div>
+                                        {item.codigo_cliente && (
+                                          <div className="text-[11px] text-slate-400 font-mono">
+                                            {item.codigo_cliente}
+                                          </div>
+                                        )}
+                                      </td>
+                                      <td className="p-3 text-right whitespace-nowrap font-bold text-amber-700">
+                                        {formatCurrency(Number(item.valor_em_aberto) || 0)}
+                                      </td>
+                                      <td className="p-3 whitespace-nowrap">
+                                        {item.nome_canal ? (
+                                          <div className="space-y-0.5">
+                                            <span className="inline-block text-[11px] font-bold text-[#0B6E99]">
+                                              {item.nome_canal}
+                                            </span>
+                                            {item.deploy && (
+                                              <div className="text-[10px] text-slate-500 font-medium">
+                                                Deploy: {item.deploy}
+                                              </div>
+                                            )}
+                                          </div>
+                                        ) : (
+                                          <span className="text-slate-400 text-[11px] italic">
+                                            —
+                                          </span>
+                                        )}
+                                      </td>
+                                      <td className="p-3 font-semibold text-slate-900 whitespace-nowrap">
+                                        <div className="flex items-center gap-1.5">
+                                          <span className="font-mono text-xs text-[#0B6E99] font-bold">
+                                            {item.numero_pedido}
+                                          </span>
+                                          <span className="text-[11px] text-slate-400">
+                                            / L{item.linha}
+                                          </span>
+                                        </div>
+                                      </td>
+                                      <td className="p-3 text-slate-600 whitespace-nowrap">
+                                        {item.data_pedido ? formatDate(item.data_pedido) : '-'}
+                                      </td>
+                                      <td className="p-3 whitespace-nowrap">
+                                        {renderTipoClienteBadge(
+                                          resolveClienteInfo(item).tipo_cliente,
+                                        )}
+                                      </td>
+                                      <td className="p-3 text-center whitespace-nowrap">
+                                        <Badge
+                                          variant="outline"
+                                          className={
+                                            item.status_linha?.toLowerCase() === 'fechada'
+                                              ? 'bg-slate-100 text-slate-600 border-slate-200'
+                                              : 'bg-amber-50 text-amber-700 border-amber-200 font-semibold'
+                                          }
+                                        >
+                                          {item.status_linha || 'Aberta'}
+                                        </Badge>
+                                      </td>
+                                      <td className="p-3 text-center whitespace-nowrap text-[11px]">
+                                        <div className="flex items-center justify-center gap-2">
+                                          <span
+                                            className={`font-semibold ${
+                                              item.em_estoque > 0
+                                                ? 'text-emerald-600'
+                                                : 'text-slate-400'
+                                            }`}
+                                            title="Em Estoque"
+                                          >
+                                            Est: {formatNumber(item.em_estoque)}
+                                          </span>
+                                          <span className="text-slate-300">|</span>
+                                          <span
+                                            className={`font-semibold ${
+                                              item.em_transito > 0
+                                                ? 'text-sky-600'
+                                                : 'text-slate-400'
+                                            }`}
+                                            title="Em Transito"
+                                          >
+                                            Tran: {formatNumber(item.em_transito)}
+                                          </span>
+                                        </div>
+                                        {item.deposito && (
+                                          <div className="text-[10px] text-slate-400 mt-0.5">
+                                            Deposito: {item.deposito}
+                                          </div>
+                                        )}
+                                      </td>
+                                      <td className="p-3 whitespace-nowrap">
+                                        {renderStatusCadastroCell(
+                                          resolveClienteInfo(item).status_cadastro,
+                                        )}
+                                      </td>
+                                      <td className="p-3 whitespace-nowrap">
+                                        {renderTipoPnCell(resolveClienteInfo(item).tipo_pn)}
+                                      </td>
+                                      <td className="p-3 min-w-[220px]">
+                                        <div className="font-mono text-xs font-semibold text-slate-800">
+                                          {item.codigo_item || '-'}
+                                        </div>
+                                        <div
+                                          className="text-[11px] text-slate-600 truncate"
+                                          title={item.descricao_item}
+                                        >
+                                          {item.descricao_item || '-'}
+                                        </div>
+                                      </td>
+                                      <td className="p-3 text-center whitespace-nowrap">
+                                        <div className="font-bold text-slate-900">
+                                          {formatNumber(item.qtd_aberto)}
+                                        </div>
+                                        <div className="text-[10px] text-slate-400">
+                                          de {formatNumber(item.qtd_solicitada)} ped.
+                                        </div>
+                                      </td>
+                                      <td className="p-3 text-right text-slate-700 whitespace-nowrap font-medium">
+                                        {formatCurrency(
+                                          Number(item.preco_apos_desconto) ||
+                                            Number(item.preco_unitario) ||
+                                            0,
+                                        )}
+                                      </td>
+                                      <td className="p-3 min-w-[170px]">
+                                        <div
+                                          className="font-medium text-slate-800 truncate"
+                                          title={item.nome_vendedor}
+                                        >
+                                          {item.nome_vendedor || '-'}
+                                        </div>
+                                      </td>
+                                    </tr>
+                                  ))}
+                              </React.Fragment>
+                            )
+                          })
+                        })()}
                       </React.Fragment>
                     )
                   })
