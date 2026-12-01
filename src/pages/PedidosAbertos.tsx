@@ -84,16 +84,61 @@ type ViewMode =
   | 'pedido'
   | 'detalhado'
 
-export type StatusLinhaFilter = 'todos' | 'Aberta' | 'Fechada'
+export type StatusLinhaFilter = 'todos' | 'Aberta' | 'Fechada' | 'Parcial'
 
-const matchesStatusLinha = (item: PedidoAberto, filter: StatusLinhaFilter): boolean => {
-  if (filter === 'todos') return true
-  const st = (item.status_linha || 'Aberta').trim().toLowerCase()
-  if (filter === 'Aberta') {
-    return st === 'aberta' || st === 'aberto' || st === 'a' || !st
+// Normaliza o status da linha para 'aberta' | 'fechada' ('' quando a linha não tem status).
+const normalizaStatusLinha = (item: PedidoAberto): 'aberta' | 'fechada' | '' => {
+  const st = (item.status_linha || '').trim().toLowerCase()
+  if (st === 'fechada' || st === 'fechado' || st === 'f') return 'fechada'
+  if (st === 'aberta' || st === 'aberto' || st === 'a' || !st) return 'aberta'
+  return ''
+}
+
+/**
+ * Mapa dos PEDIDOS que são PARCIAIS: o mesmo pedido tem ao menos uma linha fechada
+ * (item já entregue/faturado) e ao menos uma linha aberta (cliente aguardando faturar
+ * ou o produto em trânsito).
+ *
+ * O status é por linha, então o filtro 'Parcial' precisa olhar o pedido inteiro — por isso
+ * recebe a lista COMPLETA do recorte (antes do filtro de status) e devolve os números de pedido.
+ */
+const montaMapaPedidosParciais = (
+  items: PedidoAberto[],
+  tiposClienteMap?: Record<
+    string,
+    { tipo_cliente?: string; status_cadastro?: string; tipo_pn?: string }
+  >,
+): Set<string> => {
+  const comAberta = new Set<string>()
+  const comFechada = new Set<string>()
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]
+    const ped = String(item.numero_pedido || '').trim()
+    if (!ped) continue
+    const st = normalizaStatusLinha(item)
+    if (st === 'fechada') comFechada.add(ped)
+    else if (st === 'aberta') comAberta.add(ped)
   }
-  if (filter === 'Fechada') {
-    return st === 'fechada' || st === 'fechado' || st === 'f'
+  const parciais = new Set<string>()
+  comAberta.forEach((ped) => {
+    if (comFechada.has(ped)) parciais.add(ped)
+  })
+  void tiposClienteMap
+  return parciais
+}
+
+const matchesStatusLinha = (
+  item: PedidoAberto,
+  filter: StatusLinhaFilter,
+  pedidosParciais?: Set<string>,
+): boolean => {
+  if (filter === 'todos') return true
+  const st = normalizaStatusLinha(item)
+  if (filter === 'Aberta') return st === 'aberta'
+  if (filter === 'Fechada') return st === 'fechada'
+  if (filter === 'Parcial') {
+    if (!pedidosParciais) return false
+    return pedidosParciais.has(String(item.numero_pedido || '').trim())
   }
   return true
 }
@@ -920,8 +965,11 @@ export default function PedidosAbertos() {
       }
 
       // Aplica o filtro de Status da Linha (padrão 'Aberta' para visualizar o que tem aberto para faturar)
+      // 'Parcial' depende do pedido inteiro: monta o mapa ANTES de filtrar, com a lista completa do recorte.
       if (activeStatusLinha !== 'todos') {
-        items = items.filter((item) => matchesStatusLinha(item, activeStatusLinha))
+        const parciais =
+          activeStatusLinha === 'Parcial' ? montaMapaPedidosParciais(items, currentMap) : undefined
+        items = items.filter((item) => matchesStatusLinha(item, activeStatusLinha, parciais))
       }
 
       // Ordenação aplicada usando a função de comparação robusta
@@ -1697,7 +1745,11 @@ export default function PedidosAbertos() {
 
       // Aplica o filtro de status da linha também na exportação CSV
       if (statusLinhaFilter !== 'todos') {
-        rows = rows.filter((item) => matchesStatusLinha(item, statusLinhaFilter))
+        const parciais =
+          statusLinhaFilter === 'Parcial'
+            ? montaMapaPedidosParciais(rows, tiposClienteMap)
+            : undefined
+        rows = rows.filter((item) => matchesStatusLinha(item, statusLinhaFilter, parciais))
       }
 
       const exportCols = [
@@ -2423,10 +2475,35 @@ export default function PedidosAbertos() {
                   />
                   Fechada
                 </button>
+                <button
+                  type="button"
+                  onClick={() => handleStatusLinhaChange('Parcial')}
+                  className={cn(
+                    'px-2.5 py-1 text-[11px] font-bold rounded-md transition-all cursor-pointer flex items-center gap-1.5',
+                    statusLinhaFilter === 'Parcial'
+                      ? 'bg-violet-600 text-white shadow-xs font-black'
+                      : 'text-slate-600 hover:text-slate-900',
+                  )}
+                  title="Pedidos com linhas abertas E fechadas: parte do pedido já foi entregue e parte ainda aguarda faturar ou está em trânsito"
+                >
+                  <span
+                    className={cn(
+                      'inline-block w-1.5 h-1.5 rounded-full',
+                      statusLinhaFilter === 'Parcial' ? 'bg-violet-200' : 'bg-violet-500',
+                    )}
+                  />
+                  Parcial
+                </button>
               </div>
               {statusLinhaFilter === 'Aberta' && (
                 <span className="text-[11px] text-amber-800 bg-amber-50 font-semibold px-2 py-0.5 rounded border border-amber-200/80">
                   Filtro ativo: visualizando o que ainda está em aberto para faturar
+                </span>
+              )}
+              {statusLinhaFilter === 'Parcial' && (
+                <span className="text-[11px] text-violet-900 bg-violet-50 font-semibold px-2 py-0.5 rounded border border-violet-200/80">
+                  Filtro ativo: pedidos atendidos em parte — já houve entrega e ainda há item a
+                  faturar
                 </span>
               )}
             </div>
