@@ -1240,8 +1240,28 @@ export default function PedidosAbertos() {
       g.totalPedidos = distinctOrders.size || g.totalLinhas
     }
 
-    // Ordena grupos pelo maior valor total em aberto por padrão, mantendo ordenação das linhas internas
-    list.sort((a, b) => b.totalValorEmAberto - a.totalValorEmAberto)
+    // Ordena os grupos: por padrao o maior valor em aberto primeiro, mas OBEDECENDO a coluna
+    // escolhida pelo usuario (antes o clique em 'Valor em Aberto' nao mudava a ordem dos clientes).
+    const dirGrupo = sort.dir === 'desc' ? -1 : 1
+    const numGrupo: Record<string, (g: ClientGroup) => number> = {
+      valor_em_aberto: (g) => g.totalValorEmAberto,
+      qtd_aberto: (g) => g.totalQtdAberto,
+      total_valor: (g) => g.totalValorLiquido,
+    }
+    const txtGrupo: Record<string, (g: ClientGroup) => string> = {
+      nome_cliente: (g) => g.nome_cliente || '',
+      codigo_cliente: (g) => g.codigo_cliente || '',
+      nome_canal: (g) => g.nome_canal || '',
+    }
+    if (sort.field && numGrupo[sort.field]) {
+      const get = numGrupo[sort.field]
+      list.sort((a, b) => (get(a) - get(b)) * dirGrupo)
+    } else if (sort.field && txtGrupo[sort.field]) {
+      const get = txtGrupo[sort.field]
+      list.sort((a, b) => get(a).localeCompare(get(b), 'pt-BR', { sensitivity: 'base' }) * dirGrupo)
+    } else {
+      list.sort((a, b) => b.totalValorEmAberto - a.totalValorEmAberto)
+    }
     list.forEach((g) => {
       g.items.sort((a, b) => comparePedidos(a, b))
       // Nos filtros 'Parcial' e 'Aberta' a lista e exibida em sub-grupos (cascata), que
@@ -1275,7 +1295,15 @@ export default function PedidosAbertos() {
       }
     })
     return list
-  }, [viewMode, allFilteredPedidos, paginatedPedidos, comparePedidos, statusLinhaFilter])
+  }, [
+    viewMode,
+    allFilteredPedidos,
+    paginatedPedidos,
+    comparePedidos,
+    statusLinhaFilter,
+    sort.field,
+    sort.dir,
+  ])
 
   // Agrupamento por Canal: soma de TODOS os campos de valor, qtd aberta, qtd solicitada,
   // nº pedidos distintos, nº itens e nº clientes distintos
