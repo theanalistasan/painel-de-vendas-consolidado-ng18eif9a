@@ -1,22 +1,25 @@
-// Coleta de Tipos de Cliente (Característica do PN) direto do SAP B1 (Service Layer).
+// Coleta de Tipos de Cliente (Caracteristica do PN) direto do SAP B1 (Service Layer).
 // Substitui a importacao manual da planilha: cada rodada SUBSTITUI a base inteira.
 //
 // Job: 'sap_coleta_tipos_cliente' — 50 11 * * 1-5 (UTC)
 //   America/Sao_Paulo (UTC-3): 08:50, uma vez ao dia, segunda a sexta.
 //
-// COMO O SERVICE LAYER REALMENTE FUNCIONA (validado em PRD, SL 1000300):
+// COMO O SERVICE LAYER REALMENTE FUNCIONA (validado em PRD, SL 1000300, 01/12/2026):
 //   1) POST /SQLQueries NAO executa SQL — CRIA uma consulta salva.
 //      Executar e' POST /SQLQueries('<CODIGO>')/List com body {"ParamList":"nome='valor'&..."}.
-//   2) A consulta tem CODIGO FIXO (TIPO_CLIENTE_PAINEL), e' criada uma vez e depois so'
-//      atualizada por PATCH (~0,5 s), e a paginacao e' por keyset com ORDER BY.
+//   2) A consulta tem CODIGO FIXO (TIPO_CLIENTE_PAINEL), criada uma vez e depois PATCH (~0,5 s).
 //   3) O SL devolve no maximo 20 linhas por execucao -> TOP 19.
-//   4) Sem ORDER BY o $skip REPETE linhas -> chave (CardCode, GroupCode) no ORDER BY.
-//   5) A sessao vai no header Cookie: B1SESSION=<SessionId> do /Login (dura 30 min).
+//   4) OCQG e' BLOQUEADA no SQL ("Table 'OCQG' not accessible"), igual a OMGP no estoque.
+//      O nome da caracteristica vem de GET /BusinessPartnerProperties (PropertyCode -> PropertyName),
+//      e as flags QryGroup1..5 vem do proprio OCRD. O INNER JOIN do SQL original e' refeito aqui.
+//   5) CASE WHEN ... END e' REJEITADO pelo SQL do SL (701 "Invalid SQL syntax").
+//      validFor e CardType vem crus e o rotulo (Ativo/Inativo, Cliente/Cliente potencial) e' feito aqui.
+//   6) A sessao vai no header Cookie: B1SESSION=<SessionId> do /Login (dura 30 min).
 //
-// REGRA DE NEGOCIO: o INNER JOIN com OCQG devolve UMA LINHA POR CARACTERISTICA marcada.
-// Um parceiro com QryGroup1 e QryGroup3 aparece duas vezes. A base do painel e' uma linha
-// por PN, entao deduplicamos por CardCode mantendo a de MENOR GroupCode (deterministico
-// pelo ORDER BY) e reportamos quantos tinham mais de uma.
+// REGRA DE NEGOCIO: a query do Silvio junta OCRD com OCQG por QryGroup1..5, o que devolve
+// UMA LINHA POR CARACTERISTICA marcada. A base do painel e' uma linha por PN, entao
+// deduplicamos por CardCode mantendo a de MENOR PropertyCode e reportamos quantos tinham mais.
+// Medido em PRD (01/12/2026): 12.659 PN, 55 com mais de uma, 2.108 sem caracteristica.
 //
 // Regra de escopo do Skip (PocketBase JSVM): TODA a logica vive DENTRO do callback.
 // Nenhum helper, const ou function no topo do arquivo (o deploy rejeita com "Hook scoping error").
@@ -27,26 +30,19 @@ cronAdd('sap_coleta_tipos_cliente', '50 11 * * 1-5', () => {
 
   const SQL_CODE = 'TIPO_CLIENTE_PAINEL'
   const TOP_N = 19
-  const MAX_PAGINAS = 500
+  const MAX_PAGINAS = 1200
   const MIN_LINHAS = 100
 
   const SQL_TIPOS =
     'SELECT TOP ' +
     TOP_N +
     ' T0."CardCode" AS "codigo_pn", T0."CardName" AS "nome_pn",' +
-    " CASE WHEN T0.\"validFor\" = 'Y' THEN 'Ativo' ELSE 'Inativo' END AS \"status_cadastro\"," +
-    " CASE T0.\"CardType\" WHEN 'C' THEN 'Cliente' WHEN 'L' THEN 'Cliente potencial' END AS \"tipo_pn\"," +
-    ' T1."GroupName" AS "tipo_cliente", T1."GroupCode" AS "grupo_codigo"' +
+    ' T0."validFor" AS "valid_for", T0."CardType" AS "card_type",' +
+    ' T0."QryGroup1" AS "g1", T0."QryGroup2" AS "g2", T0."QryGroup3" AS "g3",' +
+    ' T0."QryGroup4" AS "g4", T0."QryGroup5" AS "g5"' +
     ' FROM "OCRD" T0' +
-    ' INNER JOIN "OCQG" T1 ON (' +
-    ' (T1."GroupCode" = 1 AND T0."QryGroup1" = \'Y\')' +
-    ' OR (T1."GroupCode" = 2 AND T0."QryGroup2" = \'Y\')' +
-    ' OR (T1."GroupCode" = 3 AND T0."QryGroup3" = \'Y\')' +
-    ' OR (T1."GroupCode" = 4 AND T0."QryGroup4" = \'Y\')' +
-    ' OR (T1."GroupCode" = 5 AND T0."QryGroup5" = \'Y\')' +
-    " ) WHERE T0.\"CardType\" IN ('C', 'L')" +
-    ' AND (T0."CardCode" > :pc OR (T0."CardCode" = :pc AND T1."GroupCode" > :pg))' +
-    ' ORDER BY T0."CardCode", T1."GroupCode"'
+    ' WHERE T0."CardType" IN (\'C\',\'L\') AND T0."CardCode" > :pc' +
+    ' ORDER BY T0."CardCode"'
 
   const logAction = (action, details) => {
     try {
@@ -132,7 +128,28 @@ cronAdd('sap_coleta_tipos_cliente', '50 11 * * 1-5', () => {
   }
 
   try {
-    // 2) CONSULTA SALVA DE CODIGO FIXO: cria uma vez, depois so' PATCH quando o SQL muda.
+    // 2) CARACTERISTICAS — OCQG e' bloqueada no SQL; o nome vem da entidade REST.
+    //    64 propriedades = 4 paginas; sem paginar direito, codigos 1 e 2 ficam de fora.
+    const props = {}
+    try {
+      for (let sk = 0; sk < 200; sk += 20) {
+        const p = slCall('GET', '/BusinessPartnerProperties?$skip=' + sk, null, 60)
+        if (p.status !== 200) {
+          throw new Error('HTTP ' + p.status + ' — ' + p.raw.slice(0, 200))
+        }
+        const vals = (p.json && p.json.value) || []
+        if (!vals.length) break
+        for (let i = 0; i < vals.length; i++) {
+          const cod = Number(vals[i].PropertyCode)
+          if (isFinite(cod)) props[cod] = String(vals[i].PropertyName || '').trim()
+        }
+      }
+      if (!Object.keys(props).length) throw new Error('BusinessPartnerProperties devolveu vazio')
+    } catch (pErr) {
+      return falhar('GET /BusinessPartnerProperties', String(pErr.message || pErr))
+    }
+
+    // 3) CONSULTA SALVA DE CODIGO FIXO: cria uma vez, depois so' PATCH quando o SQL muda.
     let estadoConsulta = ''
     try {
       const atual = slCall('GET', "/SQLQueries('" + SQL_CODE + "')", null, 60)
@@ -178,15 +195,14 @@ cronAdd('sap_coleta_tipos_cliente', '50 11 * * 1-5', () => {
       return falhar('Preparo da consulta ' + SQL_CODE, String(qErr.message || qErr))
     }
 
-    // 3) PAGINACAO POR KEYSET (CardCode, GroupCode)
+    // 4) PAGINACAO POR KEYSET (CardCode) — ~634 paginas na base atual
     const rows = []
     let pagina = 0
     let pc = ''
-    let pg = 0
     const tColeta = Date.now()
     try {
       for (pagina = 1; pagina <= MAX_PAGINAS; pagina++) {
-        const param = "pc='" + String(pc).replace(/'/g, "''") + "'&pg=" + String(Number(pg) || 0)
+        const param = "pc='" + String(pc).replace(/'/g, "''") + "'"
         const r = slCall('POST', "/SQLQueries('" + SQL_CODE + "')/List", { ParamList: param }, 90)
         if (r.status !== 200) {
           throw new Error('pagina ' + pagina + ' HTTP ' + r.status + ' — ' + r.raw.slice(0, 300))
@@ -194,9 +210,7 @@ cronAdd('sap_coleta_tipos_cliente', '50 11 * * 1-5', () => {
         const vals = (r.json && r.json.value) || (Array.isArray(r.json) ? r.json : [])
         if (!vals.length) break
         for (let i = 0; i < vals.length; i++) rows.push(vals[i])
-        const ult = vals[vals.length - 1]
-        pc = String(ult.codigo_pn || '')
-        pg = Number(ult.grupo_codigo) || 0
+        pc = String(vals[vals.length - 1].codigo_pn || '')
         if (vals.length < TOP_N) break
       }
       if (pagina > MAX_PAGINAS) {
@@ -208,7 +222,7 @@ cronAdd('sap_coleta_tipos_cliente', '50 11 * * 1-5', () => {
     }
     const duracaoColeta = Date.now() - tColeta
 
-    // 4) GUARDA anti-base-vazia / consulta parcial
+    // 5) GUARDA anti-base-vazia / consulta parcial
     if (!rows.length || rows.length < MIN_LINHAS) {
       logout()
       $app
@@ -220,8 +234,9 @@ cronAdd('sap_coleta_tipos_cliente', '50 11 * * 1-5', () => {
       )
     }
 
-    // 5) DEDUPE por CardCode: um PN pode ter varias caracteristicas marcadas.
-    //    Mantem a de MENOR GroupCode (o ORDER BY garante que ela chega primeiro).
+    // 6) MAPEAMENTO + DEDUPE por CardCode.
+    //    JOIN com OCQG refeito aqui: QryGroupN = 'Y' marca a propriedade N (1..5).
+    //    Mantem a de MENOR PropertyCode e conta quantos tinham mais de uma.
     const registros = []
     const indice = {}
     const multiplos = []
@@ -231,25 +246,34 @@ cronAdd('sap_coleta_tipos_cliente', '50 11 * * 1-5', () => {
         .trim()
         .toUpperCase()
       if (!codigo) continue
-      const tipo = String(r.tipo_cliente || '').trim()
-      if (indice[codigo] !== undefined) {
-        const alvo = registros[indice[codigo]]
-        if (tipo && alvo.tipo_cliente && tipo !== alvo.tipo_cliente) {
-          if (multiplos.indexOf(codigo) === -1) multiplos.push(codigo)
-        }
-        continue
+      if (indice[codigo] !== undefined) continue
+      const carac = []
+      for (let n = 1; n <= 5; n++) {
+        const marca = String(r['g' + n] == null ? '' : r['g' + n])
+          .trim()
+          .toUpperCase()
+        if (marca === 'Y' && props[n]) carac.push(props[n])
       }
+      if (carac.length > 1) multiplos.push(codigo)
+      const cf = String(r.card_type || '')
+        .trim()
+        .toUpperCase()
       indice[codigo] = registros.length
       registros.push({
         codigo_pn: codigo,
         nome_pn: String(r.nome_pn || '').trim(),
-        status_cadastro: String(r.status_cadastro || '').trim(),
-        tipo_pn: String(r.tipo_pn || '').trim(),
-        tipo_cliente: tipo,
+        status_cadastro:
+          String(r.valid_for || '')
+            .trim()
+            .toUpperCase() === 'Y'
+            ? 'Ativo'
+            : 'Inativo',
+        tipo_pn: cf === 'C' ? 'Cliente' : cf === 'L' ? 'Cliente potencial' : '',
+        tipo_cliente: carac.length ? carac[0] : '',
       })
     }
 
-    // Guarda relativa: nao deixa uma leitura parcial encolher a base pela metade.
+    // Guarda relativa: nao deixa uma leitura parcial encolher a base.
     let atuais = 0
     try {
       atuais = $app.countRecords('tipos_cliente')
@@ -268,7 +292,7 @@ cronAdd('sap_coleta_tipos_cliente', '50 11 * * 1-5', () => {
       )
     }
 
-    // 6) GRAVACAO — substituicao atomica (sem historico)
+    // 7) GRAVACAO — substituicao atomica (sem historico)
     let gravados = 0
     const agoraIso = new Date().toISOString()
     try {
@@ -293,7 +317,7 @@ cronAdd('sap_coleta_tipos_cliente', '50 11 * * 1-5', () => {
       return falhar('Gravacao (transacao revertida)', String(txErr.message || txErr))
     }
 
-    // 7) Cache de opcoes de filtro do dashboard (TTL 30 min) precisa cair.
+    // 8) Cache de opcoes de filtro do dashboard (TTL 30 min) precisa cair.
     try {
       if (typeof globalThis !== 'undefined' && globalThis) {
         if (globalThis.__skipFilterOptionsCache && globalThis.__skipFilterOptionsCache.clear) {
@@ -318,6 +342,7 @@ cronAdd('sap_coleta_tipos_cliente', '50 11 * * 1-5', () => {
       semCaracteristica: registros.length - comTipo,
       comMultiplasCaracteristicas: multiplos.length,
       amostraMultiplos: multiplos.slice(0, 10),
+      propriedades: Object.keys(props).length,
       paginas: pagina,
       consulta: estadoConsulta,
       duracaoColetaMs: duracaoColeta,
@@ -332,6 +357,8 @@ cronAdd('sap_coleta_tipos_cliente', '50 11 * * 1-5', () => {
         ' PN(s) gravados, ' +
         comTipo +
         ' com caracteristica, ' +
+        (registros.length - comTipo) +
+        ' sem caracteristica, ' +
         multiplos.length +
         ' com mais de uma (' +
         pagina +

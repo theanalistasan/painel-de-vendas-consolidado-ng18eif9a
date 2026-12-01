@@ -7,8 +7,13 @@
 // no header X-Sap-Sync-Key (o mesmo das coletas de Pedidos e Estoque).
 //
 // Body opcional:
-//   { "dryRun": true }                  -> consulta e devolve resumo + amostra, sem tocar a base
-//   { "dryRun": true, "limitePaginas": 3 } -> amostra rapida
+//   { "dryRun": true }                      -> consulta e devolve resumo + amostra, sem gravar
+//   { "dryRun": true, "limitePaginas": 3 }  -> amostra rapida
+//
+// ARMADILHAS JA VALIDADAS EM PRD (01/12/2026):
+//   - OCQG e' bloqueada no SQL -> nomes vem de GET /BusinessPartnerProperties (64 itens, paginar!).
+//   - CASE WHEN ... END e' rejeitado (701) -> rotulos feitos aqui.
+//   - Maximo 20 linhas por /List -> TOP 19 + keyset por CardCode.
 
 routerAdd('POST', '/backend/v1/admin/tipos-cliente/coletar-sap', (e) => {
   let body = {}
@@ -52,26 +57,19 @@ routerAdd('POST', '/backend/v1/admin/tipos-cliente/coletar-sap', (e) => {
 
   const SQL_CODE = 'TIPO_CLIENTE_PAINEL'
   const TOP_N = 19
-  const MAX_PAGINAS = LIMITE_PAGINAS > 0 ? LIMITE_PAGINAS : 500
+  const MAX_PAGINAS = LIMITE_PAGINAS > 0 ? LIMITE_PAGINAS : 1200
   const MIN_LINHAS = 100
 
   const SQL_TIPOS =
     'SELECT TOP ' +
     TOP_N +
     ' T0."CardCode" AS "codigo_pn", T0."CardName" AS "nome_pn",' +
-    " CASE WHEN T0.\"validFor\" = 'Y' THEN 'Ativo' ELSE 'Inativo' END AS \"status_cadastro\"," +
-    " CASE T0.\"CardType\" WHEN 'C' THEN 'Cliente' WHEN 'L' THEN 'Cliente potencial' END AS \"tipo_pn\"," +
-    ' T1."GroupName" AS "tipo_cliente", T1."GroupCode" AS "grupo_codigo"' +
+    ' T0."validFor" AS "valid_for", T0."CardType" AS "card_type",' +
+    ' T0."QryGroup1" AS "g1", T0."QryGroup2" AS "g2", T0."QryGroup3" AS "g3",' +
+    ' T0."QryGroup4" AS "g4", T0."QryGroup5" AS "g5"' +
     ' FROM "OCRD" T0' +
-    ' INNER JOIN "OCQG" T1 ON (' +
-    ' (T1."GroupCode" = 1 AND T0."QryGroup1" = \'Y\')' +
-    ' OR (T1."GroupCode" = 2 AND T0."QryGroup2" = \'Y\')' +
-    ' OR (T1."GroupCode" = 3 AND T0."QryGroup3" = \'Y\')' +
-    ' OR (T1."GroupCode" = 4 AND T0."QryGroup4" = \'Y\')' +
-    ' OR (T1."GroupCode" = 5 AND T0."QryGroup5" = \'Y\')' +
-    " ) WHERE T0.\"CardType\" IN ('C', 'L')" +
-    ' AND (T0."CardCode" > :pc OR (T0."CardCode" = :pc AND T1."GroupCode" > :pg))' +
-    ' ORDER BY T0."CardCode", T1."GroupCode"'
+    ' WHERE T0."CardType" IN (\'C\',\'L\') AND T0."CardCode" > :pc' +
+    ' ORDER BY T0."CardCode"'
 
   const falhar = (etapa, msg) => {
     $app.logger().error('sap_coleta_tipos_manual: ' + etapa, 'err', msg)
@@ -131,7 +129,26 @@ routerAdd('POST', '/backend/v1/admin/tipos-cliente/coletar-sap', (e) => {
     return falhar('Login', String(loginErr.message || loginErr))
   }
 
-  // 1) CONSULTA SALVA DE CODIGO FIXO
+  // 1) CARACTERISTICAS (OCQG bloqueada no SQL)
+  const props = {}
+  try {
+    for (let sk = 0; sk < 200; sk += 20) {
+      const p = slCall('GET', '/BusinessPartnerProperties?$skip=' + sk, null, 60)
+      if (p.status !== 200) throw new Error('HTTP ' + p.status + ' — ' + p.raw.slice(0, 200))
+      const vals = (p.json && p.json.value) || []
+      if (!vals.length) break
+      for (let i = 0; i < vals.length; i++) {
+        const cod = Number(vals[i].PropertyCode)
+        if (isFinite(cod)) props[cod] = String(vals[i].PropertyName || '').trim()
+      }
+    }
+    if (!Object.keys(props).length) throw new Error('BusinessPartnerProperties devolveu vazio')
+  } catch (pErr) {
+    logout()
+    return falhar('GET /BusinessPartnerProperties', String(pErr.message || pErr))
+  }
+
+  // 2) CONSULTA SALVA DE CODIGO FIXO
   let estadoConsulta = ''
   try {
     const atual = slCall('GET', "/SQLQueries('" + SQL_CODE + "')", null, 60)
@@ -173,15 +190,14 @@ routerAdd('POST', '/backend/v1/admin/tipos-cliente/coletar-sap', (e) => {
     return falhar('Preparo da consulta ' + SQL_CODE, String(qErr.message || qErr))
   }
 
-  // 2) PAGINACAO POR KEYSET (CardCode, GroupCode)
+  // 3) PAGINACAO POR KEYSET (CardCode)
   const rows = []
   let pagina = 0
   let pc = ''
-  let pg = 0
   const tColeta = Date.now()
   try {
     for (pagina = 1; pagina <= MAX_PAGINAS; pagina++) {
-      const param = "pc='" + String(pc).replace(/'/g, "''") + "'&pg=" + String(Number(pg) || 0)
+      const param = "pc='" + String(pc).replace(/'/g, "''") + "'"
       const r = slCall('POST', "/SQLQueries('" + SQL_CODE + "')/List", { ParamList: param }, 90)
       if (r.status !== 200) {
         throw new Error('pagina ' + pagina + ' HTTP ' + r.status + ' — ' + r.raw.slice(0, 300))
@@ -189,9 +205,7 @@ routerAdd('POST', '/backend/v1/admin/tipos-cliente/coletar-sap', (e) => {
       const vals = (r.json && r.json.value) || (Array.isArray(r.json) ? r.json : [])
       if (!vals.length) break
       for (let i = 0; i < vals.length; i++) rows.push(vals[i])
-      const ult = vals[vals.length - 1]
-      pc = String(ult.codigo_pn || '')
-      pg = Number(ult.grupo_codigo) || 0
+      pc = String(vals[vals.length - 1].codigo_pn || '')
       if (vals.length < TOP_N) break
     }
   } catch (lErr) {
@@ -205,7 +219,7 @@ routerAdd('POST', '/backend/v1/admin/tipos-cliente/coletar-sap', (e) => {
     return falhar('Retorno vazio', 'SAP retornou 0 linha(s).')
   }
 
-  // 3) DEDUPE por CardCode (um PN pode ter varias caracteristicas marcadas)
+  // 4) MAPEAMENTO + DEDUPE por CardCode
   const registros = []
   const indice = {}
   const multiplos = []
@@ -215,21 +229,30 @@ routerAdd('POST', '/backend/v1/admin/tipos-cliente/coletar-sap', (e) => {
       .trim()
       .toUpperCase()
     if (!codigo) continue
-    const tipo = String(r.tipo_cliente || '').trim()
-    if (indice[codigo] !== undefined) {
-      const alvo = registros[indice[codigo]]
-      if (tipo && alvo.tipo_cliente && tipo !== alvo.tipo_cliente) {
-        if (multiplos.indexOf(codigo) === -1) multiplos.push(codigo)
-      }
-      continue
+    if (indice[codigo] !== undefined) continue
+    const carac = []
+    for (let n = 1; n <= 5; n++) {
+      const marca = String(r['g' + n] == null ? '' : r['g' + n])
+        .trim()
+        .toUpperCase()
+      if (marca === 'Y' && props[n]) carac.push(props[n])
     }
+    if (carac.length > 1) multiplos.push(codigo)
+    const cf = String(r.card_type || '')
+      .trim()
+      .toUpperCase()
     indice[codigo] = registros.length
     registros.push({
       codigo_pn: codigo,
       nome_pn: String(r.nome_pn || '').trim(),
-      status_cadastro: String(r.status_cadastro || '').trim(),
-      tipo_pn: String(r.tipo_pn || '').trim(),
-      tipo_cliente: tipo,
+      status_cadastro:
+        String(r.valid_for || '')
+          .trim()
+          .toUpperCase() === 'Y'
+          ? 'Ativo'
+          : 'Inativo',
+      tipo_pn: cf === 'C' ? 'Cliente' : cf === 'L' ? 'Cliente potencial' : '',
+      tipo_cliente: carac.length ? carac[0] : '',
     })
   }
 
@@ -240,13 +263,14 @@ routerAdd('POST', '/backend/v1/admin/tipos-cliente/coletar-sap', (e) => {
     return e.json(200, {
       ok: true,
       dryRun: true,
-      limpezaAplicada: false,
+      gravacaoAplicada: false,
       linhasSap: rows.length,
       pnsDistintos: registros.length,
       comCaracteristica: comTipo,
       semCaracteristica: registros.length - comTipo,
       comMultiplasCaracteristicas: multiplos.length,
       amostraMultiplos: multiplos.slice(0, 10),
+      propriedades: Object.keys(props).length,
       amostra: registros.slice(0, 10),
       paginas: pagina,
       consulta: estadoConsulta,
@@ -281,7 +305,7 @@ routerAdd('POST', '/backend/v1/admin/tipos-cliente/coletar-sap', (e) => {
     )
   }
 
-  // 4) GRAVACAO — substituicao atomica
+  // 5) GRAVACAO — substituicao atomica
   let gravados = 0
   const agoraIso = new Date().toISOString()
   try {
@@ -334,6 +358,8 @@ routerAdd('POST', '/backend/v1/admin/tipos-cliente/coletar-sap', (e) => {
         ' PN(s) gravados, ' +
         comTipo +
         ' com caracteristica, ' +
+        (registros.length - comTipo) +
+        ' sem caracteristica, ' +
         multiplos.length +
         ' com mais de uma (' +
         pagina +
@@ -354,6 +380,7 @@ routerAdd('POST', '/backend/v1/admin/tipos-cliente/coletar-sap', (e) => {
     semCaracteristica: registros.length - comTipo,
     comMultiplasCaracteristicas: multiplos.length,
     amostraMultiplos: multiplos.slice(0, 10),
+    propriedades: Object.keys(props).length,
     paginas: pagina,
     consulta: estadoConsulta,
     duracaoColetaMs: duracaoColeta,
