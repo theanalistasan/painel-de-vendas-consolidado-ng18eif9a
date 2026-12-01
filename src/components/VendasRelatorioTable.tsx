@@ -177,6 +177,7 @@ export type RelatorioGroupByMode =
   | 'nfe'
   | 'pedido'
   | 'codigo_item'
+  | 'tipo_cliente'
 
 export {
   PREFIXO_NAO_COMISSIONADO,
@@ -364,7 +365,8 @@ export function VendasRelatorioTable({
           saved === 'comissao' ||
           saved === 'nfe' ||
           saved === 'pedido' ||
-          saved === 'codigo_item') &&
+          saved === 'codigo_item' ||
+          saved === 'tipo_cliente') &&
         allowedGroupByModes.includes(saved as RelatorioGroupByMode)
       ) {
         return saved as RelatorioGroupByMode
@@ -696,7 +698,10 @@ export function VendasRelatorioTable({
   // Item 5 do plano: 'codigo_item' também vem consolidado do backend (1 linha por
   // código de item), portanto renderiza flat como os modos nfe/pedido.
   const isBackendGrouped =
-    groupByMode === 'nfe' || groupByMode === 'pedido' || groupByMode === 'codigo_item'
+    groupByMode === 'nfe' ||
+    groupByMode === 'pedido' ||
+    groupByMode === 'codigo_item' ||
+    groupByMode === 'tipo_cliente'
 
   // Renderizador de linha de item de venda (reutilizado tanto no modo flat quanto no modo agrupado por JP-Class)
   const renderItemRow = React.useCallback(
@@ -789,6 +794,24 @@ export function VendasRelatorioTable({
                   <span className="text-[10px] bg-white/20 px-1 rounded-sm">
                     {jpClassGroups.length}
                   </span>
+                )}
+              </button>
+            )}
+            {/* Agrupamento por Tipo de Cliente: para dimensionar licenças de app */}
+            {allowedGroupByModes.includes('tipo_cliente') && (
+              <button
+                type="button"
+                onClick={() => setGroupByMode('tipo_cliente')}
+                className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors flex items-center gap-1 ${
+                  groupByMode === 'tipo_cliente'
+                    ? 'bg-[#0B6E99] text-white shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                }`}
+                title="Consolidar em 1 linha por Tipo de Cliente, com o total de clientes distintos (licenças de app)"
+              >
+                Tipo de Cliente
+                {groupByMode === 'tipo_cliente' && (
+                  <span className="text-[10px] bg-white/20 px-1 rounded-sm">1</span>
                 )}
               </button>
             )}
@@ -1204,26 +1227,58 @@ export function VendasRelatorioTable({
                           </React.Fragment>
                         )
                       })
-                    : /* MODO SEM AGRUPAMENTO OU CONSOLIDADO NO BACKEND (1 linha por NF/Pedido) */
+                    : /* MODO SEM AGRUPAMENTO OU CONSOLIDADO NO BACKEND (1 linha por NF/Pedido/Tipo) */
                       isBackendGrouped
-                      ? items.map((item, idx) => (
-                          <VendasRelatorioRow
-                            key={item.id ?? idx}
-                            item={item}
-                            itemIdx={idx}
-                            nfeKey={item.numero_nfe || item.id || String(idx)}
-                            displayNfe={item.numero_nfe || '-'}
-                            groupItemsLength={1}
-                            hasMultiple={false}
-                            isCollapsed={false}
-                            isGroupedByNfe={groupByMode === 'nfe'}
-                            isGroupedByPedido={groupByMode === 'pedido'}
-                            columns={columns}
-                            columnWidths={columnWidths}
-                            expandedCols={expandedCols}
-                            onToggleCollapseNfe={toggleCollapseNfe}
-                          />
-                        ))
+                      ? groupByMode === 'tipo_cliente'
+                        ? (() => {
+                            const totalClientes = items.reduce(
+                              (s, x) =>
+                                s +
+                                (Number(
+                                  (x as unknown as { clientes_distintos?: number })
+                                    .clientes_distintos,
+                                ) || 0),
+                              0,
+                            )
+                            return items.map((item, idx) => (
+                              <VendasRelatorioRow
+                                key={item.id ?? idx}
+                                item={item}
+                                itemIdx={idx}
+                                nfeKey={item.tipo_cliente || item.id || String(idx)}
+                                displayNfe={item.tipo_cliente || '-'}
+                                groupItemsLength={1}
+                                hasMultiple={false}
+                                isCollapsed={false}
+                                isGroupedByNfe={false}
+                                isGroupedByPedido={false}
+                                isGroupedByTipoCliente={true}
+                                totalClientesDistintos={totalClientes}
+                                columns={columns}
+                                columnWidths={columnWidths}
+                                expandedCols={expandedCols}
+                                onToggleCollapseNfe={toggleCollapseNfe}
+                              />
+                            ))
+                          })()
+                        : items.map((item, idx) => (
+                            <VendasRelatorioRow
+                              key={item.id ?? idx}
+                              item={item}
+                              itemIdx={idx}
+                              nfeKey={item.numero_nfe || item.id || String(idx)}
+                              displayNfe={item.numero_nfe || '-'}
+                              groupItemsLength={1}
+                              hasMultiple={false}
+                              isCollapsed={false}
+                              isGroupedByNfe={groupByMode === 'nfe'}
+                              isGroupedByPedido={groupByMode === 'pedido'}
+                              columns={columns}
+                              columnWidths={columnWidths}
+                              expandedCols={expandedCols}
+                              onToggleCollapseNfe={toggleCollapseNfe}
+                            />
+                          ))
                       : groupedRows.map((group) => {
                           const isCollapsed = collapsedNfes.has(group.nfeKey)
                           const visibleItems = isCollapsed ? [group.items[0]] : group.items

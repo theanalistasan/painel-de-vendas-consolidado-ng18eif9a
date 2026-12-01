@@ -62,6 +62,7 @@ var __vendasListHandler = (e) => {
     const perPage = Math.min(100, Math.max(1, parseInt(body.perPage, 10) || 20))
     const isGroupByNfe = !!(body.groupByNfe || body.collapsed)
     const isGroupByPedido = !!(body.groupByPedido || body.groupByMode === 'pedido')
+    const isGroupByTipoCliente = body.groupByMode === 'tipo_cliente'
 
     // Mapeamento e validação de ordenação server-side
     const validSortFields = {
@@ -695,6 +696,140 @@ var __vendasListHandler = (e) => {
         totalPages: Math.max(1, Math.ceil(totalItems / perPage)),
         hasMore: hasMoreGrouped,
         isGrouped: true,
+      })
+    }
+
+    // Modo agrupado por Tipo de Cliente: 1 linha por tipo_cliente, com contagem de
+    // clientes distintos (codigo_cliente) — serve para dimensionar licenças de app.
+    // Valores de NF (total_nf_novo / total_nf_sem_frete) sao MAX por NF e somados 1x por NF,
+    // igual ao modo Pedido, para nao inflar o total. total_linha e valor_liquido sao SUM.
+    if (isGroupByTipoCliente) {
+      const tcRows = arrayOf(
+        new DynamicModel({
+          tipo_cliente: '',
+          clientes_distintos: '',
+
+          clientes: '',
+          nfs_qtd: '',
+          itens_qtd: '',
+          quantidade: '',
+          total_linha: '',
+          nf_sem_frete: '',
+          nf_novo: '',
+          valor_liquido: '',
+          custo_total: '',
+          data_lancamento: '',
+          tem_netsales: '',
+          tem_racnew: '',
+        }),
+      )
+
+      if (Date.now() - startTime > MAX_EXEC_TIME_MS) {
+        throw new Error('TIMEOUT_EXCEEDED')
+      }
+
+      $app
+        .db()
+        .newQuery(
+          'SELECT ' +
+            "COALESCE(NULLIF(TRIM(tipo_cliente),''), '(Não Classificado)') AS tipo_cliente, " +
+            "COUNT(DISTINCT NULLIF(TRIM(codigo_cliente),'')) AS clientes_distintos, " +
+            "COUNT(DISTINCT CASE WHEN NULLIF(TRIM(numero_documento_netsales),'') IS NOT NULL THEN TRIM(codigo_cliente) END) AS clientes_com_pedido, " +
+            "GROUP_CONCAT(DISTINCT NULLIF(TRIM(codigo_cliente),'')) AS clientes, " +
+            "COUNT(DISTINCT COALESCE(NULLIF(numero_nfe,''),'(Sem NFe)')) AS nfs_qtd, " +
+            'COUNT(*) AS itens_qtd, ' +
+            'CAST(COALESCE(SUM(quantidade),0.0) AS REAL) AS quantidade, ' +
+            'CAST(COALESCE(SUM(total_linha),0.0) AS REAL) AS total_linha, ' +
+            'CAST(COALESCE(SUM(fat_sem_frete),0.0) AS REAL) AS nf_sem_frete, ' +
+            'CAST(COALESCE(SUM(fat_novo),0.0) AS REAL) AS nf_novo, ' +
+            'CAST(COALESCE(SUM(valor_liquido),0.0) AS REAL) AS valor_liquido, ' +
+            'CAST(COALESCE(SUM(custo_total),0.0) AS REAL) AS custo_total, ' +
+            "COALESCE(MAX(data_lancamento),'') AS data_lancamento, " +
+            'MAX(CASE WHEN tem_netsales = 1 THEN 1 ELSE 0 END) AS tem_netsales, ' +
+            'MAX(CASE WHEN tem_racnew = 1 THEN 1 ELSE 0 END) AS tem_racnew ' +
+            'FROM (' +
+            'SELECT tipo_cliente, codigo_cliente, numero_nfe, data_lancamento, quantidade, ' +
+            'total_linha, valor_liquido, custo_total, tem_netsales, tem_racnew, ' +
+            'MAX(COALESCE(total_nf_sem_frete, total_linha)) OVER w AS fat_sem_frete, ' +
+            'MAX(COALESCE(total_nf_novo, total_linha)) OVER w AS fat_novo ' +
+            'FROM vendas WHERE ' +
+            sqlWhere +
+            " WINDOW w AS (PARTITION BY COALESCE(NULLIF(numero_nfe,''),'(Sem NFe)'))" +
+            ') sub ' +
+            " GROUP BY COALESCE(NULLIF(TRIM(tipo_cliente),''), '(Não Classificado)') " +
+            ' ORDER BY nf_novo DESC',
+        )
+        .all(tcRows)
+
+      if (Date.now() - startTime > MAX_EXEC_TIME_MS) {
+        throw new Error('TIMEOUT_EXCEEDED')
+      }
+
+      const tcItems = []
+      let clientesUnicosGlobal = {}
+      for (let i = 0; i < tcRows.length; i++) {
+        const r = tcRows[i]
+        const tipo = r.tipo_cliente || '(Não Classificado)'
+        const clienteIds = String(r.clientes || '')
+          .split(',')
+          .map((x) => String(x).trim())
+          .filter(Boolean)
+        for (let c = 0; c < clienteIds.length; c++) clientesUnicosGlobal[clienteIds[c]] = 1
+        tcItems.push({
+          id: 'tc_' + tipo,
+          tipo_cliente: tipo,
+          codigo_cliente: '',
+          nome_cliente: tipo,
+          numero_nfe: '',
+          numero_documento_netsales: '',
+          data_lancamento: r.data_lancamento,
+          codigo_item: '',
+          descricao_item: '',
+          quantidade: toNum(r.quantidade),
+          preco_item: 0,
+          preco_unitario: 0,
+          total_linha: toNum(r.total_linha),
+          total_nf_sem_frete: toNum(r.nf_sem_frete),
+          total_nf_novo: toNum(r.nf_novo),
+          valor_liquido: toNum(r.valor_liquido),
+          custo_total: toNum(r.custo_total),
+          itens_qtd: toInt(r.itens_qtd),
+          nfs_qtd: toInt(r.nfs_qtd),
+          clientes_distintos: toInt(r.clientes_distintos),
+
+          tem_netsales: r.tem_netsales === '1' || r.tem_netsales === 1,
+          tem_racnew: r.tem_racnew === '1' || r.tem_racnew === 1,
+          origem: 'Tipo de Cliente',
+        })
+      }
+
+      // Totais do recorte inteiro: o front usa para o cabecalho e para a exportacao.
+      const clientesUnicosTotal = Object.keys(clientesUnicosGlobal).length
+      let somaClientesPorTipo = 0
+      for (let i = 0; i < tcItems.length; i++) {
+        somaClientesPorTipo += tcItems[i].clientes_distintos
+      }
+
+      const startTc = (page - 1) * perPage
+      const pageTc = tcItems.slice(startTc, startTc + perPage)
+
+      return e.json(200, {
+        items: pageTc,
+        page: page,
+        perPage: perPage,
+        totalItems: tcItems.length,
+        totalPages: Math.max(1, Math.ceil(tcItems.length / perPage)),
+        hasMore: startTc + perPage < tcItems.length,
+        isGrouped: true,
+        groupedBy: 'tipo_cliente',
+        totais: {
+          clientesDistintos: clientesUnicosTotal,
+          clientesSomadosPorTipo: somaClientesPorTipo,
+          tipos: tcItems.length,
+          totalNfNovo: Math.round(tcItems.reduce((s, x) => s + x.total_nf_novo, 0) * 100) / 100,
+          totalValorLiquido:
+            Math.round(tcItems.reduce((s, x) => s + x.valor_liquido, 0) * 100) / 100,
+        },
       })
     }
 

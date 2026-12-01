@@ -25,6 +25,10 @@ export interface VendasRelatorioRowProps {
   isGroupedByNfe: boolean
   /** Modo Pedido consolidado no backend (1 linha por Nº do Pedido) */
   isGroupedByPedido?: boolean
+  /** Modo Tipo de Cliente: mostra quantos clientes distintos o tipo tem (licencas) */
+  isGroupedByTipoCliente?: boolean
+  /** Total de clientes distintos do recorte, para o percentual na coluna de clientes */
+  totalClientesDistintos?: number
   columns: ColumnDef[]
   columnWidths: Record<string, number>
   expandedCols: Record<string, boolean>
@@ -41,6 +45,8 @@ function VendasRelatorioRowComponent({
   isCollapsed,
   isGroupedByNfe,
   isGroupedByPedido = false,
+  isGroupedByTipoCliente = false,
+  totalClientesDistintos = 0,
   columns,
   columnWidths,
   expandedCols,
@@ -366,6 +372,30 @@ function VendasRelatorioRowComponent({
               </td>
             )
           case 'codigo_cliente':
+            // No modo Tipo de Cliente a coluna mostra a quantidade de clientes distintos
+            // (base para dimensionar licencas de app), com o percentual do recorte.
+            if (isGroupedByTipoCliente) {
+              const qtdClientes =
+                Number((item as unknown as { clientes_distintos?: number }).clientes_distintos) || 0
+              const pct =
+                totalClientesDistintos > 0
+                  ? ((qtdClientes / totalClientesDistintos) * 100).toFixed(1)
+                  : '0.0'
+              return (
+                <td
+                  key={col.key}
+                  style={cellStyle}
+                  className="py-2 px-3 text-slate-700 border-r border-slate-100"
+                >
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-mono font-bold text-[#0B6E99]">
+                      {qtdClientes.toLocaleString('pt-BR')}
+                    </span>
+                    <span className="text-[10px] text-slate-400 font-semibold">{pct}%</span>
+                  </div>
+                </td>
+              )
+            }
             return (
               <td
                 key={col.key}

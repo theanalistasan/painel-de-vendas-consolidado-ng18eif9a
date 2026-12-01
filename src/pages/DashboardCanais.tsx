@@ -435,7 +435,9 @@ export default function DashboardCanais() {
               ? 'pedido'
               : relatorioGroupByMode === 'codigo_item'
                 ? 'codigo_item'
-                : undefined,
+                : relatorioGroupByMode === 'tipo_cliente'
+                  ? 'tipo_cliente'
+                  : undefined,
         })
 
         if (seq !== relatorioRequestSeqRef.current) return
@@ -526,7 +528,9 @@ export default function DashboardCanais() {
       relatorioGroupByMode === 'comissao' ||
       relatorioGroupByMode === 'jp_class' ||
       relatorioGroupByMode === 'nfe' ||
-      relatorioGroupByMode === 'pedido'
+      relatorioGroupByMode === 'pedido' ||
+      relatorioGroupByMode === 'codigo_item' ||
+      relatorioGroupByMode === 'tipo_cliente'
     try {
       // Exporta o MESMO recorte exibido: filtros efetivos (local > global) e a
       // ordenação ativa; nos modos agrupados, 1 linha por NF/Pedido.
@@ -536,7 +540,12 @@ export default function DashboardCanais() {
         sortDirection: relatorioSortDir,
         filters: filtrosEfetivos as unknown as Record<string, unknown>,
         groupByNfe: isGroupedExport && relatorioGroupByMode === 'nfe' ? true : undefined,
-        groupByMode: isGroupedExport && relatorioGroupByMode === 'pedido' ? 'pedido' : undefined,
+        groupByMode:
+          isGroupedExport && relatorioGroupByMode === 'pedido'
+            ? 'pedido'
+            : isGroupedExport && relatorioGroupByMode === 'tipo_cliente'
+              ? 'tipo_cliente'
+              : undefined,
       })
 
       const items = res.items || []
@@ -1406,6 +1415,7 @@ export default function DashboardCanais() {
                     'nfe',
                     'pedido',
                     'codigo_item',
+                    'tipo_cliente',
                   ]}
                 />
               )}
