@@ -1,4 +1,4 @@
-// SONDA TEMPORARIA — inspeciona consultas salvas do SAP B1 pelo Service Layer.
+// SONDA TEMPORARIA — inspeciona consultas salvas e testa endpoints do SAP B1.
 // Remover depois da investigacao. Protegida por X-Sap-Sync-Key (SAP_SYNC_KEY).
 //
 // Regra de escopo do Skip (PocketBase JSVM): toda a logica vive DENTRO do callback.
@@ -122,7 +122,7 @@ routerAdd('POST', '/backend/v1/admin/sap-probe', (e) => {
       const code = String(body.code || '')
       const params = String(body.params || '')
       const t = Date.now()
-      const r = slCall('POST', "/SQLQueries('" + code + "')/List", { ParamList: params }, 180)
+      const r = slCall('POST', "/SQLQueries('" + code + "')/List", { ParamList: params }, 240)
       const ms = Date.now() - t
       logout()
       if (r.status !== 200) {
@@ -133,9 +133,46 @@ routerAdd('POST', '/backend/v1/admin/sap-probe', (e) => {
         ok: true,
         ms: ms,
         linhas: vals.length,
-        amostra: vals.slice(0, 3),
+        amostra: vals.slice(0, 5),
         colunas: vals.length ? Object.keys(vals[0]) : [],
       })
+    }
+
+    // action=raw: GET/POST em qualquer caminho do Service Layer (exploracao)
+    if (action === 'raw') {
+      const r = slCall(
+        String(body.method || 'GET'),
+        String(body.path || '/'),
+        body.payload === undefined ? null : body.payload,
+        180,
+      )
+      logout()
+      return e.json(200, {
+        ok: r.status >= 200 && r.status < 300,
+        status: r.status,
+        raw: r.raw.slice(0, 2000),
+      })
+    }
+
+    // action=editquery: cria/atualiza a consulta temporaria com o SQL enviado
+    if (action === 'editquery') {
+      const code = String(body.code || 'PROBE_TMP')
+      const sql = String(body.sql || '')
+      const atual = slCall('GET', "/SQLQueries('" + code + "')", null, 60)
+      let st = 0
+      if (atual.status === 200) {
+        const p = slCall('PATCH', "/SQLQueries('" + code + "')", { SqlText: sql }, 60)
+        st = p.status
+      } else {
+        const c = slCall('POST', '/SQLQueries', { SqlCode: code, SqlName: code, SqlText: sql }, 60)
+        st = c.status
+        if (st !== 200 && st !== 201) {
+          const p2 = slCall('PATCH', "/SQLQueries('" + code + "')", { SqlText: sql }, 60)
+          st = p2.status
+        }
+      }
+      logout()
+      return e.json(200, { ok: st === 200 || st === 201 || st === 204, status: st })
     }
 
     logout()
