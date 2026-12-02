@@ -117,6 +117,9 @@ cronAdd('sap_coleta_pedidos_abertos', '0 11,14,17,20 * * 1-5', () => {
           $filter: "DocumentStatus eq 'bost_Open'",
           $select:
             'DocEntry,DocNum,DocDate,CardCode,CardName,SalesPersonCode,UserSign,DocumentStatus,DocTotal,DocumentLines',
+          // SEM $orderby o Service Layer nao garante ordem estavel entre paginas: o $skip pode
+          // repetir uma linha de uma pagina na seguinte. DocEntry e unico, entao ordena por ele.
+          $orderby: 'DocEntry asc',
           $skip: skip,
         },
         sid,
@@ -381,9 +384,20 @@ cronAdd('sap_coleta_pedidos_abertos', '0 11,14,17,20 * * 1-5', () => {
   let semUsuario = 0
   let semItem = 0
   let semEstoqueDep = 0
+  // Trava de integridade: a identidade de uma linha de pedido e DocEntry + LineNum.
+  // Se a paginacao do SAP repetir um pedido entre paginas, a linha entrava duas vezes na
+  // base e inflava contagem e valor. Aqui a repeticao e descartada e contada.
+  const linhaVista = {}
+  let linhasRepetidas = 0
 
   for (let i = 0; i < linhas.length; i++) {
     const l = linhas[i]
+    const chaveLinha = String(l._DocEntry) + '#' + String(l.LineNum || 0)
+    if (linhaVista[chaveLinha]) {
+      linhasRepetidas++
+      continue
+    }
+    linhaVista[chaveLinha] = true
     const codItem = String(l.ItemCode || '')
     const item = itensMap[codItem] || null
     if (!item) semItem++
@@ -480,6 +494,7 @@ cronAdd('sap_coleta_pedidos_abertos', '0 11,14,17,20 * * 1-5', () => {
   const resumo = {
     ok: true,
     pedidos: orders.length,
+    linhasLidas: linhas.length,
     linhas: registros.length,
     itensConsultados: codigos.length,
     itensNoSAP: Object.keys(itensMap).length,
@@ -488,6 +503,7 @@ cronAdd('sap_coleta_pedidos_abertos', '0 11,14,17,20 * * 1-5', () => {
     semUsuario: semUsuario,
     semItemNoSAP: semItem,
     semDepositoNoItem: semEstoqueDep,
+    linhasRepetidas: linhasRepetidas,
     itensErro: itensErro,
     depositosConhecidos: Object.keys(depositosMap).length,
     duracaoMs: Date.now() - startedAt,
