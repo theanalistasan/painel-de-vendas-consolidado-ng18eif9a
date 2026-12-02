@@ -930,8 +930,8 @@ export async function fetchVendasExport(params?: {
   sortDirection?: 'asc' | 'desc'
   filters?: Record<string, unknown>
   groupByNfe?: boolean
-  /** Modo de consolidação no backend: 'nfe' | 'pedido' (1 linha por NF/Pedido) */
-  groupByMode?: 'nfe' | 'pedido'
+  /** Modo de consolidação no backend: 'nfe' | 'pedido' | 'codigo_item' | 'tipo_cliente' */
+  groupByMode?: 'nfe' | 'pedido' | 'codigo_item' | 'tipo_cliente'
   collapsed?: boolean
   signal?: AbortSignal
 }): Promise<VendasExportResult> {

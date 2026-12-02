@@ -670,7 +670,7 @@ export default function PedidosAbertos() {
 
   // Cabeçalho simples reutilizável: o relatório por Tipo de Cliente tem ordem de
   // colunas própria (Cliente e Valor em Aberto primeiro, sem Vendedor).
-  const renderThHeader = (label: string, field: string, align = '', center = false) => (
+  const renderThHeader = (label: string, field: SortField, align = '', center = false) => (
     <th
       className={`p-3 ${align} cursor-pointer hover:bg-slate-200/70 transition-colors sticky top-0 bg-slate-100 whitespace-nowrap select-none`}
       onClick={() => handleSort(field)}

@@ -430,14 +430,13 @@ export default function DashboardCanais() {
           filters: filtrosEfetivos as unknown as Record<string, unknown>,
           // Consolidação no backend: 1 linha por NF, Nº do Pedido ou Código de Item
           groupByNfe: relatorioGroupByMode === 'nfe',
+          // 'tipo_cliente' não é consolidado pelo /vendas/export (só pelo /vendas/list)
           groupByMode:
             relatorioGroupByMode === 'pedido'
               ? 'pedido'
               : relatorioGroupByMode === 'codigo_item'
                 ? 'codigo_item'
-                : relatorioGroupByMode === 'tipo_cliente'
-                  ? 'tipo_cliente'
-                  : undefined,
+                : undefined,
         })
 
         if (seq !== relatorioRequestSeqRef.current) return
