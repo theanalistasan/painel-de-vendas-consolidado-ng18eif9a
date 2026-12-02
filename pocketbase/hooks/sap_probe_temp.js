@@ -150,7 +150,8 @@ routerAdd('POST', '/backend/v1/admin/sap-probe', (e) => {
       return e.json(200, {
         ok: r.status >= 200 && r.status < 300,
         status: r.status,
-        raw: r.raw.slice(0, 2000),
+        tamanho: String(r.raw || '').length,
+        raw: r.raw,
       })
     }
 
