@@ -148,11 +148,14 @@ routerAdd('POST', '/backend/v1/admin/pedidos-abertos/coletar-sap', (e) => {
           $filter: "DocumentStatus eq 'bost_Open'",
           $select:
             'DocEntry,DocNum,DocDate,CardCode,CardName,SalesPersonCode,UserSign,DocumentStatus,DocTotal,DocumentLines',
+          // SEM $orderby o Service Layer nao garante ordem estavel entre paginas:
+          // o $skip pode repetir uma linha de uma pagina na seguinte.
+          $orderby: 'DocEntry asc',
           $skip: skip,
         },
         sid,
       )
-      const vals = b && b.value ? b.value : []
+      const vals = body && body.value ? body.value : []
       if (!vals.length) break
       for (let i = 0; i < vals.length; i++) orders.push(vals[i])
       skip += vals.length
@@ -405,9 +408,19 @@ routerAdd('POST', '/backend/v1/admin/pedidos-abertos/coletar-sap', (e) => {
   let semUsuario = 0
   let semItem = 0
   let semEstoqueDep = 0
+  // Trava de integridade: identidade da linha e DocEntry + LineNum. Se a paginacao do SAP
+  // repetir um pedido entre paginas, a linha entraria duas vezes e inflaria contagem e valor.
+  const linhaVista = {}
+  let linhasRepetidas = 0
 
   for (let i = 0; i < linhas.length; i++) {
     const l = linhas[i]
+    const chaveLinha = String(l._DocEntry) + '#' + String(l.LineNum || 0)
+    if (linhaVista[chaveLinha]) {
+      linhasRepetidas++
+      continue
+    }
+    linhaVista[chaveLinha] = true
     const codItem = String(l.ItemCode || '')
     const item = itensMap[codItem] || null
     if (!item) semItem++
@@ -503,7 +516,9 @@ routerAdd('POST', '/backend/v1/admin/pedidos-abertos/coletar-sap', (e) => {
   const resumo = {
     ok: true,
     pedidos: orders.length,
+    linhasLidas: linhas.length,
     linhas: registros.length,
+    linhasRepetidas: linhasRepetidas,
     itensConsultados: codigos.length,
     itensNoSAP: Object.keys(itensMap).length,
     valorEmAberto: Math.round(registros.reduce((s, r) => s + r.valor_em_aberto, 0) * 100) / 100,
