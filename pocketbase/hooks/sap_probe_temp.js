@@ -73,7 +73,6 @@ routerAdd('POST', '/backend/v1/admin/sap-probe', (e) => {
 
   try {
     if (action === 'list') {
-      // Lista TODAS as consultas salvas, paginando de 20 em 20
       const todas = []
       let skip = 0
       for (let p = 0; p < 40; p++) {
@@ -127,12 +126,7 @@ routerAdd('POST', '/backend/v1/admin/sap-probe', (e) => {
       const ms = Date.now() - t
       logout()
       if (r.status !== 200) {
-        return e.json(200, {
-          ok: false,
-          status: r.status,
-          ms: ms,
-          raw: r.raw.slice(0, 800),
-        })
+        return e.json(200, { ok: false, status: r.status, ms: ms, raw: r.raw.slice(0, 800) })
       }
       const vals = (r.json && r.json.value) || (Array.isArray(r.json) ? r.json : [])
       return e.json(200, {
