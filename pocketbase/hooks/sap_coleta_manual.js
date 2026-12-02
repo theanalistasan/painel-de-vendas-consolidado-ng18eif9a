@@ -155,7 +155,7 @@ routerAdd('POST', '/backend/v1/admin/pedidos-abertos/coletar-sap', (e) => {
         },
         sid,
       )
-      const vals = body && body.value ? body.value : []
+      const vals = b && b.value ? b.value : []
       if (!vals.length) break
       for (let i = 0; i < vals.length; i++) orders.push(vals[i])
       skip += vals.length
