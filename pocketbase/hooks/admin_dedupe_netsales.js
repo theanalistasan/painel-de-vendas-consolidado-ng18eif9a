@@ -19,6 +19,14 @@
 // SQL devolve apenas colunas TEXT e a separação das duplicatas é feita em JS,
 // usando $app.delete por id. Sem dependência de tipo numérico.
 //
+// MODO NOVO (2026-12-02): { "modo": "purgar_testes", "dry_run": true|false }
+//   remove de `netsales` os registros de teste/linha quebrada: docdate = '' E
+//   created >= 2026-12-02 (AMBAS as condições — nunca apaga carga histórica sem
+//   data que já estava consolidada). O reenvio correto dessas linhas, agora com
+//   DOCDATE parseado, recria os registros com a data certa. dry_run padrão true;
+//   grava em audit_logs com action 'purgar_testes_netsales'. Sem "modo" no body,
+//   o comportamento original (dedupe de reimportação) permanece idêntico.
+//
 // REGRA (preserva repetição legítima):
 //   agrupa por (chave_documento, serial, codigo_item) e, para cada linha do
 //   grupo, compara quantidade + valor_mercadoria em JS. Só remove quando o mesmo
@@ -38,6 +46,147 @@ routerAdd('POST', '/backend/v1/admin/dedupe-netsales', (e) => {
   }
 
   const body = e.requestInfo().body || {}
+
+  // ---------- MODO purgar_testes ----------
+  if (String(body.modo || '').trim() === 'purgar_testes') {
+    const dryRunPurga = body.dry_run !== false
+    const contarDocdateVazio = () => {
+      const r = arrayOf(new DynamicModel({ c: 0 }))
+      $app
+        .db()
+        .newQuery(
+          "SELECT COUNT(*) AS c FROM netsales WHERE TRIM(COALESCE(docdate, '')) = '' AND created >= '2026-12-02 00:00:00'",
+        )
+        .all(r)
+      return r.length > 0 ? Number(r[0].c) || 0 : 0
+    }
+    try {
+      const alvo = contarDocdateVazio()
+      const rTotal = arrayOf(new DynamicModel({ c: 0 }))
+      $app.db().newQuery('SELECT COUNT(*) AS c FROM netsales').all(rTotal)
+      const total = rTotal.length > 0 ? Number(rTotal[0].c) || 0 : 0
+
+      // Amostra dos alvos (só colunas TEXT — padrão do projeto para DynamicModel)
+      const amostraRows = arrayOf(
+        new DynamicModel({
+          id: '',
+          chave_documento: '',
+          serial: '',
+          codigo_item: '',
+          created: '',
+        }),
+      )
+      $app
+        .db()
+        .newQuery(
+          "SELECT id, COALESCE(chave_documento,'') AS chave_documento, COALESCE(serial,'') AS serial, COALESCE(codigo_item,'') AS codigo_item, substr(COALESCE(created,''),1,19) AS created " +
+            "FROM netsales WHERE TRIM(COALESCE(docdate, '')) = '' AND created >= '2026-12-02 00:00:00' ORDER BY created ASC LIMIT 20",
+        )
+        .all(amostraRows)
+      const amostra = []
+      for (let i = 0; i < amostraRows.length; i++) {
+        amostra.push({
+          id: String(amostraRows[i].id || ''),
+          chave_documento: String(amostraRows[i].chave_documento || ''),
+          serial: String(amostraRows[i].serial || ''),
+          codigo_item: String(amostraRows[i].codigo_item || ''),
+          created: String(amostraRows[i].created || ''),
+        })
+      }
+
+      if (dryRunPurga) {
+        return e.json(200, {
+          success: true,
+          modo: 'purgar_testes',
+          dry_run: true,
+          total_netsales: total,
+          registros_afetados: alvo,
+          amostra: amostra,
+          mensagem:
+            'Simulação: ' +
+            alvo +
+            ' registro(s) com docdate vazio e created >= 2026-12-02 seriam removidos.',
+        })
+      }
+
+      // Purga REAL: apaga por id dentro da condição dupla.
+      let removidos = 0
+      const errosPurga = []
+      const ids = arrayOf(new DynamicModel({ id: '' }))
+      $app
+        .db()
+        .newQuery(
+          "SELECT id FROM netsales WHERE TRIM(COALESCE(docdate, '')) = '' AND created >= '2026-12-02 00:00:00'",
+        )
+        .all(ids)
+      for (let i = 0; i < ids.length; i++) {
+        try {
+          $app.delete($app.findRecordById('netsales', String(ids[i].id)))
+          removidos++
+        } catch (errDel) {
+          if (errosPurga.length < 20) errosPurga.push(String(errDel))
+        }
+      }
+      const restantes = contarDocdateVazio()
+      const totalDepois = (() => {
+        const r = arrayOf(new DynamicModel({ c: 0 }))
+        $app.db().newQuery('SELECT COUNT(*) AS c FROM netsales').all(r)
+        return r.length > 0 ? Number(r[0].c) || 0 : 0
+      })()
+
+      try {
+        const logsCol = $app.findCollectionByNameOrId('audit_logs')
+        const rec = new Record(logsCol)
+        rec.set('action', 'purgar_testes_netsales')
+        rec.set(
+          'details',
+          'Purga de registros de teste: ' +
+            removidos +
+            ' removido(s) (docdate vazio + created >= 2026-12-02). netsales ' +
+            total +
+            ' -> ' +
+            totalDepois +
+            '.' +
+            (errosPurga.length ? ' | erros: ' + errosPurga.slice(0, 5).join('; ') : ''),
+        )
+        $app.save(rec)
+      } catch (errAudit) {
+        console.warn('[dedupe-netsales] auditoria da purga falhou:', errAudit)
+      }
+
+      console.log(
+        '[dedupe-netsales] purgar_testes: removidos=' +
+          removidos +
+          ' netsales ' +
+          total +
+          '->' +
+          totalDepois,
+      )
+
+      return e.json(200, {
+        success: errosPurga.length === 0,
+        modo: 'purgar_testes',
+        dry_run: false,
+        total_netsales_antes: total,
+        total_netsales_depois: totalDepois,
+        registros_afetados: alvo,
+        registros_removidos: removidos,
+        restantes_com_docdate_vazio: restantes,
+        erros: errosPurga,
+        mensagem:
+          'Removidos ' +
+          removidos +
+          ' registro(s). Restantes com docdate vazio (created >= 2026-12-02): ' +
+          restantes +
+          '.',
+      })
+    } catch (errPurga) {
+      console.error('[dedupe-netsales] purgar_testes erro:', errPurga)
+      return e.json(500, { error: 'Erro interno na purga: ' + String(errPurga) })
+    }
+  }
+
+  // ---------- MODO original: dedupe de reimportação ----------
   const dryRun = body.dry_run !== false
 
   const contar = () => {

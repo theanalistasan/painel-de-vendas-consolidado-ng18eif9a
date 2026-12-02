@@ -166,6 +166,39 @@ routerAdd(
       for (let r = 0; r < rows.length; r++) ids.push(rows[r].id)
       return ids
     }
+
+    // Endurecimento do dedupe (2026-12-02): caso a busca EXATA (com docdate e
+    // numero_linha) não encontre nada, procura de novo ignorando docdate. Isso
+    // cobre o reenvio idêntico cuja 1ª gravação ficou com docdate = '' (bug do
+    // parse de DOCDATE): em vez de criar uma 2ª linha, a existente é ATUALIZADA
+    // com a data corrigida. numero_linha continua na chave para não colapsar
+    // repetições legítimas do mesmo item na mesma nota.
+    const buscarIdsPorChaveTolerante = (tabela, k) => {
+      const exatos = buscarIdsPorChave(tabela, k)
+      if (exatos.length > 0) return exatos
+      const hist = tabela === 'vendas_historico'
+      const colDoc = hist ? 'numero_sap' : 'chave_documento'
+      const colSer = hist ? 'numero_nfe' : 'serial'
+      const colDt = hist ? 'data_lancamento' : 'docdate'
+      const colLin = hist ? 'numero_linha' : 'numero_linha'
+      const rows = arrayOf(new DynamicModel({ id: '' }))
+      $app
+        .db()
+        .newQuery(
+          `SELECT id FROM ${tabela} WHERE ${colDoc} = {:cd} AND ${colSer} = {:sr} AND COALESCE(${colDt}, '') = '' AND codigo_cliente = {:cc} AND codigo_item = {:ci} AND COALESCE(${colLin}, 0) = {:ln} ORDER BY data_carga DESC, id DESC`,
+        )
+        .bind({
+          cd: k.cd,
+          sr: k.sr,
+          cc: k.cc,
+          ci: k.ci,
+          ln: typeof k.ln === 'number' && !isNaN(k.ln) ? k.ln : 0,
+        })
+        .all(rows)
+      const ids = []
+      for (let r = 0; r < rows.length; r++) ids.push(rows[r].id)
+      return ids
+    }
     // Índices de dedupe (idempotentes)
     try {
       $app
@@ -233,6 +266,19 @@ routerAdd(
           const dd = String(d).padStart(2, '0')
           return `${y}-${mm}-${dd} 00:00:00.000Z`
         }
+      }
+
+      // YYYYMMDD compacto ("20261201") — export direto do SAP
+      if (/^\d{8}$/.test(s)) {
+        const y = s.slice(0, 4)
+        const mm = s.slice(4, 6)
+        const dd = s.slice(6, 8)
+        const mmN = parseInt(mm, 10)
+        const ddN = parseInt(dd, 10)
+        if (mmN >= 1 && mmN <= 12 && ddN >= 1 && ddN <= 31) {
+          return `${y}-${mm}-${dd} 00:00:00.000Z`
+        }
+        return s
       }
 
       if (s.includes('-')) {
@@ -351,7 +397,7 @@ routerAdd(
           return isNaN(n) || n < 0 ? 0 : n
         })()
 
-        const idsExistentes = buscarIdsPorChave(targetName, {
+        const idsExistentes = buscarIdsPorChaveTolerante(targetName, {
           cd: chaveDocumento,
           sr: serial,
           dt: docDate || '',
