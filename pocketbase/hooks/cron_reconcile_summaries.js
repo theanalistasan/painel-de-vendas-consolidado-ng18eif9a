@@ -3,19 +3,20 @@
 // (resumo_vendas_mensal, resumo_clientes_ativos, resumo_vendas_uf_regiao)
 // existam e estejam atualizadas a partir da coleção `vendas`.
 //
-// AGENDAMENTO (corrigido 2026-11-27): roda em UTC, apenas fora do horário
-// comercial brasileiro (UTC-3):
-//   00, 02, 04, 06 UTC -> 21h, 23h, 01h, 03h local (madrugada)
-//   22 UTC             -> 19h local (fim do dia)
-// Entre 12h e 21h UTC (9h às 18h local) o cron NÃO dispara: é quando há gente
-// na tela. O SQLite aceita um escritor por vez, e cada execução segura o lock
-// por 20s a 6min — o que colocava toda leitura do painel na fila e fazia a
-// tela girar até o navegador desistir (broken pipe em dashboard_stats).
+// AGENDAMENTO (regra permanente do Silvio, 2026-12): NENHUM job/automação pode
+// rodar entre 20h e 08h de segunda a SÁBADO no horário de Brasília (UTC-3) —
+// janela proibida em UTC: 23h–11h, seg–sáb. Dias permitidos: seg–sáb (cron 1-6).
+// Este job roda APENAS às 22h UTC = 19h BRT ('0 22 * * 1-6').
 //
-// O valor anterior era '0 */2 * * *' (12 execuções por dia, inclusive no meio
-// do expediente). Se os logs de `crons` mostrarem execuções em 08, 10, 12, 14,
-// 16, 18 ou 20 UTC, este hook NÃO foi redeployado: o agendamento em execução
-// ainda é o antigo, e a correção exige republicar para re-registrar o cron.
+// Motivo adicional (2026-11-27): o SQLite aceita um escritor por vez e cada
+// execução segura o lock por 20s a 6min — disparos no horário comercial
+// colocavam toda leitura do painel na fila e faziam a tela girar até o
+// navegador desistir (broken pipe em dashboard_stats).
+//
+// REGRA PERMANENTE: janela proibida 20h–08h BRT (23h–11h UTC) de seg a sábado.
+// Todo novo job deve declarar schedule dentro de 11h–22h59 UTC, seg–sáb (1-6).
+// Se os logs de `crons` mostrarem execuções fora das 22h UTC, este hook NÃO foi
+// redeployado: o agendamento em execução ainda é o antigo.
 
 // Endpoint de manutenção: reconciliação sob demanda
 routerAdd('POST', '/backend/v1/trigger/reconciliar-resumos', (e) => {
@@ -160,39 +161,19 @@ routerAdd('POST', '/backend/v1/trigger/reconciliar-resumos', (e) => {
   })
 })
 
-// PERF (2026-11-23): a reconciliação rodava a cada 2 horas, 24 horas por dia —
+// PERF (2026-11-23): a reconciliação já rodou a cada 2 horas, 24 horas por dia —
 // inclusive no horário comercial, quando o painel está em uso. Como o SQLite
 // aceita um escritor por vez, cada leitura que coincidia com o cron entrava na
-// fila: era o pico de ~12s que aparecia de vez em quando (cache quente normal é
-// 0,02s; os resumos seguram o lock por 20–40s por execução).
-// A janela abaixo roda a cada 2 horas APENAS entre 22h e 06h:
-//   horas 0,2,4,6  -> madrugada
-//   horas 22      -> fim do dia
-// Fora dessa faixa (8h às 20h) o cron não dispara, e o horário comercial fica
-// livre. A defasagem máxima dos resumos passa a ser de ~16h (das 6h às 22h),
-// o que é irrelevante: os resumos só existem para acelerar leitura e os dados
-// mudam quando alguém importa uma planilha, não continuamente.
-cronAdd('reconcile_sales_summaries', '0 0,2,4,6,22 * * *', () => {
+// fila. Hoje o schedule é único e conforme a regra do Silvio:
+//   22h UTC (19h BRT), segunda a sábado.
+// REGRA PERMANENTE (Silvio): janela proibida 20h–08h BRT = 23h–11h UTC, seg–sáb.
+cronAdd('reconcile_sales_summaries', '0 22 * * 1-6', () => {
   try {
     const startTime = Date.now()
 
-    // GUARDA DE HORÁRIO (2026-11-27) — por que existe:
-    //
-    // O agendamento registrado por `cronAdd` está vindo do agendador da
-    // plataforma, que em produção continuou disparando a cada 2 horas
-    // (00,02,...,22 UTC) mesmo depois de o código do projeto passar a declarar
-    // '0 0,2,4,6,22 * * *'. Ou seja: o corpo do hook foi atualizado, mas a
-    // expressão em execução não. Redeploy do arquivo (0.0.438) não mudou isso.
-    //
-    // Consequência real: execuções às 12h e 14h UTC (9h e 11h em Brasília)
-    // segurando o lock de escrita do SQLite por 20s a 6min. Todas as leituras
-    // do painel entram na fila e a tela gira até o navegador desistir —
-    // `dashboard_stats ... broken pipe`. Foi o incidente relatado em 26/11.
-    //
-    // Enquanto o agendamento não for corrigido do lado da plataforma, o próprio
-    // job se recusa a rodar no horário comercial. Às 20h UTC (17h local) a
-    // execução ainda acontece para não deixar os resumos defasados por dias;
-    // das 12h às 18h UTC ele apenas registra e sai, sem tocar em nenhuma tabela.
+    // GUARDA DE HORÁRIO (2026-11-27) — inerte com o schedule atual (22h UTC nunca
+    // cai nessa faixa), mantida como proteção caso o agendador da plataforma
+    // volte a disparar com uma expressão antiga em produção.
     const _horaUtc = new Date().getUTCHours()
     if (_horaUtc >= 12 && _horaUtc < 18) {
       console.log(

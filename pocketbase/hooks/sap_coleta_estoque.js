@@ -1,8 +1,13 @@
 // Coleta de Estoque Real / Estoque Faltante direto do SAP B1 (Service Layer).
 // Substitui a importacao manual da planilha "Estoque Real": cada rodada SUBSTITUI a base inteira.
 //
-// Job: 'sap_coleta_estoque_real' — 45 11,15,19 * * 1-5  (UTC)
-//   America/Sao_Paulo (UTC-3): 08:45, 12:45 e 16:45, segunda a sexta.
+// Job: 'sap_coleta_estoque_real' — 45 11,15,19 * * 1-6  (UTC)
+//   America/Sao_Paulo (UTC-3): 08:45, 12:45 e 16:45, segunda a sábado.
+//
+// REGRA PERMANENTE (Silvio): NENHUM job roda entre 20h e 08h BRT (23h–11h UTC)
+// de segunda a SÁBADO. Estes horários já são conformes (11:45/15:45/19:45 UTC =
+// 08h45/12h45/16h45 BRT); os dias foram estendidos para seg-sab (1-6) para casar
+// com a regra. Todo novo job deve declarar schedule dentro de 11h–22h59 UTC, 1-6.
 //
 // COMO O SERVICE LAYER REALMENTE FUNCIONA (validado em PRD, SL 1000300):
 //   1) POST /SQLQueries NAO executa SQL — CRIA uma consulta salva.
@@ -18,7 +23,7 @@
 // Regra de escopo do Skip (PocketBase JSVM): TODA a logica vive DENTRO do callback.
 // Nenhum helper, const ou function no topo do arquivo (o deploy rejeita com "Hook scoping error").
 
-cronAdd('sap_coleta_estoque_real', '45 11,15,19 * * 1-5', () => {
+cronAdd('sap_coleta_estoque_real', '45 11,15,19 * * 1-6', () => {
   const startedAt = Date.now()
   const inicioIso = new Date().toISOString()
 

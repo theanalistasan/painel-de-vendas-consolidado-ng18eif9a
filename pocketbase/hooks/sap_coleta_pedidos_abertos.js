@@ -4,9 +4,14 @@
 // Se o login no SAP falhar, a base NAO e tocada e a falha fica registrada em audit_logs
 // com a action 'sap_coleta_falha_login' (checagem de senha pedida pelo Silvio).
 //
-// Job: 'sap_coleta_pedidos_abertos' — 11,14,17,20 UTC = 08h,11h,14h,17h (America/Sao_Paulo), seg-sex
+// Job: 'sap_coleta_pedidos_abertos' — 45 11,14,17,20 UTC = 08h45,11h45,14h45,17h45
+// (America/Sao_Paulo), seg-sab.
+// REGRA PERMANENTE (Silvio): NENHUM job roda entre 20h e 08h BRT (23h–11h UTC)
+// de segunda a SABADO. O disparo das 11h UTC caia as 08h00 BRT, na borda da
+// janela proibida, e foi movido para 11:45 UTC (08h45 BRT), alinhado com
+// 'sap_coleta_estoque_real'. Dias permitidos: seg-sab (1-6).
 // Toda a logica vive DENTRO do callback (regra de escopo do Skip: nada de helper no topo).
-cronAdd('sap_coleta_pedidos_abertos', '0 11,14,17,20 * * 1-5', () => {
+cronAdd('sap_coleta_pedidos_abertos', '45 11,14,17,20 * * 1-6', () => {
   const DRY_RUN = false
   const startedAt = Date.now()
   const inicioIso = new Date().toISOString()
