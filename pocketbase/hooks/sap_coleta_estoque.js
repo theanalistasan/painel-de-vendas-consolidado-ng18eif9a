@@ -23,9 +23,13 @@
 // Regra de escopo do Skip (PocketBase JSVM): TODA a logica vive DENTRO do callback.
 // Nenhum helper, const ou function no topo do arquivo (o deploy rejeita com "Hook scoping error").
 
-cronAdd('sap_coleta_estoque_real', '45 11,15,19 * * 1-6', () => {
+// A logica da coleta vive em uma funcao publicada no globalThis no LOAD do
+// arquivo (regra de escopo do JSVM: callbacks de cron/routerAdd NAO enxergam
+// variaveis do proprio arquivo). O cron e o endpoint manual chamam por aqui.
+globalThis.__sapColetaEstoqueReal = () => {
   const startedAt = Date.now()
   const inicioIso = new Date().toISOString()
+  console.log('[atualizar-estoque] INICIO ' + inicioIso + ' (cron sap_coleta_estoque_real)')
 
   const SQL_CODE = 'EST_PAINEL'
   const TOP_N = 19
@@ -70,6 +74,18 @@ cronAdd('sap_coleta_estoque_real', '45 11,15,19 * * 1-6', () => {
   }
 
   const falhar = (etapa, msg) => {
+    const msgTxt = String(msg).slice(0, 800)
+    // LOG OBRIGATORIO: console.log vai para o stream 'hooks' dos logs (o
+    // console.error do $app.logger() so aparece no stream 'crons'). Nunca
+    // terminar uma rodada sem registro visivel em TODOS os desfechos.
+    console.log(
+      '[atualizar-estoque] FALHA: ' +
+        etapa +
+        ' em ' +
+        inicioIso +
+        '. Base NAO alterada. Erro: ' +
+        msgTxt,
+    )
     $app.logger().error('sap_coleta_estoque: ' + etapa, 'err', msg)
     logAction(
       'sap_coleta_estoque_falha',
@@ -77,7 +93,7 @@ cronAdd('sap_coleta_estoque_real', '45 11,15,19 * * 1-6', () => {
         ' em ' +
         inicioIso +
         '. Base de Estoque NAO alterada. Erro: ' +
-        String(msg).slice(0, 800),
+        msgTxt,
     )
     return { ok: false, etapa: etapa, detalhe: String(msg).slice(0, 400) }
   }
@@ -135,9 +151,12 @@ cronAdd('sap_coleta_estoque_real', '45 11,15,19 * * 1-6', () => {
     try {
       slCall('POST', '/Logout', null, 30)
     } catch (loErr) {
-      /* sessao expira sozinha em 30 min */
+      /* sessao expira sozinha */
     }
   }
+
+  // LOG DE INICIO (visivel no stream hooks) — toda rodada comeca logada.
+  console.log('[atualizar-estoque] INICIO da coleta de Estoque Real em ' + inicioIso)
 
   try {
     // 2) CONSULTA SALVA DE CODIGO FIXO: cria uma vez, depois so' PATCH quando o SQL muda.
@@ -217,15 +236,36 @@ cronAdd('sap_coleta_estoque_real', '45 11,15,19 * * 1-6', () => {
     let pagina = 0
     let pc = ''
     let pw = ''
-    const tColeta = Date.now()
-    try {
-      for (pagina = 1; pagina <= MAX_PAGINAS; pagina++) {
+  const tColeta = Date.now()
+  try {
+    for (pagina = 1; pagina <= MAX_PAGINAS; pagina++) {
         const param =
           "pc='" + String(pc).replace(/'/g, "''") + "'&pw='" + String(pw).replace(/'/g, "''") + "'"
-        const r = slCall('POST', "/SQLQueries('" + SQL_CODE + "')/List", { ParamList: param }, 90)
-        if (r.status !== 200) {
-          throw new Error('pagina ' + pagina + ' HTTP ' + r.status + ' — ' + r.raw.slice(0, 300))
+        // RETRY TRANSIENTE: uma unica falha 4xx/5xx na fronteira do keyset nao
+        // derruba a rodada inteira (241 paginas ja lidas sao descartadas). Uma
+        // segunda falha CONSECUTIVA no MESMO cursor encerra a coleta.
+        let r = null
+        let ultimaFalha = ''
+        for (let tent = 1; tent <= 2; tent++) {
+          r = slCall('POST', "/SQLQueries('" + SQL_CODE + "')/List", { ParamList: param }, 90)
+          if (r.status === 200) break
+          ultimaFalha = 'pagina ' + pagina + ' HTTP ' + r.status + ' — ' + r.raw.slice(0, 300)
+          console.log(
+            '[atualizar-estoque] pagina ' +
+              pagina +
+              ' falhou (tentativa ' +
+              tent +
+              '): HTTP ' +
+              r.status +
+              '. Cursor: pc=' +
+              JSON.stringify(pc) +
+              ' pw=' +
+              JSON.stringify(pw) +
+              '. Repetindo imediatamente.',
+          )
+          r = null
         }
+        if (r === null) throw new Error(ultimaFalha)
         const vals = (r.json && r.json.value) || (Array.isArray(r.json) ? r.json : [])
         if (!vals.length) break
         for (let i = 0; i < vals.length; i++) rows.push(vals[i])
@@ -360,6 +400,17 @@ cronAdd('sap_coleta_estoque_real', '45 11,15,19 * * 1-6', () => {
       duracaoColetaMs: duracaoColeta,
       duracaoMs: Date.now() - startedAt,
     }
+   console.log(
+      '[atualizar-estoque] OK: ' +
+        gravados +
+        ' linhas gravadas, ' +
+        Object.keys(grupos).length +
+        ' grupos, ' +
+        pagina +
+        ' paginas, ' +
+        (Date.now() - startedAt) +
+        'ms.',
+    )
     logAction(
       'sap_coleta_estoque_ok',
       'Coleta concluida em ' +
@@ -385,3 +436,5 @@ cronAdd('sap_coleta_estoque_real', '45 11,15,19 * * 1-6', () => {
     return falhar('Erro inesperado', String(fatalErr.message || fatalErr))
   }
 })
+
+

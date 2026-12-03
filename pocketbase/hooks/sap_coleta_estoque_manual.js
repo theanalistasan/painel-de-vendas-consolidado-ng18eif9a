@@ -78,6 +78,17 @@ routerAdd('POST', '/backend/v1/admin/estoque/coletar-sap', (e) => {
     ' ORDER BY T1."ItemCode", T0."WhsCode"'
 
   const falhar = (etapa, msg) => {
+    const msgTxt = String(msg).slice(0, 800)
+    // LOG OBRIGATORIO: console.log vai para o stream 'hooks' dos logs. Nunca
+    // terminar uma chamada sem registro visivel em TODOS os desfechos.
+    console.log(
+      '[atualizar-estoque] FALHA (manual): ' +
+        etapa +
+        ' em ' +
+        inicioIso +
+        '. Base NAO alterada. Erro: ' +
+        msgTxt,
+    )
     $app.logger().error('sap_coleta_estoque_manual: ' + etapa, 'err', msg)
     return e.json(502, { ok: false, etapa: etapa, detalhe: String(msg).slice(0, 500) })
   }
@@ -141,6 +152,9 @@ routerAdd('POST', '/backend/v1/admin/estoque/coletar-sap', (e) => {
       /* sessao expira sozinha */
     }
   }
+
+  // LOG DE INICIO (visivel no stream hooks).
+  console.log('[atualizar-estoque] INICIO da coleta manual em ' + inicioIso)
 
   // 2) CONSULTA SALVA DE CODIGO FIXO (cria uma vez; depois so' PATCH)
   let estadoConsulta = ''
@@ -214,10 +228,31 @@ routerAdd('POST', '/backend/v1/admin/estoque/coletar-sap', (e) => {
     for (pagina = 1; pagina <= MAX_PAGINAS; pagina++) {
       const param =
         "pc='" + String(pc).replace(/'/g, "''") + "'&pw='" + String(pw).replace(/'/g, "''") + "'"
-      const r = slCall('POST', "/SQLQueries('" + SQL_CODE + "')/List", { ParamList: param }, 90)
-      if (r.status !== 200) {
-        throw new Error('pagina ' + pagina + ' HTTP ' + r.status + ' — ' + r.raw.slice(0, 300))
+      // RETRY TRANSIENTE: uma unica falha 4xx/5xx na fronteira do keyset nao
+      // derruba a rodada inteira. Uma segunda falha CONSECUTIVA no MESMO
+      // cursor encerra a coleta.
+      let r = null
+      let ultimaFalha = ''
+      for (let tent = 1; tent <= 2; tent++) {
+        r = slCall('POST', "/SQLQueries('" + SQL_CODE + "')/List", { ParamList: param }, 90)
+        if (r.status === 200) break
+        ultimaFalha = 'pagina ' + pagina + ' HTTP ' + r.status + ' — ' + r.raw.slice(0, 300)
+        console.log(
+          '[atualizar-estoque] pagina ' +
+            pagina +
+            ' falhou (tentativa ' +
+            tent +
+            '): HTTP ' +
+            r.status +
+            '. Cursor: pc=' +
+            JSON.stringify(pc) +
+            ' pw=' +
+            JSON.stringify(pw) +
+            '. Repetindo imediatamente.',
+        )
+        r = null
       }
+      if (r === null) throw new Error(ultimaFalha)
       const vals = (r.json && r.json.value) || (Array.isArray(r.json) ? r.json : [])
       if (!vals.length) break
       for (let i = 0; i < vals.length; i++) rows.push(vals[i])
@@ -371,6 +406,17 @@ routerAdd('POST', '/backend/v1/admin/estoque/coletar-sap', (e) => {
 
   logout()
 
+  console.log(
+    '[atualizar-estoque] OK (manual): ' +
+      gravados +
+      ' linhas gravadas, ' +
+      itens +
+      ' item/deposito, ' +
+      pagina +
+      ' paginas, ' +
+      (Date.now() - startedAt) +
+      'ms.',
+  )
   try {
     const aCol = $app.findCollectionByNameOrId('audit_logs')
     const aRec = new Record(aCol)
