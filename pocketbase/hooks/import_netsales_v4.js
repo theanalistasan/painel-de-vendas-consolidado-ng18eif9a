@@ -13,10 +13,18 @@
 //   duplica. Linhas repetidas DENTRO do próprio arquivo também colapsam, porque a
 //   anterior já foi gravada quando a seguinte é processada.
 // - origem = 'NetSales_v4'.
+//
+// 0.0.509: exige autenticação + perfil (servico/admin), rate limit por IP e
+// audit com origem (ip + user_agent) — ver route_guards.js.
 routerAdd(
   'POST',
   '/backend/v1/import/netsales_v4',
   (e) => {
+    // Guardas de segurança (0.0.509): 401 sem token, 403 sem perfil, 429 em excesso.
+    const guardErr =
+      requireAuthRoute(e) || requireRoleRoute(e, 'servico') || checkWriteRateLimit(e, 'import')
+    if (guardErr) return guardErr
+
     const body = e.requestInfo().body || {}
     const rows = Array.isArray(body.rows) ? body.rows : Array.isArray(body) ? body : []
 
@@ -640,6 +648,24 @@ routerAdd(
     } catch (dashCacheErr) {
       console.warn('import_netsales_v4: falha ao invalidar cache do dashboard:', dashCacheErr)
     }
+
+    // Audit com origem (0.0.509): action 'import_netsales_v4' com ip + user_agent.
+    auditComOrigem(
+      $app,
+      'import_netsales_v4',
+      e.auth,
+      'Carga NetSales_v4: modo=' +
+        (modoHistorico ? 'historico' : 'atual') +
+        ', importados=' +
+        importados +
+        ', substituidos=' +
+        substituidos +
+        ', ignorados=' +
+        ignorados +
+        ', historico=' +
+        historicoImportados,
+      e,
+    )
 
     return e.json(200, {
       success: true,

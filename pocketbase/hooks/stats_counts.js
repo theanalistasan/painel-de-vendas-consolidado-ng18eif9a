@@ -2,7 +2,13 @@
 // Retorna a contagem REAL de registros de cada coleção individualmente,
 // usando $app.countRecords (contagem autoritativa do banco, sem cache
 // nem dependência de paginação do cliente).
+//
+// 0.0.509: exige autenticação (rota de leitura) — ver route_guards.js.
 routerAdd('GET', '/backend/v1/stats/counts', (e) => {
+  // Guarda de segurança (0.0.509): 401 sem token.
+  const guardErr = requireAuthRoute(e)
+  if (guardErr) return guardErr
+
   const names = [
     'produtos',
     'netsales_v4',

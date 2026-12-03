@@ -15,6 +15,10 @@
 //     valor é o Valor Total (Bruto) = SUM(total_nf_novo) LINHA A LINHA — nunca
 //     MAX/MIN por NF nem total_linha.
 var __dashboardStatsHandler = (e) => {
+  // Guarda de segurança (0.0.509): 401 sem token — rota de leitura de dados reais.
+  const guardErr = requireAuthRoute(e)
+  if (guardErr) return guardErr
+
   const startTime = Date.now()
   const MAX_EXEC_TIME_MS = 25000 // Teto reduzido para 25s
 

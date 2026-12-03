@@ -25,6 +25,10 @@
 //     tipoCliente[]           (string[])//
 // Retorna: { items, page, perPage, totalItems, totalPages }
 var __vendasListHandler = (e) => {
+  // Guarda de segurança (0.0.509): 401 sem token — rota de leitura de dados reais.
+  const guardErr = requireAuthRoute(e)
+  if (guardErr) return guardErr
+
   const startTime = Date.now()
   const MAX_EXEC_TIME_MS = 35000 // Teto de 35s (abaixo do timeout de 45s do cliente)
   try {
