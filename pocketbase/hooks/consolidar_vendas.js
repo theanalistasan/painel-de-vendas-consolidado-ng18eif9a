@@ -489,6 +489,18 @@ var __consolidarHandler = (e) => {
     // CAS no próprio registro de status: UPDATE ... WHERE status <> 'in_progress'
     // vence para no máximo UM POST concorrente (o outro vê ok=false -> 409).
     const lock = { ok: false }
+    // 0.0.525 — CORREÇÃO DO CAS (incidente 03/12): a verificação anterior lia
+    // SELECT changes(), que neste runtime SEMPRE devolve 0 (via .all()), mesmo
+    // quando o UPDATE grava com sucesso. O handler concluía que perdeu a corrida,
+    // respondia 409 "Outra consolidação venceu a corrida" e DEIXAVA gravados
+    // status='in_progress'/etapa='iniciando' — o lock ficava preso para sempre.
+    // Foi essa a origem do lock de 03:32 que precisou de migration para sair.
+    //
+    // Nova verificação, SEM contar linhas: só o vencedor do CAS deixa a linha
+    // id=1 com o carimbo `nowIso` que ESTE handler gerou. Os perdedores são
+    // barrados pelo WHERE do UPDATE e não alteram nada, então o valor lido não
+    // é o deles. Comparação exata (mesmo formato do data_carga, que volta
+    // idêntico do SQLite).
     $app
       .db()
       .newQuery(
@@ -500,9 +512,18 @@ var __consolidarHandler = (e) => {
         staleCut: new Date(Date.now() - 10 * 60 * 1000).toISOString(),
       })
       .execute()
-    const casRows = arrayOf(new DynamicModel({ c: '' }))
-    $app.db().newQuery('SELECT changes() AS c').all(casRows)
-    lock.ok = toIntLocal(casRows.length > 0 ? casRows[0].c : 0) > 0
+    const lockVerify = arrayOf(new DynamicModel({ status: '', etapa: '', updated_at: '' }))
+    $app
+      .db()
+      .newQuery(
+        "SELECT COALESCE(status, '') AS status, COALESCE(etapa, '') AS etapa, " +
+          "COALESCE(updated_at, '') AS updated_at FROM vendas_consolidacao_status WHERE id = 1",
+      )
+      .all(lockVerify)
+    lock.ok =
+      lockVerify.length > 0 &&
+      String(lockVerify[0].status || '') === 'in_progress' &&
+      String(lockVerify[0].updated_at || '') === String(nowIso)
 
     if (!lock.ok) {
       return e.json(409, {
