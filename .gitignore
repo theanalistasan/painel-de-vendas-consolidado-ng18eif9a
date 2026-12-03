@@ -43,11 +43,13 @@ screenshot.png
 .oxlintcache
 
 # Environment variables
-# NUNCA reabrir excecao para .env: ele carrega senhas (ADMIN_PASSWORD,
-# CANAIS_SYNC_PASSWORD, DEDUPE_KEY, SVC_CONSOLIDADOR_PASSWORD).
-# As variaveis de runtime vivem na configuracao de env do projeto Skip.
-.env*
-*.env
+# .env e' VERSIONADO DE PROPOSITO: carrega apenas VITE_POCKETBASE_URL, que e'
+# publico (vai embutido no bundle do navegador) e e' obrigatorio no build do
+# Vite. Ignorar o .env quebrou o login em producao em 2026-12-03.
+# NUNCA colocar segredo nele: segredo vive em $secrets / skip_env_list.
+.env.local
+.env.*.local
+.env.production.local
 
 # Linux kernel core dumps (e.g. when oxfmt or pnpm crash)
 core.[0-9]*
