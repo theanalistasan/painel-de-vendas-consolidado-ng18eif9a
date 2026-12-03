@@ -117,7 +117,13 @@ globalThis.__executarValidacao0512 = () => {
       var exp = esperadoComum[j]
       try {
         var rCom = rotas[exp[1]](
-          globalThis.__mkEvent0512(exp[2], '/backend/v1/' + exp[0], tokenComum, exp[4], recordComum),
+          globalThis.__mkEvent0512(
+            exp[2],
+            '/backend/v1/' + exp[0],
+            tokenComum,
+            exp[4],
+            recordComum,
+          ),
         )
         var sCom = globalThis.__statusOf0512(rCom)
         if (sCom === exp[3]) {
@@ -152,7 +158,13 @@ globalThis.__executarValidacao0512 = () => {
         .newQuery("UPDATE vendas_consolidacao_status SET status='in_progress' WHERE id = 1")
         .execute()
       var rLock = rotas.consolidar(
-        globalThis.__mkEvent0512('POST', '/backend/v1/vendas/consolidar', tokenAdmin, {}, recordAdmin),
+        globalThis.__mkEvent0512(
+          'POST',
+          '/backend/v1/vendas/consolidar',
+          tokenAdmin,
+          {},
+          recordAdmin,
+        ),
       )
       var sLock = globalThis.__statusOf0512(rLock)
       if (sLock === 409) {

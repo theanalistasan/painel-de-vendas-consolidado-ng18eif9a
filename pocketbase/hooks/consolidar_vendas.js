@@ -31,8 +31,19 @@ var __consolidarHandler = (e) => {
   // 0.0.510: guarda admin/serviço + audit com IP/UA (route_guards.js)
   // Goja: escopo de arquivo não cruza — guardas via globalThis (consolidar_guards.js).
   var __cg = globalThis.__CONSOLIDAR__ || {}
-  const __guardErrIniciar = __cg.consolidarGuard && __cg.consolidarGuard(e, 'admin')
+  // 0.0.513 — FAIL-CLOSED: __CONSOLIDAR__/guarda ausentes = 503, nunca processar.
+  if (typeof __cg.consolidarGuard !== 'function')
+    throw new ApiError(503, 'Serviço temporariamente indisponível')
+  const __guardErrIniciar = __cg.consolidarGuard(e, 'admin')
   if (__guardErrIniciar) return __guardErrIniciar
+
+  // 0.0.513 — deleteEmBlocos é publicado no globalThis no LOAD deste arquivo
+  // (ver fim do arquivo; merge em __CONSOLIDAR__). Leitura FAIL-CLOSED: se
+  // ausente, 503 — não falha silenciosa ("deleteEmBlocos is not defined"
+  // medido em produção no [consolidar_iniciar]).
+  const __deleteEmBlocosGlobal = __cg.deleteEmBlocos
+  if (typeof __deleteEmBlocosGlobal !== 'function')
+    throw new ApiError(503, 'Serviço temporariamente indisponível')
 
   // BATCH_SIZE 2000 (era 10000): lote menor mantém cada /step curto o
   // suficiente para o painel seguir respondendo (<2s) durante a consolidação
@@ -354,24 +365,10 @@ var __consolidarHandler = (e) => {
     // Limpa staging para nova consolidação (vendas original fica intacta!)
     // PERF (incidente 03/12): DELETE de tabela inteira em UMA instrução segurava
     // o lock de escrita por segundos (o incidente mostrou vendas/staging com
-    // centenas de milhares de linhas). deleteEmBlocos (helper do /step) aplica a
-    // mesma estratégia: blocos de rowid + commit por bloco, verificação barata.
-    ;(() => {
-      const CHUNK = 20000
-      const existe = arrayOf(new DynamicModel({ r: '' }))
-      for (;;) {
-        $app
-          .db()
-          .newQuery(
-            'DELETE FROM vendas_staging WHERE rowid IN (SELECT rowid FROM vendas_staging LIMIT {:lim});',
-          )
-          .bind({ lim: CHUNK })
-          .execute()
-        existe.length = 0
-        $app.db().newQuery('SELECT rowid AS r FROM vendas_staging LIMIT 1').all(existe)
-        if (existe.length === 0) break
-      }
-    })()
+    // centenas de milhares de linhas). deleteEmBlocos (helper do /step, publicado
+    // no globalThis) aplica a mesma estratégia: blocos de rowid + commit por
+    // bloco, verificação barata.
+    __deleteEmBlocosGlobal('vendas_staging')
 
     // Contagem de NetSales_v4 elegível (fonte única)
     const totalNetsalesRows = arrayOf(new DynamicModel({ total: '' }))
@@ -478,8 +475,11 @@ var __consolidarHandler = (e) => {
 
 var __consolidarStatusHandler = (e) => {
   // 0.0.510: rota de LEITURA — exige apenas token (401 sem ele).
-  var __cgStatus = (globalThis.__CONSOLIDAR__ || {}).consolidarGuard
-  const __guardErrStatus = __cgStatus && __cgStatus(e, 'leitura')
+  // 0.0.513 — FAIL-CLOSED: guarda ausente = 503, nunca processar.
+  const __cgStatus = (globalThis.__CONSOLIDAR__ || {}).consolidarGuard
+  if (typeof __cgStatus !== 'function')
+    throw new ApiError(503, 'Serviço temporariamente indisponível')
+  const __guardErrStatus = __cgStatus(e, 'leitura')
   if (__guardErrStatus) return __guardErrStatus
 
   const toInt = (v) => {
@@ -604,8 +604,11 @@ var __consolidarStatusHandler = (e) => {
 // e responde em menos de 3 a 5 segundos, sem risco de timeout.
 var __consolidarStepHandler = (e) => {
   // 0.0.510: guarda admin/serviço + audit com IP/UA (route_guards.js)
-  var __cgStep = (globalThis.__CONSOLIDAR__ || {}).consolidarGuard
-  const __guardErrStep = __cgStep && __cgStep(e, 'admin')
+  // 0.0.513 — FAIL-CLOSED: guarda ausente = 503, nunca processar.
+  const __cgStep = (globalThis.__CONSOLIDAR__ || {}).consolidarGuard
+  if (typeof __cgStep !== 'function')
+    throw new ApiError(503, 'Serviço temporariamente indisponível')
+  const __guardErrStep = __cgStep(e, 'admin')
   if (__guardErrStep) return __guardErrStep
 
   // BATCH_SIZE 2000 (era 10000): cada /step deve terminar rápido para o
@@ -666,6 +669,8 @@ var __consolidarStepHandler = (e) => {
   // Em blocos de rowid + commit por bloco, o lock fica sempre curto e o painel
   // segue respondendo. Verificação de término com LIMIT 1 (barato), nunca
   // COUNT(*) (varre a tabela inteira a cada iteração).
+  //
+  // (publicada no globalThis no fim deste arquivo, junto dos handlers).
   const deleteEmBlocos = (tabela) => {
     const CHUNK = 20000
     const existe = arrayOf(new DynamicModel({ r: '' }))
@@ -1622,6 +1627,13 @@ routerAdd('POST', '/backend/v1/vendas/consolidar/step', __consolidarStepHandler)
 // - step='vendas_uf_regiao': processa resumo_vendas_uf_regiao completo
 // - step='list_anos': descobre anos presentes na tabela vendas
 routerAdd('POST', '/backend/v1/vendas/reconstruir-resumos', (e) => {
+  // 0.0.513 — FAIL-CLOSED: guarda admin/serviço obrigatória (rota de escrita).
+  // Goja: escopo de arquivo não cruza — guarda via globalThis (consolidar_guards.js).
+  const __cgRec = (globalThis.__CONSOLIDAR__ || {}).consolidarGuard
+  if (typeof __cgRec !== 'function') throw new ApiError(503, 'Serviço temporariamente indisponível')
+  const __guardErrRec = __cgRec(e, 'admin')
+  if (__guardErrRec) return __guardErrRec
+
   const startTime = Date.now()
   const nowIso = new Date().toISOString()
   let stage = 'iniciar'

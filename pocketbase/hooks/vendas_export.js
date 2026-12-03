@@ -28,7 +28,10 @@ var __vendasExportHandler = (e) => {
   // 0.0.512: guarda de leitura (401 sem token) — Goja: escopo de arquivo não
   // cruza, a guarda chega via globalThis (route_guards.js).
   const __guardRouteExport = (globalThis.__ROUTE_GUARDS__ || {}).requireAuthRoute
-  const __guardErrExport = typeof __guardRouteExport === 'function' ? __guardRouteExport(e) : null
+  // 0.0.513 — FAIL-CLOSED: guarda ausente = 503, nunca processar sem autenticar.
+  if (typeof __guardRouteExport !== 'function')
+    throw new ApiError(503, 'Serviço temporariamente indisponível')
+  const __guardErrExport = __guardRouteExport(e)
   if (__guardErrExport) return __guardErrExport
 
   const startTime = Date.now()
