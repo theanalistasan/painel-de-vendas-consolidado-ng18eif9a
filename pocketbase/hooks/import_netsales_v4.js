@@ -21,8 +21,12 @@ routerAdd(
   '/backend/v1/import/netsales_v4',
   (e) => {
     // Guardas de segurança (0.0.509): 401 sem token, 403 sem perfil, 429 em excesso.
+    // Goja: escopo de arquivo não cruza — guardas via globalThis (route_guards.js).
+    var __rg = globalThis.__ROUTE_GUARDS__ || {}
     const guardErr =
-      requireAuthRoute(e) || requireRoleRoute(e, 'servico') || checkWriteRateLimit(e, 'import')
+      __rg.requireAuthRoute(e) ||
+      __rg.requireRoleRoute(e, 'servico') ||
+      __rg.checkWriteRateLimit(e, 'import')
     if (guardErr) return guardErr
 
     const body = e.requestInfo().body || {}
@@ -650,7 +654,7 @@ routerAdd(
     }
 
     // Audit com origem (0.0.509): action 'import_netsales_v4' com ip + user_agent.
-    auditComOrigem(
+    ;(globalThis.__ROUTE_GUARDS__ || {}).auditComOrigem(
       $app,
       'import_netsales_v4',
       e.auth,

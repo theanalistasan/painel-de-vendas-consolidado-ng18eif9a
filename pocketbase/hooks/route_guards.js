@@ -18,6 +18,11 @@
 //   requireRoleRoute(e, 'admin')   -> 401/403 se não autenticado/sem perfil, senão null
 //   getClientIp(e), getUserAgent(e) -> origem para audit logs
 //   checkWriteRateLimit(e, 'import') -> 429 quando exceder, senão null
+//
+// IMPORTANTE (Goja/pb_hooks): cada arquivo de hook tem escopo PRÓPRIO — `var`
+// no topo de um arquivo NÃO é visível nos outros. Tudo que outro hook usa é
+// publicado em globalThis no fim deste arquivo (erro medido em produção 0.0.509:
+// "requireAuthRoute is not defined" derrubava /stats/counts com 500).
 
 var getClientIp = (e) => {
   try {
@@ -147,3 +152,11 @@ var auditComOrigem = (app, action, authRecord, details, e) => {
     return false
   }
 }
+
+// Exporta para os outros hooks (escopo de arquivo não cruza no Goja).
+globalThis.getClientIp = getClientIp
+globalThis.getUserAgent = getUserAgent
+globalThis.checkWriteRateLimit = checkWriteRateLimit
+globalThis.requireAuthRoute = requireAuthRoute
+globalThis.requireRoleRoute = requireRoleRoute
+globalThis.auditComOrigem = auditComOrigem

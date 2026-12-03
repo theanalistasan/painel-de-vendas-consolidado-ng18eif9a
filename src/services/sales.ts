@@ -1,5 +1,17 @@
 import pb from '@/lib/pocketbase/client'
 import { safeAuthRefresh } from '@/lib/pocketbase/auth-session'
+
+// 0.0.510 — 409 already_running (lock CAS do backend): não é falha de rede,
+// é condição esperada ("outra consolidação está em andamento"). Tipada para a
+// tela Importar Dados exibir um AVISO amigável, não um erro destrutivo.
+export class ConsolidacaoEmAndamentoError extends Error {
+  alreadyRunning: boolean
+  constructor(message?: string) {
+    super(message || 'Outra consolidação está em andamento.')
+    this.name = 'ConsolidacaoEmAndamentoError'
+    this.alreadyRunning = true
+  }
+}
 import type { VendasValoresFields } from '@/types/sales'
 import type {
   Produto,
@@ -130,11 +142,19 @@ export async function consolidarVendasApi(options?: {
     })
   } catch (initErr: unknown) {
     const errObj = initErr as {
-      data?: { error?: string; stage?: string; message?: string }
-      response?: { error?: string; stage?: string; message?: string }
+      status?: number
+      data?: { error?: string; stage?: string; message?: string; already_running?: boolean }
+      response?: { error?: string; stage?: string; message?: string; already_running?: boolean }
       message?: string
     }
     const backendData = errObj?.data || errObj?.response
+
+    // 409 already_running (lock CAS do backend, 0.0.510): NÃO é falha — é uma
+    // condição esperada quando outra consolidação está em andamento. Repassada
+    // como erro tipado para a tela Importar exibir como AVISO amigável.
+    if (errObj?.status === 409 || backendData?.already_running) {
+      throw new ConsolidacaoEmAndamentoError(backendData?.message || errObj?.message)
+    }
 
     let msg =
       backendData?.error ||
@@ -216,11 +236,30 @@ export async function consolidarVendasApi(options?: {
     } catch (stepErr: unknown) {
       // Extrai a resposta de erro detalhada do PocketBase / fetch
       const errObj = stepErr as {
-        data?: { error?: string; message?: string; stage?: string; lote?: number }
-        response?: { error?: string; message?: string; stage?: string; lote?: number }
+        status?: number
+        data?: {
+          error?: string
+          message?: string
+          stage?: string
+          lote?: number
+          already_running?: boolean
+        }
+        response?: {
+          error?: string
+          message?: string
+          stage?: string
+          lote?: number
+          already_running?: boolean
+        }
         message?: string
       }
       const backendData = errObj?.data || errObj?.response
+
+      // 0.0.510: 409 already_running no meio dos steps (lock CAS ou retomada
+      // concorrente) também é condição esperada — repassada como aviso tipado.
+      if (errObj?.status === 409 || backendData?.already_running) {
+        throw new ConsolidacaoEmAndamentoError(backendData?.message || errObj?.message)
+      }
 
       const stage = backendData?.stage || currentStatus?.etapa || 'processamento'
       const lote = backendData?.lote || (currentStatus ? currentStatus.lote_atual + 1 : 1)

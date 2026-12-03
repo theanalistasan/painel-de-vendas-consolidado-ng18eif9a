@@ -6,7 +6,8 @@
 // 0.0.509: exige autenticação (rota de leitura) — ver route_guards.js.
 routerAdd('GET', '/backend/v1/stats/counts', (e) => {
   // Guarda de segurança (0.0.509): 401 sem token.
-  const guardErr = requireAuthRoute(e)
+  // Goja: escopo de arquivo não cruza — a guarda chega via globalThis (route_guards.js).
+  const guardErr = (globalThis.__ROUTE_GUARDS__ || {}).requireAuthRoute(e)
   if (guardErr) return guardErr
 
   const names = [

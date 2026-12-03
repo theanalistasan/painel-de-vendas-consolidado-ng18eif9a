@@ -65,11 +65,14 @@ var consolidarLockRelease = (statusFinal) => {
 // quando bloqueiam, ou null quando liberam. Grava audit com IP + user-agent
 // (auditComOrigem, route_guards.js) em TODA chamada — aceita ou recusada.
 var __consolidarGuard = (e, modo) => {
-  // modo: 'admin' (consolidar/step) ou 'leitura' (status)
-  var guardErr = modo === 'admin' ? requireRoleRoute(e, 'admin') : requireAuthRoute(e)
+  // modo: 'admin' (consolidar/step) ou 'leitura' (status).
+  // Goja: cada arquivo de hook tem escopo próprio — os guardas chegam via
+  // globalThis (publicados no fim de route_guards.js), nunca como globais implícitos.
+  var __rg = globalThis.__ROUTE_GUARDS__ || {}
+  var guardErr = modo === 'admin' ? __rg.requireRoleRoute(e, 'admin') : __rg.requireAuthRoute(e)
   if (guardErr) {
     try {
-      auditComOrigem(
+      __rg.auditComOrigem(
         $app,
         'consolidar_' + modo + '_negado',
         e.auth,
@@ -80,7 +83,7 @@ var __consolidarGuard = (e, modo) => {
     return guardErr
   }
   try {
-    auditComOrigem($app, 'consolidar_' + modo, e.auth, 'consolidar/' + modo + ' autorizado', e)
+    __rg.auditComOrigem($app, 'consolidar_' + modo, e.auth, 'consolidar/' + modo + ' autorizado', e)
   } catch (_) {}
   return null
 }

@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-03T11:53:27.953Z",
+  "generatedAt": "2026-12-03T12:30:14.074Z",
   "collections": [
     {
       "name": "users",
@@ -43,7 +43,7 @@
           "type": "select",
           "required": false,
           "system": false,
-          "selectValues": ["admin", "user"]
+          "selectValues": ["admin", "user", "servico"]
         },
         {
           "name": "active",

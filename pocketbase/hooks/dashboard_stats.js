@@ -16,7 +16,8 @@
 //     MAX/MIN por NF nem total_linha.
 var __dashboardStatsHandler = (e) => {
   // Guarda de segurança (0.0.509): 401 sem token — rota de leitura de dados reais.
-  const guardErr = requireAuthRoute(e)
+  // Goja: escopo de arquivo não cruza — a guarda chega via globalThis (route_guards.js).
+  const guardErr = (globalThis.__ROUTE_GUARDS__ || {}).requireAuthRoute(e)
   if (guardErr) return guardErr
 
   const startTime = Date.now()

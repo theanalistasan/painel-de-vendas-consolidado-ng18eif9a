@@ -25,6 +25,7 @@ import {
   importNetsalesV4Api,
   fetchUltimaCargaNetsalesV4,
   fetchUltimaCargaProdutos,
+  ConsolidacaoEmAndamentoError,
 } from '@/services/sales'
 import { importPedidosAbertosApi, fetchUltimaCargaPedidosAbertos } from '@/services/pedidosAbertos'
 import { importEstoqueSapApi, fetchUltimaCargaEstoqueSap } from '@/services/estoqueFaltante'
@@ -1262,6 +1263,19 @@ export default function Importar() {
         setSummariesProgress(null)
       }
     } catch (err: unknown) {
+      // 0.0.510 — 409 already_running (lock CAS): aviso amigável, não falha.
+      // A consolidação em andamento continua; o usuário apenas aguarda.
+      if (err instanceof ConsolidacaoEmAndamentoError) {
+        const avisoMsg = err.message || 'Outra consolidação está em andamento. Aguarde a conclusão.'
+        setConsolidationError(null)
+        setConsolidationProgress(null)
+        toast({
+          title: 'Consolidação já em andamento',
+          description: avisoMsg,
+        })
+        return
+      }
+
       const backendData =
         (err as { data?: { error?: string; message?: string; stage?: string; lote?: number } })
           ?.data ||
