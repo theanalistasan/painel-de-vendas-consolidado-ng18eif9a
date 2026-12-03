@@ -308,7 +308,11 @@ routerAdd('POST', '/backend/v1/vendas/consolidar', (e) => {
     }
 
     // Limpa staging para nova consolidação (vendas original fica intacta!)
-    $app.db().newQuery('DELETE FROM vendas_staging').execute()
+    // PERF (incidente 03/12): DELETE de tabela inteira em UMA instrução segurava
+    // o lock de escrita por segundos (o incidente mostrou vendas/staging com
+    // centenas de milhares de linhas). deleteEmBlocos (helper do /step) aplica a
+    // mesma estratégia: blocos de rowid + commit por bloco, verificação barata.
+    deleteEmBlocos('vendas_staging')
 
     // Contagem de NetSales_v4 elegível (fonte única)
     const totalNetsalesRows = arrayOf(new DynamicModel({ total: '' }))
@@ -531,6 +535,8 @@ routerAdd('POST', '/backend/v1/vendas/consolidar/step', (e) => {
   // dashboard seguir respondendo durante a consolidação (incidente 03/12).
   const BATCH_SIZE = 2000
   const stepStartMs = Date.now()
+  // Janela de tempo do step (ms): os blocos do swap param se ultrapassar.
+  const STEP_MAX_WINDOW_MS = 1500
 
   // Helper da janela dinâmica inline.
   // JANELA AMPLIADA PARA 4 ANOS (decisão do Silvio, 2026-11-18 — opção A1):
@@ -576,6 +582,35 @@ routerAdd('POST', '/backend/v1/vendas/consolidar/step', (e) => {
     if (v === undefined || v === null || v === '') return 0
     const n = parseFloat(v)
     return isNaN(n) ? 0 : n
+  }
+
+  // PERF (incidente 03/12): DELETE de tabela inteira em UMA instrução segurava
+  // o lock de escrita por segundos (vendas com centenas de milhares de linhas).
+  // Em blocos de rowid + commit por bloco, o lock fica sempre curto e o painel
+  // segue respondendo. Verificação de término com LIMIT 1 (barato), nunca
+  // COUNT(*) (varre a tabela inteira a cada iteração).
+  const deleteEmBlocos = (tabela) => {
+    const CHUNK = 20000
+    const existe = arrayOf(new DynamicModel({ r: '' }))
+    for (;;) {
+      $app
+        .db()
+        .newQuery(
+          'DELETE FROM ' +
+            tabela +
+            ' WHERE rowid IN (SELECT rowid FROM ' +
+            tabela +
+            ' LIMIT {:lim});',
+        )
+        .bind({ lim: CHUNK })
+        .execute()
+      existe.length = 0
+      $app
+        .db()
+        .newQuery('SELECT rowid AS r FROM ' + tabela + ' LIMIT 1')
+        .all(existe)
+      if (existe.length === 0) break
+    }
   }
 
   const setStatus = (fields) => {
@@ -695,6 +730,11 @@ routerAdd('POST', '/backend/v1/vendas/consolidar/step', (e) => {
       // 5000 (era 25000): o swap também é escrita em massa e participou da
       // saturação de 03/12; blocos menores = lock de escrita mais curto.
       const SWAP_CHUNK_SIZE = 5000
+
+      // Janela de tempo deste step na fase de swap (ms): idem lotes — cada
+      // step faz no máximo 2 blocos e devolve o controle ao painel.
+      const SWAP_MAX_STEPS_PER_REQUEST = 2
+      const swReqStart = Date.now()
       const totalSwapSteps = Math.max(1, Math.ceil(stagingCount / SWAP_CHUNK_SIZE))
       // etapa_swap indica quantos blocos já foram copiados
       // Exemplo no campo etapa: swap_bloco_X_de_Y
@@ -709,7 +749,14 @@ routerAdd('POST', '/backend/v1/vendas/consolidar/step', (e) => {
           etapa: 'swap_iniciando',
           mensagem: 'Iniciando troca segura da base de vendas...',
         })
-        $app.db().newQuery('DELETE FROM vendas').execute()
+        // PERF (incidente 03/12): DELETE de tabela inteira em UMA instrução
+        // segurava o lock de escrita por segundos (vendas = maior tabela).
+        // Em blocos de rowid + commit por bloco, o lock fica sempre curto.
+        const t0DelVendas = Date.now()
+        deleteEmBlocos('vendas')
+        console.log(
+          '[consolidar_step] vendas zerada em blocos em ' + (Date.now() - t0DelVendas) + 'ms',
+        )
       }
 
       if (swapStep < totalSwapSteps) {
@@ -777,6 +824,109 @@ routerAdd('POST', '/backend/v1/vendas/consolidar/step', (e) => {
 
         const isLastSwapStep = currentSwapStepNum >= totalSwapSteps
         if (!isLastSwapStep) {
+          // Yield: dentro da mesma requisição processa no máx. 2 blocos de swap
+          // (ou para antes se a janela de tempo estourar) e devolve o controle
+          // ao painel — a fase de swap não pode monopolizar o banco.
+          const elapsedSw = Date.now() - swReqStart
+          const nextSwapStep = currentSwapStepNum
+          const canContinueSwap =
+            nextSwapStep < totalSwapSteps &&
+            nextSwapStep - swapStep < SWAP_MAX_STEPS_PER_REQUEST &&
+            elapsedSw < STEP_MAX_WINDOW_MS
+          if (canContinueSwap) {
+            setStatus({
+              etapa: 'swap_bloco_' + (nextSwapStep + 1) + '_de_' + totalSwapSteps,
+              mensagem:
+                'Transferindo staging para vendas (bloco ' +
+                (nextSwapStep + 1) +
+                ' de ' +
+                totalSwapSteps +
+                ')...',
+            })
+            const swOffset2 = nextSwapStep * SWAP_CHUNK_SIZE
+            $app
+              .db()
+              .newQuery(
+                `
+          INSERT INTO vendas (id, tipo_documento, nf_entrega_futura, numero_sap, numero_nfe,
+            data_lancamento, ultima_data_vencimento, docto_origem_destino,
+            data_origem_destino, condicao_pagamento, codigo_cliente,
+            nome_cliente, numero_linha, codigo_item, descricao_item,
+            quantidade, qty_kg_lt, preco_item, desconto_linha, icms, pis,
+            cofins, ipi, icms_partilha, total_linha, utilizacao,
+            nome_vendedor, custo_item, nome_filial, conta, estado, cidade,
+            grupo_cliente, mercado, usuario_emissor_pedido, itms_grp_nam,
+            numero_documento_netsales, serial_equipamento, preco_unitario, total_nf_sem_frete,
+            total_nf_novo, valor_liquido, custo_total, classificacao,
+            vendedor_revenda, grupo_item, vendedor_cliente, origem,
+            tem_netsales,
+            status_cadastro, tipo_pn, tipo_cliente,
+            data_carga, created, updated
+          )
+          SELECT id, tipo_documento, nf_entrega_futura, numero_sap, numero_nfe,
+            data_lancamento, ultima_data_vencimento, docto_origem_destino,
+            data_origem_destino, condicao_pagamento, codigo_cliente,
+            nome_cliente, numero_linha, codigo_item, descricao_item,
+            quantidade, qty_kg_lt, preco_item, desconto_linha, icms, pis,
+            cofins, ipi, icms_partilha, total_linha, utilizacao,
+            nome_vendedor, custo_item, nome_filial, conta, estado, cidade,
+            grupo_cliente, mercado, usuario_emissor_pedido, itms_grp_nam,
+            numero_documento_netsales, serial_equipamento, preco_unitario, total_nf_sem_frete,
+            total_nf_novo, valor_liquido, custo_total, classificacao,
+            vendedor_revenda, grupo_item, vendedor_cliente, origem,
+            tem_netsales,
+            status_cadastro, tipo_pn, tipo_cliente,
+            data_carga, created, updated
+          FROM vendas_staging
+          WHERE SUBSTR(TRIM(COALESCE(data_lancamento, '')), 1, 10) >= {:inicioJanela}
+          ORDER BY rowid ASC
+          LIMIT {:limit} OFFSET {:offset};
+        `,
+              )
+              .bind({
+                inicioJanela: getJanelaDinamica().inicioISO,
+                limit: SWAP_CHUNK_SIZE,
+                offset: swOffset2,
+              })
+              .execute()
+            setStatus({
+              etapa: 'swap_bloco_' + (nextSwapStep + 1) + '_de_' + totalSwapSteps,
+              mensagem:
+                'Transferindo staging para vendas (bloco ' +
+                (nextSwapStep + 1) +
+                ' de ' +
+                totalSwapSteps +
+                ')...',
+            })
+            console.log(
+              '[consolidar_step] swap blocos ' +
+                (swapStep + 1) +
+                '-' +
+                (nextSwapStep + 1) +
+                '/' +
+                totalSwapSteps +
+                ' em ' +
+                (Date.now() - swReqStart) +
+                'ms (yield de 2 blocos)',
+            )
+            return e.json(200, {
+              success: true,
+              done: false,
+              swap_step: nextSwapStep + 1,
+              total_swap_steps: totalSwapSteps,
+              status: getStatus(),
+            })
+          }
+
+          console.log(
+            '[consolidar_step] swap bloco ' +
+              currentSwapStepNum +
+              '/' +
+              totalSwapSteps +
+              ' em ' +
+              (Date.now() - swReqStart) +
+              'ms (yield: janela de tempo)',
+          )
           return e.json(200, {
             success: true,
             done: false,
@@ -788,7 +938,9 @@ routerAdd('POST', '/backend/v1/vendas/consolidar/step', (e) => {
       }
 
       // Concluiu todos os blocos de swap
-      $app.db().newQuery('DELETE FROM vendas_staging').execute()
+      const t0SwapFim = Date.now()
+      deleteEmBlocos('vendas_staging')
+      console.log('[consolidar_step] staging limpo em ' + (Date.now() - t0SwapFim) + 'ms')
 
       // Consolidação concluída: invalida o cache de opções dinâmicas dos filtros
       // (30 min) e o cache do dashboard (5 min) para refletir os dados novos.
@@ -952,6 +1104,7 @@ routerAdd('POST', '/backend/v1/vendas/consolidar/step', (e) => {
         }),
       )
 
+      const selectStartMs = Date.now()
       $app
         .db()
         .newQuery(batchSelectSql)
@@ -960,6 +1113,16 @@ routerAdd('POST', '/backend/v1/vendas/consolidar/step', (e) => {
           offset: offset,
         })
         .all(calculatedRows)
+      const selectMs = Date.now() - selectStartMs
+      if (selectMs > STEP_MAX_WINDOW_MS * 0.5) {
+        console.warn(
+          '[consolidar_step] SELECT do lote ' +
+            (batchIdx + 1) +
+            ' levou ' +
+            selectMs +
+            'ms (lento — investigar índices netsales/produtos/tipos_cliente)',
+        )
+      }
 
       if (!calculatedRows || calculatedRows.length === 0) {
         console.warn(
@@ -1003,8 +1166,10 @@ routerAdd('POST', '/backend/v1/vendas/consolidar/step', (e) => {
       // AUTOCOMMIT (1 fsync por linha) — 10 mil transações de 1 linha seguravam
       // o lock de escrita por dezenas de segundos e o dashboard/stats entrava
       // em fila (504 de 27-30s). Agora: UMA transação CURTA por lote (commit
-      // único ao fim do lote, já com lote reduzido). Mesmas linhas, mesmos
-      // campos, mesma ordem — nada muda no resultado, só na duração do lock.
+      // único ao fim do lote, já com lote reduzido, 2000 linhas). Mesmas
+      // linhas, mesmos campos, mesma ordem — nada muda no resultado, só na
+      // duração do lock. Nunca uma transação atravessa vários lotes: o
+      // commit acontece ao fim de CADA lote, antes da resposta do step.
       $app.runInTransaction((txApp) => {
         for (let i = 0; i < calculatedRows.length; i++) {
           const row = calculatedRows[i]

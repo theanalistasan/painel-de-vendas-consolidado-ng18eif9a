@@ -165,9 +165,16 @@ export async function consolidarVendasApi(options?: {
   // 2. Itera executando os lotes passo a passo (cada um leva <2-5 segundos)
   // Isso impede que qualquer requisição única exceda o timeout de proxy HTTP.
   // PERF (incidente 03/12): lote do consolidador reduzido (10000 -> 2000) e
-  // swap de 25000 -> 5000, então o teto precisa cobrir lotes + blocos de swap:
-  // 400 lotes + 60 blocos de swap = 460.
-  const maxIterations = 460 // Teto de segurança
+  // swap de 25000 -> 5000, então o teto precisa cobrir lotes + blocos de swap.
+  // Cada requisição de swap agora rende NO MÁXIMO 2 blocos, então trocamos
+  // requisições extra pelo tempo em que o banco fica livre: 400 lotes +
+  // 80 blocos de swap (com 2 por requisição) = teto de segurança 520.
+  const maxIterations = 520 // Teto de segurança
+  // Pausa (yield) entre steps: deixa o banco respirar e o painel responder
+  // entre dois lotes — a consolidação continua manual e o usuário vê o
+  // progresso sem travar a navegação.
+  const STEP_PAUSE_MS = 120
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
   let iterations = 0
 
   while (iterations < maxIterations) {
@@ -187,6 +194,13 @@ export async function consolidarVendasApi(options?: {
         currentStatus.mensagem ||
         `Falha na consolidação na etapa [${currentStatus.etapa || 'desconhecida'}]`
       throw new Error(msg)
+    }
+
+    // Yield entre steps (menos depois do primeiro): libera o event loop e dá
+    // uma janela para que chamadas do painel (ex.: dashboard/stats) sejam
+    // atendidas sem competir com a gravação do próximo lote.
+    if (iterations > 1) {
+      await sleep(STEP_PAUSE_MS)
     }
 
     try {
