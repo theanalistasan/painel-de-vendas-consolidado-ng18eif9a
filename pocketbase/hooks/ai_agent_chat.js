@@ -20,7 +20,7 @@ routerAdd(
     // Autenticação exigida (somente usuários autenticados da aplicação)
     const authRecord = e.auth
     if (!authRecord) {
-      return e.json(401, { error: 'Autenticação necessária para consultar o assistente virtual.' })
+      throw new ApiError(401, 'Autenticação necessária para consultar o assistente virtual.')
     }
 
     const body = e.requestInfo().body || {}

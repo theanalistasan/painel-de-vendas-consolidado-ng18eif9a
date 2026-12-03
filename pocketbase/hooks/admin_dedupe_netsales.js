@@ -45,11 +45,11 @@ routerAdd('POST', '/backend/v1/admin/dedupe-netsales', (e) => {
   expected = String(expected).trim()
   if (!expected) {
     console.error('[dedupe-netsales] DEDUPE_KEY ausente no ambiente — rota recusada (fail-closed).')
-    return e.json(401, { error: 'Endpoint desabilitado: DEDUPE_KEY não configurada.' })
+    throw new ApiError(401, 'Endpoint desabilitado: DEDUPE_KEY não configurada.')
   }
   const provided = String(e.request.header.get('X-Dedupe-Key') || '').trim()
   if (!provided || provided !== expected) {
-    return e.json(401, { error: 'Credencial inválida para dedupe.' })
+    throw new ApiError(401, 'Credencial inválida para dedupe.')
   }
 
   const body = e.requestInfo().body || {}

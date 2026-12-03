@@ -34,8 +34,7 @@ var __vendasExportHandler = (e) => {
     }
     return null
   }
-  const __guardErrExport = requireAuthRoute(e)
-  if (__guardErrExport) return __guardErrExport
+  requireAuthRoute(e)
 
   const startTime = Date.now()
   const MAX_EXEC_TIME_MS = 35000 // Teto de 35s (abaixo do timeout de 45s do cliente)

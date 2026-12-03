@@ -23,7 +23,7 @@
 // ---------------------------------------------------------------------------
 routerAdd('GET', '/backend/v1/estoque-real/opcoes', (e) => {
   if (!e.hasSuperuserAuth() && !e.auth) {
-    return e.json(401, { error: 'Não autenticado' })
+    throw new ApiError(401, 'Não autenticado')
   }
   try {
     const R = (function () {
@@ -90,7 +90,7 @@ routerAdd('GET', '/backend/v1/estoque-real/opcoes', (e) => {
 // ---------------------------------------------------------------------------
 routerAdd('POST', '/backend/v1/estoque-real/matriz', (e) => {
   if (!e.hasSuperuserAuth() && !e.auth) {
-    return e.json(401, { error: 'Não autenticado' })
+    throw new ApiError(401, 'Não autenticado')
   }
   try {
     const body = e.requestInfo().body || {}
@@ -414,7 +414,7 @@ routerAdd('POST', '/backend/v1/estoque-real/matriz', (e) => {
 // ---------------------------------------------------------------------------
 routerAdd('POST', '/backend/v1/estoque-real/arvore', (e) => {
   if (!e.hasSuperuserAuth() && !e.auth) {
-    return e.json(401, { error: 'Não autenticado' })
+    throw new ApiError(401, 'Não autenticado')
   }
   try {
     const body = e.requestInfo().body || {}
@@ -610,7 +610,7 @@ routerAdd('POST', '/backend/v1/estoque-real/arvore', (e) => {
 // ---------------------------------------------------------------------------
 routerAdd('POST', '/backend/v1/estoque-real/dashboard', (e) => {
   if (!e.hasSuperuserAuth() && !e.auth) {
-    return e.json(401, { error: 'Não autenticado' })
+    throw new ApiError(401, 'Não autenticado')
   }
   try {
     const body = e.requestInfo().body || {}
@@ -914,7 +914,7 @@ routerAdd('POST', '/backend/v1/estoque-real/dashboard', (e) => {
 // ---------------------------------------------------------------------------
 routerAdd('POST', '/backend/v1/estoque-real/valor-imobilizado', (e) => {
   if (!e.hasSuperuserAuth() && !e.auth) {
-    return e.json(401, { error: 'Não autenticado' })
+    throw new ApiError(401, 'Não autenticado')
   }
   try {
     const body = e.requestInfo().body || {}
@@ -1090,7 +1090,7 @@ routerAdd('POST', '/backend/v1/estoque-real/valor-imobilizado', (e) => {
 // ---------------------------------------------------------------------------
 routerAdd('POST', '/backend/v1/estoque-real/vendas-mes', (e) => {
   if (!e.hasSuperuserAuth() && !e.auth) {
-    return e.json(401, { error: 'Não autenticado' })
+    throw new ApiError(401, 'Não autenticado')
   }
   try {
     const body = e.requestInfo().body || {}

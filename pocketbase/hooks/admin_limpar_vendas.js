@@ -19,7 +19,7 @@
 routerAdd('POST', '/backend/v1/admin/limpar-vendas', (e) => {
   const auth = e.requestInfo().auth
   if (!auth || auth.role !== 'admin') {
-    return e.json(403, { error: 'Apenas administradores.' })
+    throw new ApiError(403, 'Apenas administradores.')
   }
 
   const body = e.requestInfo().body || {}

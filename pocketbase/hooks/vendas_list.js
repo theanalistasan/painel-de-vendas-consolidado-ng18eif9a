@@ -31,12 +31,11 @@ var __vendasListHandler = (e) => {
   // a guarda vive DENTRO do corpo do handler. 401 sem token.
   const requireAuthRoute = (e) => {
     if (!e.auth) {
-      return e.json(401, { error: 'Autenticação obrigatória.' })
+      throw new ApiError(401, 'Autenticação obrigatória.')
     }
     return null
   }
-  const guardErr = requireAuthRoute(e)
-  if (guardErr) return guardErr
+  requireAuthRoute(e)
 
   const startTime = Date.now()
   const MAX_EXEC_TIME_MS = 35000 // Teto de 35s (abaixo do timeout de 45s do cliente)

@@ -34,10 +34,10 @@ routerAdd('POST', '/backend/v1/admin/serial-equipamento', (e) => {
   const expected = $secrets.get('SERIAL_UPDATE_KEY')
   const provided = String(e.request.header.get('X-Serial-Key') || '').trim()
   if (!expected) {
-    return e.json(503, { error: 'Gravação de serial não configurada neste ambiente.' })
+    throw new ApiError(503, 'Gravação de serial não configurada neste ambiente.')
   }
   if (provided !== String(expected).trim()) {
-    return e.json(401, { error: 'Credencial inválida para gravação de serial.' })
+    throw new ApiError(401, 'Credencial inválida para gravação de serial.')
   }
 
   const body = e.requestInfo().body || {}
@@ -216,10 +216,10 @@ routerAdd('GET', '/backend/v1/admin/serial-equipamento/status', (e) => {
   const expected = $secrets.get('SERIAL_UPDATE_KEY')
   const provided = String(e.request.header.get('X-Serial-Key') || '').trim()
   if (!expected) {
-    return e.json(503, { error: 'Gravação de serial não configurada neste ambiente.' })
+    throw new ApiError(503, 'Gravação de serial não configurada neste ambiente.')
   }
   if (provided !== String(expected).trim()) {
-    return e.json(401, { error: 'Credencial inválida.' })
+    throw new ApiError(401, 'Credencial inválida.')
   }
 
   try {

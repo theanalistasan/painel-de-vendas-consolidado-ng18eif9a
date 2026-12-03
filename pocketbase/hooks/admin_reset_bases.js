@@ -15,7 +15,7 @@
 routerAdd('POST', '/backend/v1/admin/reset-bases', (e) => {
   const auth = e.auth
   if (!auth || auth.get('role') !== 'admin') {
-    return e.json(403, { error: 'Somente administradores podem zerar as bases.' })
+    throw new ApiError(403, 'Somente administradores podem zerar as bases.')
   }
 
   // Coleções PocketBase a esvaziar, na ordem: brutas primeiro, consolidadas depois.

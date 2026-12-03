@@ -20,16 +20,11 @@ var __dashboardStatsHandler = (e) => {
   // not defined) — a guarda vive DENTRO do corpo do handler. 401 sem token.
   const requireAuthRoute = (e) => {
     if (!e.auth) {
-      return e.json(401, { error: 'Autenticação obrigatória.' })
+      throw new ApiError(401, 'Autenticação obrigatória.')
     }
     return null
   }
-  console.log(
-    '[boot-guards] requireAuthRoute visível=' +
-      (typeof requireAuthRoute === 'function' ? 'SIM (inline)' : 'NÃO'),
-  )
-  const guardErr = requireAuthRoute(e)
-  if (guardErr) return guardErr
+  requireAuthRoute(e)
 
   const startTime = Date.now()
   const MAX_EXEC_TIME_MS = 25000 // Teto reduzido para 25s

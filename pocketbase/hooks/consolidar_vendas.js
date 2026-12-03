@@ -36,7 +36,7 @@ var __consolidarHandler = (e) => {
   // 0.0.510: guarda admin/serviço + audit com IP/UA — GUARDA INLINE (0.0.515).
   const requireAuthRoute = (e) => {
     if (!e.auth) {
-      return e.json(401, { error: 'Autenticação obrigatória.' })
+      throw new ApiError(401, 'Autenticação obrigatória.')
     }
     return null
   }
@@ -49,11 +49,11 @@ var __consolidarHandler = (e) => {
       // role 'servico' é um perfil de serviço dedicado (automação) — tem os
       // poderes administrativos operacionais, mas continua sendo um usuário normal.
       if (userRole !== 'admin' && userRole !== 'servico') {
-        return e.json(403, { error: 'Somente administradores podem executar esta operação.' })
+        throw new ApiError(403, 'Somente administradores podem executar esta operação.')
       }
     } else if (role === 'servico') {
       if (userRole !== 'servico' && userRole !== 'admin') {
-        return e.json(403, { error: 'Perfil insuficiente para esta operação.' })
+        throw new ApiError(403, 'Perfil insuficiente para esta operação.')
       }
     }
     return null
@@ -117,19 +117,11 @@ var __consolidarHandler = (e) => {
 
   // Guarda das rotas de consolidar. modo: 'admin' (consolidar/step) ou 'leitura' (status).
   const consolidarGuard = (e, modo) => {
-    const guardErr = modo === 'admin' ? requireRoleRoute(e, 'admin') : requireAuthRoute(e)
-    if (guardErr) {
-      try {
-        auditComOrigem(
-          $app,
-          'consolidar_' + modo + '_negado',
-          e.auth,
-          'consolidar/' + modo + ' sem permissão (401/403)',
-          e,
-        )
-      } catch (_) {}
-      return guardErr
-    }
+    // THROW (0.0.515): no JSVM e.json() retorna null — o antigo
+    // `return guardErr` descartava o erro e prosseguia (vazava dados no 401).
+    // A auditoria de negação acontece no catch do handler (erro propagado).
+    if (modo === 'admin') requireRoleRoute(e, 'admin')
+    else requireAuthRoute(e)
     try {
       auditComOrigem($app, 'consolidar_' + modo, e.auth, 'consolidar/' + modo + ' autorizado', e)
     } catch (_) {}
@@ -178,8 +170,7 @@ var __consolidarHandler = (e) => {
     }
   }
 
-  const __guardErrIniciar = consolidarGuard(e, 'admin')
-  if (__guardErrIniciar) return __guardErrIniciar
+  consolidarGuard(e, 'admin')
 
   // BATCH_SIZE 2000 (era 10000): lote menor mantém cada /step curto o
   // suficiente para o painel seguir respondendo (<2s) durante a consolidação
@@ -610,7 +601,7 @@ var __consolidarStatusHandler = (e) => {
   // GUARDA INLINE (0.0.515): helpers vivem DENTRO do corpo deste handler.
   const requireAuthRoute = (e) => {
     if (!e.auth) {
-      return e.json(401, { error: 'Autenticação obrigatória.' })
+      throw new ApiError(401, 'Autenticação obrigatória.')
     }
     return null
   }
@@ -621,11 +612,11 @@ var __consolidarStatusHandler = (e) => {
     const userRole = String(e.auth.get('role') || '')
     if (role === 'admin') {
       if (userRole !== 'admin' && userRole !== 'servico') {
-        return e.json(403, { error: 'Somente administradores podem executar esta operação.' })
+        throw new ApiError(403, 'Somente administradores podem executar esta operação.')
       }
     } else if (role === 'servico') {
       if (userRole !== 'servico' && userRole !== 'admin') {
-        return e.json(403, { error: 'Perfil insuficiente para esta operação.' })
+        throw new ApiError(403, 'Perfil insuficiente para esta operação.')
       }
     }
     return null
@@ -686,27 +677,17 @@ var __consolidarStatusHandler = (e) => {
   }
 
   const consolidarGuard = (e, modo) => {
-    const guardErr = modo === 'admin' ? requireRoleRoute(e, 'admin') : requireAuthRoute(e)
-    if (guardErr) {
-      try {
-        auditComOrigem(
-          $app,
-          'consolidar_' + modo + '_negado',
-          e.auth,
-          'consolidar/' + modo + ' sem permissão (401/403)',
-          e,
-        )
-      } catch (_) {}
-      return guardErr
-    }
+    // THROW (0.0.515): no JSVM e.json() retorna null — o antigo
+    // `return guardErr` descartava o erro e prosseguia (vazava dados no 401).
+    if (modo === 'admin') requireRoleRoute(e, 'admin')
+    else requireAuthRoute(e)
     try {
       auditComOrigem($app, 'consolidar_' + modo, e.auth, 'consolidar/' + modo + ' autorizado', e)
     } catch (_) {}
     return null
   }
 
-  const __guardErrStatus = consolidarGuard(e, 'leitura')
-  if (__guardErrStatus) return __guardErrStatus
+  consolidarGuard(e, 'leitura')
 
   const toInt = (v) => {
     if (v === undefined || v === null || v === '') return 0
@@ -834,7 +815,7 @@ var __consolidarStepHandler = (e) => {
   // (deleteEmBlocos já tem cópia local mais abaixo neste mesmo corpo).
   const requireAuthRoute = (e) => {
     if (!e.auth) {
-      return e.json(401, { error: 'Autenticação obrigatória.' })
+      throw new ApiError(401, 'Autenticação obrigatória.')
     }
     return null
   }
@@ -845,11 +826,11 @@ var __consolidarStepHandler = (e) => {
     const userRole = String(e.auth.get('role') || '')
     if (role === 'admin') {
       if (userRole !== 'admin' && userRole !== 'servico') {
-        return e.json(403, { error: 'Somente administradores podem executar esta operação.' })
+        throw new ApiError(403, 'Somente administradores podem executar esta operação.')
       }
     } else if (role === 'servico') {
       if (userRole !== 'servico' && userRole !== 'admin') {
-        return e.json(403, { error: 'Perfil insuficiente para esta operação.' })
+        throw new ApiError(403, 'Perfil insuficiente para esta operação.')
       }
     }
     return null
@@ -910,19 +891,10 @@ var __consolidarStepHandler = (e) => {
   }
 
   const consolidarGuard = (e, modo) => {
-    const guardErr = modo === 'admin' ? requireRoleRoute(e, 'admin') : requireAuthRoute(e)
-    if (guardErr) {
-      try {
-        auditComOrigem(
-          $app,
-          'consolidar_' + modo + '_negado',
-          e.auth,
-          'consolidar/' + modo + ' sem permissão (401/403)',
-          e,
-        )
-      } catch (_) {}
-      return guardErr
-    }
+    // THROW (0.0.515): no JSVM e.json() retorna null — o antigo
+    // `return guardErr` descartava o erro e prosseguia (vazava dados no 401).
+    if (modo === 'admin') requireRoleRoute(e, 'admin')
+    else requireAuthRoute(e)
     try {
       auditComOrigem($app, 'consolidar_' + modo, e.auth, 'consolidar/' + modo + ' autorizado', e)
     } catch (_) {}
@@ -941,8 +913,7 @@ var __consolidarStepHandler = (e) => {
       .execute()
   }
 
-  const __guardErrStep = consolidarGuard(e, 'admin')
-  if (__guardErrStep) return __guardErrStep
+  consolidarGuard(e, 'admin')
 
   // BATCH_SIZE 2000 (era 10000): cada /step deve terminar rápido para o
   // dashboard seguir respondendo durante a consolidação (incidente 03/12).
@@ -1963,7 +1934,7 @@ routerAdd('POST', '/backend/v1/vendas/reconstruir-resumos', (e) => {
   // GUARDA INLINE (0.0.515): helpers vivem DENTRO do corpo deste callback.
   const requireAuthRoute = (e) => {
     if (!e.auth) {
-      return e.json(401, { error: 'Autenticação obrigatória.' })
+      throw new ApiError(401, 'Autenticação obrigatória.')
     }
     return null
   }
@@ -1974,11 +1945,11 @@ routerAdd('POST', '/backend/v1/vendas/reconstruir-resumos', (e) => {
     const userRole = String(e.auth.get('role') || '')
     if (role === 'admin') {
       if (userRole !== 'admin' && userRole !== 'servico') {
-        return e.json(403, { error: 'Somente administradores podem executar esta operação.' })
+        throw new ApiError(403, 'Somente administradores podem executar esta operação.')
       }
     } else if (role === 'servico') {
       if (userRole !== 'servico' && userRole !== 'admin') {
-        return e.json(403, { error: 'Perfil insuficiente para esta operação.' })
+        throw new ApiError(403, 'Perfil insuficiente para esta operação.')
       }
     }
     return null
@@ -2039,27 +2010,17 @@ routerAdd('POST', '/backend/v1/vendas/reconstruir-resumos', (e) => {
   }
 
   const consolidarGuard = (e, modo) => {
-    const guardErr = modo === 'admin' ? requireRoleRoute(e, 'admin') : requireAuthRoute(e)
-    if (guardErr) {
-      try {
-        auditComOrigem(
-          $app,
-          'consolidar_' + modo + '_negado',
-          e.auth,
-          'consolidar/' + modo + ' sem permissão (401/403)',
-          e,
-        )
-      } catch (_) {}
-      return guardErr
-    }
+    // THROW (0.0.515): no JSVM e.json() retorna null — o antigo
+    // `return guardErr` descartava o erro e prosseguia (vazava dados no 401).
+    if (modo === 'admin') requireRoleRoute(e, 'admin')
+    else requireAuthRoute(e)
     try {
       auditComOrigem($app, 'consolidar_' + modo, e.auth, 'consolidar/' + modo + ' autorizado', e)
     } catch (_) {}
     return null
   }
 
-  const __guardErrRec = consolidarGuard(e, 'admin')
-  if (__guardErrRec) return __guardErrRec
+  consolidarGuard(e, 'admin')
 
   const startTime = Date.now()
   const nowIso = new Date().toISOString()

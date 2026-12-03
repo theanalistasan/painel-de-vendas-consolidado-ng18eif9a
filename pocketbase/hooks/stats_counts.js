@@ -14,12 +14,14 @@ globalThis.__statsCountsHandler = (e) => {
   // a guarda vive DENTRO do corpo do handler. 401 sem token.
   const requireAuthRoute = (e) => {
     if (!e.auth) {
-      return e.json(401, { error: 'Autenticação obrigatória.' })
+      throw new ApiError(401, 'Autenticação obrigatória.')
     }
     return null
   }
-  const guardErr = requireAuthRoute(e)
-  if (guardErr) return guardErr
+  requireAuthRoute(e)
+  // 0.0.515 (prova de segurança): o THROW acima interrompe de verdade —
+  // no JSVM `e.json()` retorna null e o antigo `return guardErr` descartava
+  // o erro e prosseguia (vazava dados no corpo do 401).
 
   const names = [
     'produtos',

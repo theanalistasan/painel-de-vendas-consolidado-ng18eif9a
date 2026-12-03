@@ -27,10 +27,10 @@ routerAdd('POST', '/backend/v1/admin/purge-periodo', (e) => {
   const expected = $secrets.get('PURGE_KEY')
   const provided = String(e.request.header.get('X-Purge-Key') || '').trim()
   if (!expected) {
-    return e.json(503, { error: 'Purga não configurada neste ambiente.' })
+    throw new ApiError(503, 'Purga não configurada neste ambiente.')
   }
   if (provided !== String(expected).trim()) {
-    return e.json(401, { error: 'Credencial inválida para purga.' })
+    throw new ApiError(401, 'Credencial inválida para purga.')
   }
 
   const body = e.requestInfo().body || {}
