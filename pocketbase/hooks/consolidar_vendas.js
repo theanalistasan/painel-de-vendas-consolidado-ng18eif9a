@@ -27,23 +27,158 @@
 //     estado 'completed' (dois POSTs simultâneos não resetam mais). Audit com
 //     IP + user-agent em toda chamada (auditComOrigem).
 
-var __consolidarHandler = (e) => {
-  // 0.0.510: guarda admin/serviço + audit com IP/UA (route_guards.js)
-  // Goja: escopo de arquivo não cruza — guardas via globalThis (consolidar_guards.js).
-  var __cg = globalThis.__CONSOLIDAR__ || {}
-  // 0.0.513 — FAIL-CLOSED: __CONSOLIDAR__/guarda ausentes = 503, nunca processar.
-  if (typeof __cg.consolidarGuard !== 'function')
-    throw new ApiError(503, 'Serviço temporariamente indisponível')
-  const __guardErrIniciar = __cg.consolidarGuard(e, 'admin')
-  if (__guardErrIniciar) return __guardErrIniciar
+// GUARDA INLINE (globalThis não cruza arquivos neste runtime) — copiadas de
+// route_guards.js / consolidar_guards.js para DENTRO deste arquivo (0.0.514).
+// Retornam a resposta de erro (verdadeira) quando bloqueiam, ou null quando liberam.
+var requireAuthRoute = (e) => {
+  if (!e.auth) {
+    return e.json(401, { error: 'Autenticação obrigatória.' })
+  }
+  return null
+}
 
-  // 0.0.513 — deleteEmBlocos é publicado no globalThis no LOAD deste arquivo
-  // (ver fim do arquivo; merge em __CONSOLIDAR__). Leitura FAIL-CLOSED: se
-  // ausente, 503 — não falha silenciosa ("deleteEmBlocos is not defined"
-  // medido em produção no [consolidar_iniciar]).
-  const __deleteEmBlocosGlobal = __cg.deleteEmBlocos
-  if (typeof __deleteEmBlocosGlobal !== 'function')
-    throw new ApiError(503, 'Serviço temporariamente indisponível')
+var requireRoleRoute = (e, role) => {
+  var authErr = requireAuthRoute(e)
+  if (authErr) return authErr
+  var userRole = String(e.auth.get('role') || '')
+  if (role === 'admin') {
+    // role 'servico' é um perfil de serviço dedicado (automação) — tem os
+    // poderes administrativos operacionais, mas continua sendo um usuário normal.
+    if (userRole !== 'admin' && userRole !== 'servico') {
+      return e.json(403, { error: 'Somente administradores podem executar esta operação.' })
+    }
+  } else if (role === 'servico') {
+    if (userRole !== 'servico' && userRole !== 'admin') {
+      return e.json(403, { error: 'Perfil insuficiente para esta operação.' })
+    }
+  }
+  return null
+}
+
+var getClientIp = (e) => {
+  try {
+    var h = e.request.header
+    var fwd = h.get('X-Forwarded-For')
+    if (fwd) {
+      var parts = String(fwd).split(',')
+      var first = String(parts[0] || '').trim()
+      if (first) return first
+    }
+    var real = h.get('X-Real-IP')
+    if (real) return String(real).trim()
+    return String(e.request.remoteAddr() || '').trim()
+  } catch (_) {
+    return ''
+  }
+}
+
+var getUserAgent = (e) => {
+  try {
+    return String(e.request.header.get('User-Agent') || '')
+      .trim()
+      .slice(0, 300)
+  } catch (_) {
+    return ''
+  }
+}
+
+// Grava em audit_logs com ip + user_agent. Nunca lança: falha de auditoria
+// não pode bloquear a operação principal.
+var auditComOrigem = (app, action, authRecord, details, e) => {
+  try {
+    var logsCol = app.findCollectionByNameOrId('audit_logs')
+    var record = new Record(logsCol)
+    record.set('action', action)
+    if (authRecord) {
+      try {
+        record.set('user_id', authRecord.get('id'))
+        record.set('user_email', authRecord.get('email') || '')
+        record.set('user_name', authRecord.get('name') || '')
+      } catch (_) {}
+    }
+    record.set('details', details || '')
+    try {
+      record.set('ip', getClientIp(e))
+    } catch (_) {}
+    try {
+      record.set('user_agent', getUserAgent(e))
+    } catch (_) {}
+    app.save(record)
+    return true
+  } catch (errAudit) {
+    console.warn('[consolidar_vendas] auditoria falhou:', errAudit)
+    return false
+  }
+}
+
+// Guarda das rotas de consolidar. modo: 'admin' (consolidar/step) ou 'leitura' (status).
+var consolidarGuard = (e, modo) => {
+  var guardErr = modo === 'admin' ? requireRoleRoute(e, 'admin') : requireAuthRoute(e)
+  if (guardErr) {
+    try {
+      auditComOrigem(
+        $app,
+        'consolidar_' + modo + '_negado',
+        e.auth,
+        'consolidar/' + modo + ' sem permissão (401/403)',
+        e,
+      )
+    } catch (_) {}
+    return guardErr
+  }
+  try {
+    auditComOrigem($app, 'consolidar_' + modo, e.auth, 'consolidar/' + modo + ' autorizado', e)
+  } catch (_) {}
+  return null
+}
+
+// Libera o lock ao final da consolidação (sucesso ou falha). Idempotente.
+var consolidarLockRelease = (statusFinal) => {
+  $app
+    .db()
+    .newQuery(
+      'UPDATE vendas_consolidacao_status SET status = {:st}, updated_at = {:now} ' +
+        "WHERE id = 1 AND status = 'in_progress'",
+    )
+    .bind({ st: statusFinal || 'completed', now: new Date().toISOString() })
+    .execute()
+}
+
+// PERF (incidente 03/12): DELETE de tabela inteira em UMA instrução segurava
+// o lock de escrita por segundos (vendas com centenas de milhares de linhas).
+// Em blocos de rowid + commit por bloco, o lock fica sempre curto e o painel
+// segue respondendo. Verificação de término com LIMIT 1 (barato), nunca
+// COUNT(*) (varre a tabela inteira a cada iteração).
+// VIVE NO ESCOPO DE ARQUIVO: os handlers iniciar e step usam a MESMA função
+// ("deleteEmBlocos is not defined" medido em produção quando o iniciar não a via).
+var deleteEmBlocos = (tabela) => {
+  const CHUNK = 20000
+  const existe = arrayOf(new DynamicModel({ r: '' }))
+  for (;;) {
+    $app
+      .db()
+      .newQuery(
+        'DELETE FROM ' +
+          tabela +
+          ' WHERE rowid IN (SELECT rowid FROM ' +
+          tabela +
+          ' LIMIT {:lim});',
+      )
+      .bind({ lim: CHUNK })
+      .execute()
+    existe.length = 0
+    $app
+      .db()
+      .newQuery('SELECT rowid AS r FROM ' + tabela + ' LIMIT 1')
+      .all(existe)
+    if (existe.length === 0) break
+  }
+}
+
+var __consolidarHandler = (e) => {
+  // 0.0.510: guarda admin/serviço + audit com IP/UA — GUARDA INLINE (0.0.514).
+  const __guardErrIniciar = consolidarGuard(e, 'admin')
+  if (__guardErrIniciar) return __guardErrIniciar
 
   // BATCH_SIZE 2000 (era 10000): lote menor mantém cada /step curto o
   // suficiente para o painel seguir respondendo (<2s) durante a consolidação
@@ -363,12 +498,9 @@ var __consolidarHandler = (e) => {
     }
 
     // Limpa staging para nova consolidação (vendas original fica intacta!)
-    // PERF (incidente 03/12): DELETE de tabela inteira em UMA instrução segurava
-    // o lock de escrita por segundos (o incidente mostrou vendas/staging com
-    // centenas de milhares de linhas). deleteEmBlocos (helper do /step, publicado
-    // no globalThis) aplica a mesma estratégia: blocos de rowid + commit por
-    // bloco, verificação barata.
-    __deleteEmBlocosGlobal('vendas_staging')
+    // deleteEmBlocos vive neste arquivo (GUARDA INLINE, 0.0.514): blocos de
+    // rowid + verificação barata; lock de escrita sempre curto.
+    deleteEmBlocos('vendas_staging')
 
     // Contagem de NetSales_v4 elegível (fonte única)
     const totalNetsalesRows = arrayOf(new DynamicModel({ total: '' }))
@@ -384,8 +516,7 @@ var __consolidarHandler = (e) => {
 
     if (totalRegistrosNetsales === 0) {
       // Lock liberado: nada a consolidar — status final já é 'completed'.
-      ;(globalThis.__CONSOLIDAR__ || {}).consolidarLockRelease &&
-        (globalThis.__CONSOLIDAR__ || {}).consolidarLockRelease('completed')
+      consolidarLockRelease('completed')
       setStatus({
         status: 'completed',
         etapa: 'sem_registros',
@@ -443,9 +574,9 @@ var __consolidarHandler = (e) => {
     const errorMsg = String(err && err.message ? err.message : err)
     console.error('[consolidar_iniciar] Falha ao iniciar:', errorMsg)
     // Lock liberado mesmo em falha de inicialização (regra: início→fim).
+    // GUARDA INLINE: consolidarLockRelease vive neste arquivo.
     try {
-      ;(globalThis.__CONSOLIDAR__ || {}).consolidarLockRelease &&
-        (globalThis.__CONSOLIDAR__ || {}).consolidarLockRelease('error')
+      consolidarLockRelease('error')
     } catch (_) {}
     try {
       setStatus({
@@ -475,11 +606,9 @@ var __consolidarHandler = (e) => {
 
 var __consolidarStatusHandler = (e) => {
   // 0.0.510: rota de LEITURA — exige apenas token (401 sem ele).
-  // 0.0.513 — FAIL-CLOSED: guarda ausente = 503, nunca processar.
-  const __cgStatus = (globalThis.__CONSOLIDAR__ || {}).consolidarGuard
-  if (typeof __cgStatus !== 'function')
-    throw new ApiError(503, 'Serviço temporariamente indisponível')
-  const __guardErrStatus = __cgStatus(e, 'leitura')
+  // GUARDA INLINE (globalThis não cruza arquivos neste runtime): consolidarGuard
+  // vive no escopo deste arquivo (0.0.514).
+  const __guardErrStatus = consolidarGuard(e, 'leitura')
   if (__guardErrStatus) return __guardErrStatus
 
   const toInt = (v) => {
@@ -603,12 +732,10 @@ var __consolidarStatusHandler = (e) => {
 // Endpoint de avanço de lote: processa exatamente 1 lote (ou finalização atômica)
 // e responde em menos de 3 a 5 segundos, sem risco de timeout.
 var __consolidarStepHandler = (e) => {
-  // 0.0.510: guarda admin/serviço + audit com IP/UA (route_guards.js)
-  // 0.0.513 — FAIL-CLOSED: guarda ausente = 503, nunca processar.
-  const __cgStep = (globalThis.__CONSOLIDAR__ || {}).consolidarGuard
-  if (typeof __cgStep !== 'function')
-    throw new ApiError(503, 'Serviço temporariamente indisponível')
-  const __guardErrStep = __cgStep(e, 'admin')
+  // 0.0.510: guarda admin/serviço + audit com IP/UA.
+  // GUARDA INLINE (globalThis não cruza arquivos neste runtime): consolidarGuard
+  // vive no escopo deste arquivo (0.0.514).
+  const __guardErrStep = consolidarGuard(e, 'admin')
   if (__guardErrStep) return __guardErrStep
 
   // BATCH_SIZE 2000 (era 10000): cada /step deve terminar rápido para o
@@ -1055,8 +1182,8 @@ var __consolidarStepHandler = (e) => {
         finished_at: new Date().toISOString(),
       })
       // Lock liberado ao final (sucesso). 0.0.510 — CAS início→fim.
-      ;(globalThis.__CONSOLIDAR__ || {}).consolidarLockRelease &&
-        (globalThis.__CONSOLIDAR__ || {}).consolidarLockRelease('completed')
+      // GUARDA INLINE: consolidarLockRelease vive neste arquivo.
+      consolidarLockRelease('completed')
 
       return e.json(200, {
         success: true,
@@ -1550,9 +1677,9 @@ var __consolidarStepHandler = (e) => {
     const errorMsg = String(err && err.message ? err.message : err)
     console.error('[consolidar_step] Exceção capturada:', errorMsg)
     // Lock liberado em falha de lote (regra: início→fim, sucesso OU falha).
+    // GUARDA INLINE: consolidarLockRelease vive neste arquivo.
     try {
-      ;(globalThis.__CONSOLIDAR__ || {}).consolidarLockRelease &&
-        (globalThis.__CONSOLIDAR__ || {}).consolidarLockRelease('error')
+      consolidarLockRelease('error')
     } catch (_) {}
     let current
     try {
@@ -1627,11 +1754,10 @@ routerAdd('POST', '/backend/v1/vendas/consolidar/step', __consolidarStepHandler)
 // - step='vendas_uf_regiao': processa resumo_vendas_uf_regiao completo
 // - step='list_anos': descobre anos presentes na tabela vendas
 routerAdd('POST', '/backend/v1/vendas/reconstruir-resumos', (e) => {
-  // 0.0.513 — FAIL-CLOSED: guarda admin/serviço obrigatória (rota de escrita).
-  // Goja: escopo de arquivo não cruza — guarda via globalThis (consolidar_guards.js).
-  const __cgRec = (globalThis.__CONSOLIDAR__ || {}).consolidarGuard
-  if (typeof __cgRec !== 'function') throw new ApiError(503, 'Serviço temporariamente indisponível')
-  const __guardErrRec = __cgRec(e, 'admin')
+  // 0.0.513 — guarda admin/serviço obrigatória (rota de escrita).
+  // GUARDA INLINE (globalThis não cruza arquivos neste runtime): consolidarGuard
+  // vive no escopo deste arquivo (0.0.514).
+  const __guardErrRec = consolidarGuard(e, 'admin')
   if (__guardErrRec) return __guardErrRec
 
   const startTime = Date.now()

@@ -1,7 +1,8 @@
-// consolidar_guards.js — Guardas + LOCK ATÔMICO (CAS) da consolidação de vendas.
+// consolidar_guards.js — Guardas da consolidação de vendas (AUTÔNOMO, 0.0.514).
 //
-// 0.0.510 — recomendações do Maestro (segurança/concorrência). Refatorado fora de
-// consolidar_vendas.js para não crescer o arquivo principal.
+// GUARDA INLINE (globalThis não cruza arquivos neste runtime) — tudo que os
+// handlers de consolidar_vendas.js precisam vive DENTRO deste arquivo (e é
+// copiado para dentro dele); nada é lido de route_guards.js via globalThis.
 //
 // Guardas (padrão admin/reset-bases):
 //   POST /backend/v1/vendas/consolidar       -> token + role admin|servico (403 p/ não-admin)
@@ -21,6 +22,113 @@
 //
 // NÃO muda: join/dedupe do consolidador (RacNew mestra, dedupe por chave_documento+
 // serial+docdate+codigo_cliente+codigo_item), ids/rotas dos endpoints.
+
+// ---- Guardas inline (copiadas de route_guards.js) ---------------------------
+// Retornam um "e.json(...)" de erro (verdadeiro) quando bloqueiam, ou null quando liberam.
+var requireAuthRoute = (e) => {
+  if (!e.auth) {
+    return e.json(401, { error: 'Autenticação obrigatória.' })
+  }
+  return null
+}
+
+var requireRoleRoute = (e, role) => {
+  var authErr = requireAuthRoute(e)
+  if (authErr) return authErr
+  var userRole = String(e.auth.get('role') || '')
+  if (role === 'admin') {
+    // role 'servico' é um perfil de serviço dedicado (automação) — tem os
+    // poderes administrativos operacionais, mas continua sendo um usuário normal.
+    if (userRole !== 'admin' && userRole !== 'servico') {
+      return e.json(403, { error: 'Somente administradores podem executar esta operação.' })
+    }
+  } else if (role === 'servico') {
+    if (userRole !== 'servico' && userRole !== 'admin') {
+      return e.json(403, { error: 'Perfil insuficiente para esta operação.' })
+    }
+  }
+  return null
+}
+
+var getClientIp = (e) => {
+  try {
+    var h = e.request.header
+    var fwd = h.get('X-Forwarded-For')
+    if (fwd) {
+      var parts = String(fwd).split(',')
+      var first = String(parts[0] || '').trim()
+      if (first) return first
+    }
+    var real = h.get('X-Real-IP')
+    if (real) return String(real).trim()
+    return String(e.request.remoteAddr() || '').trim()
+  } catch (_) {
+    return ''
+  }
+}
+
+var getUserAgent = (e) => {
+  try {
+    return String(e.request.header.get('User-Agent') || '')
+      .trim()
+      .slice(0, 300)
+  } catch (_) {
+    return ''
+  }
+}
+
+// Grava em audit_logs com ip + user_agent. Nunca lança: falha de auditoria
+// não pode bloquear a operação principal.
+var auditComOrigem = (app, action, authRecord, details, e) => {
+  try {
+    var logsCol = app.findCollectionByNameOrId('audit_logs')
+    var record = new Record(logsCol)
+    record.set('action', action)
+    if (authRecord) {
+      try {
+        record.set('user_id', authRecord.get('id'))
+        record.set('user_email', authRecord.get('email') || '')
+        record.set('user_name', authRecord.get('name') || '')
+      } catch (_) {}
+    }
+    record.set('details', details || '')
+    try {
+      record.set('ip', getClientIp(e))
+    } catch (_) {}
+    try {
+      record.set('user_agent', getUserAgent(e))
+    } catch (_) {}
+    app.save(record)
+    return true
+  } catch (errAudit) {
+    console.warn('[consolidar_guards] auditoria falhou:', errAudit)
+    return false
+  }
+}
+
+// Guarda das rotas de consolidar. Retorna a resposta de erro (verdadeira)
+// quando bloqueia, ou null quando libera. Grava audit com IP + user-agent
+// em TODA chamada — aceita ou recusada.
+var consolidarGuard = (e, modo) => {
+  // modo: 'admin' (consolidar/step) ou 'leitura' (status).
+  var guardErr = modo === 'admin' ? requireRoleRoute(e, 'admin') : requireAuthRoute(e)
+  if (guardErr) {
+    try {
+      auditComOrigem(
+        $app,
+        'consolidar_' + modo + '_negado',
+        e.auth,
+        'consolidar/' + modo + ' sem permissão (401/403)',
+        e,
+      )
+    } catch (_) {}
+    return guardErr
+  }
+  try {
+    auditComOrigem($app, 'consolidar_' + modo, e.auth, 'consolidar/' + modo + ' autorizado', e)
+  } catch (_) {}
+  return null
+}
 
 // Tenta capturar o lock (CAS atômico na linha de status id=1).
 // Retorna { ok: true } ou { ok: false, status: <status atual> }.
@@ -59,40 +167,4 @@ var consolidarLockRelease = (statusFinal) => {
     )
     .bind({ st: statusFinal || 'completed', now: new Date().toISOString() })
     .execute()
-}
-
-// Guardas das 3 rotas de consolidar. Retornam a resposta de erro (verdadeira)
-// quando bloqueiam, ou null quando liberam. Grava audit com IP + user-agent
-// (auditComOrigem, route_guards.js) em TODA chamada — aceita ou recusada.
-var __consolidarGuard = (e, modo) => {
-  // modo: 'admin' (consolidar/step) ou 'leitura' (status).
-  // Goja: cada arquivo de hook tem escopo próprio — os guardas chegam via
-  // globalThis (publicados no fim de route_guards.js), nunca como globais implícitos.
-  var __rg = globalThis.__ROUTE_GUARDS__ || {}
-  var guardErr = modo === 'admin' ? __rg.requireRoleRoute(e, 'admin') : __rg.requireAuthRoute(e)
-  if (guardErr) {
-    try {
-      __rg.auditComOrigem(
-        $app,
-        'consolidar_' + modo + '_negado',
-        e.auth,
-        'consolidar/' + modo + ' sem permissão (401/403)',
-        e,
-      )
-    } catch (_) {}
-    return guardErr
-  }
-  try {
-    __rg.auditComOrigem($app, 'consolidar_' + modo, e.auth, 'consolidar/' + modo + ' autorizado', e)
-  } catch (_) {}
-  return null
-}
-
-// 0.0.511/0512 — publica no globalThis: os consumidores (consolidar_vendas.js)
-// vivem em OUTRO escopo de arquivo e leem via globalThis.__CONSOLIDAR__ —
-// o acesso por nome direto lança "__consolidarGuard is not defined" no Goja.
-globalThis.__CONSOLIDAR__ = {
-  consolidarLockTryAcquire: consolidarLockTryAcquire,
-  consolidarLockRelease: consolidarLockRelease,
-  consolidarGuard: __consolidarGuard,
 }

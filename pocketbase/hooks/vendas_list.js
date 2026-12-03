@@ -24,14 +24,19 @@
 //     deploy[]                (string[])
 //     tipoCliente[]           (string[])//
 // Retorna: { items, page, perPage, totalItems, totalPages }
+//
+// GUARDA INLINE (globalThis não cruza arquivos neste runtime) — copiada de
+// route_guards.js para DENTRO deste arquivo (0.0.514). 401 sem token.
+var requireAuthRoute = (e) => {
+  if (!e.auth) {
+    return e.json(401, { error: 'Autenticação obrigatória.' })
+  }
+  return null
+}
+
 var __vendasListHandler = (e) => {
-  // Guarda de segurança (0.0.509): 401 sem token — rota de leitura de dados reais.
-  // Goja: escopo de arquivo não cruza — a guarda chega via globalThis (route_guards.js).
-  const __guardRoute = (globalThis.__ROUTE_GUARDS__ || {}).requireAuthRoute
-  // 0.0.513 — FAIL-CLOSED: guarda ausente = 503, nunca processar sem autenticar.
-  if (typeof __guardRoute !== 'function')
-    throw new ApiError(503, 'Serviço temporariamente indisponível')
-  const guardErr = __guardRoute(e)
+  // GUARDA INLINE (globalThis não cruza arquivos neste runtime): 401 sem token.
+  const guardErr = requireAuthRoute(e)
   if (guardErr) return guardErr
 
   const startTime = Date.now()
