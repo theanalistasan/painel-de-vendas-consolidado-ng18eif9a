@@ -442,7 +442,30 @@ var __consolidarHandler = (e) => {
     // UPDATE ... WHERE status <> 'in_progress' só vence para UM deles.
     // 'force' NÃO existe mais: enquanto status = 'in_progress', o início é
     // sempre recusado — o progresso é retomado pelo /step, nunca reiniciado.
-    if (statusRecord.status === 'in_progress') {
+    // STALE LOCK (incidente 03/12): uma rodada que morre na FINALIZAÇÃO deixa
+    // status 'in_progress' com lote_atual = total_lotes e staging vazio. Sem
+    // válvula, todo POST seguinte responde 409 para sempre (o /step falha com
+    // "Nenhum registro em staging" e nunca libera o lock). Se ninguém tocou o
+    // status por mais de STALE_MS, o lock é considerado abandonado e o POST
+    // assume o controle, recomeçando do lote 0.
+    const STALE_MS = 10 * 60 * 1000
+    const ultimoToque =
+      Date.parse(String(statusRecord.updated_at || statusRecord.started_at || '')) || 0
+    const lockAbandonado =
+      statusRecord.status === 'in_progress' && Date.now() - ultimoToque > STALE_MS
+    if (lockAbandonado) {
+      console.warn(
+        '[consolidar_iniciar] lock abandonado há ' +
+          Math.round((Date.now() - ultimoToque) / 1000) +
+          's (último lote ' +
+          statusRecord.lote_atual +
+          '/' +
+          statusRecord.total_lotes +
+          ') — assumindo novo início',
+      )
+    }
+
+    if (statusRecord.status === 'in_progress' && !lockAbandonado) {
       return e.json(409, {
         success: false,
         started: false,
@@ -470,9 +493,12 @@ var __consolidarHandler = (e) => {
       .db()
       .newQuery(
         "UPDATE vendas_consolidacao_status SET status = 'in_progress', etapa = 'iniciando', updated_at = {:now} " +
-          "WHERE id = 1 AND COALESCE(status, '') <> 'in_progress'",
+          "WHERE id = 1 AND (COALESCE(status, '') <> 'in_progress' OR COALESCE(updated_at, '') < {:staleCut})",
       )
-      .bind({ now: nowIso })
+      .bind({
+        now: nowIso,
+        staleCut: new Date(Date.now() - 10 * 60 * 1000).toISOString(),
+      })
       .execute()
     const casRows = arrayOf(new DynamicModel({ c: '' }))
     $app.db().newQuery('SELECT changes() AS c').all(casRows)
