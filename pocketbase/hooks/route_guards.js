@@ -160,6 +160,10 @@ globalThis.checkWriteRateLimit = checkWriteRateLimit
 globalThis.requireAuthRoute = requireAuthRoute
 globalThis.requireRoleRoute = requireRoleRoute
 globalThis.auditComOrigem = auditComOrigem
+console.log(
+  '[boot-guards] requireAuthRoute visível=SIM (inline) ' +
+    (typeof requireAuthRoute === 'function' ? '(fn ok)' : '(NÃO fn)'),
+)
 
 // 0.0.511/0512 — OBJETO COMPARTILHADO: consumidores leem
 // globalThis.__ROUTE_GUARDS__.requireAuthRoute etc. (o acesso por membro

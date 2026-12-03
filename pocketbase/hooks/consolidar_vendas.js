@@ -27,156 +27,157 @@
 //     estado 'completed' (dois POSTs simultâneos não resetam mais). Audit com
 //     IP + user-agent em toda chamada (auditComOrigem).
 
-// GUARDA INLINE (globalThis não cruza arquivos neste runtime) — copiadas de
-// route_guards.js / consolidar_guards.js para DENTRO deste arquivo (0.0.514).
-// Retornam a resposta de erro (verdadeira) quando bloqueiam, ou null quando liberam.
-var requireAuthRoute = (e) => {
-  if (!e.auth) {
-    return e.json(401, { error: 'Autenticação obrigatória.' })
-  }
-  return null
-}
-
-var requireRoleRoute = (e, role) => {
-  var authErr = requireAuthRoute(e)
-  if (authErr) return authErr
-  var userRole = String(e.auth.get('role') || '')
-  if (role === 'admin') {
-    // role 'servico' é um perfil de serviço dedicado (automação) — tem os
-    // poderes administrativos operacionais, mas continua sendo um usuário normal.
-    if (userRole !== 'admin' && userRole !== 'servico') {
-      return e.json(403, { error: 'Somente administradores podem executar esta operação.' })
+// GUARDA INLINE (0.0.515): no JSVM do PocketBase o escopo de arquivo NÃO cruza
+// callbacks — CADA handler define seus próprios helpers de guarda dentro do
+// próprio corpo (requireAuthRoute/requireRoleRoute/getClientIp/getUserAgent/
+// auditComOrigem/consolidarGuard, e nos handlers que usam, consolidarLockRelease
+// e deleteEmBlocos). Nenhuma declaração top-level é referenciada em callback.
+var __consolidarHandler = (e) => {
+  // 0.0.510: guarda admin/serviço + audit com IP/UA — GUARDA INLINE (0.0.515).
+  const requireAuthRoute = (e) => {
+    if (!e.auth) {
+      return e.json(401, { error: 'Autenticação obrigatória.' })
     }
-  } else if (role === 'servico') {
-    if (userRole !== 'servico' && userRole !== 'admin') {
-      return e.json(403, { error: 'Perfil insuficiente para esta operação.' })
+    return null
+  }
+
+  const requireRoleRoute = (e, role) => {
+    const authErr = requireAuthRoute(e)
+    if (authErr) return authErr
+    const userRole = String(e.auth.get('role') || '')
+    if (role === 'admin') {
+      // role 'servico' é um perfil de serviço dedicado (automação) — tem os
+      // poderes administrativos operacionais, mas continua sendo um usuário normal.
+      if (userRole !== 'admin' && userRole !== 'servico') {
+        return e.json(403, { error: 'Somente administradores podem executar esta operação.' })
+      }
+    } else if (role === 'servico') {
+      if (userRole !== 'servico' && userRole !== 'admin') {
+        return e.json(403, { error: 'Perfil insuficiente para esta operação.' })
+      }
+    }
+    return null
+  }
+
+  const getClientIp = (e) => {
+    try {
+      const h = e.request.header
+      const fwd = h.get('X-Forwarded-For')
+      if (fwd) {
+        const parts = String(fwd).split(',')
+        const first = String(parts[0] || '').trim()
+        if (first) return first
+      }
+      const real = h.get('X-Real-IP')
+      if (real) return String(real).trim()
+      return String(e.request.remoteAddr() || '').trim()
+    } catch (_) {
+      return ''
     }
   }
-  return null
-}
 
-var getClientIp = (e) => {
-  try {
-    var h = e.request.header
-    var fwd = h.get('X-Forwarded-For')
-    if (fwd) {
-      var parts = String(fwd).split(',')
-      var first = String(parts[0] || '').trim()
-      if (first) return first
+  const getUserAgent = (e) => {
+    try {
+      return String(e.request.header.get('User-Agent') || '')
+        .trim()
+        .slice(0, 300)
+    } catch (_) {
+      return ''
     }
-    var real = h.get('X-Real-IP')
-    if (real) return String(real).trim()
-    return String(e.request.remoteAddr() || '').trim()
-  } catch (_) {
-    return ''
   }
-}
 
-var getUserAgent = (e) => {
-  try {
-    return String(e.request.header.get('User-Agent') || '')
-      .trim()
-      .slice(0, 300)
-  } catch (_) {
-    return ''
-  }
-}
-
-// Grava em audit_logs com ip + user_agent. Nunca lança: falha de auditoria
-// não pode bloquear a operação principal.
-var auditComOrigem = (app, action, authRecord, details, e) => {
-  try {
-    var logsCol = app.findCollectionByNameOrId('audit_logs')
-    var record = new Record(logsCol)
-    record.set('action', action)
-    if (authRecord) {
+  // Grava em audit_logs com ip + user_agent. Nunca lança: falha de auditoria
+  // não pode bloquear a operação principal.
+  const auditComOrigem = (app, action, authRecord, details, evt) => {
+    try {
+      const logsCol = app.findCollectionByNameOrId('audit_logs')
+      const record = new Record(logsCol)
+      record.set('action', action)
+      if (authRecord) {
+        try {
+          record.set('user_id', authRecord.get('id'))
+          record.set('user_email', authRecord.get('email') || '')
+          record.set('user_name', authRecord.get('name') || '')
+        } catch (_) {}
+      }
+      record.set('details', details || '')
       try {
-        record.set('user_id', authRecord.get('id'))
-        record.set('user_email', authRecord.get('email') || '')
-        record.set('user_name', authRecord.get('name') || '')
+        record.set('ip', getClientIp(evt))
       } catch (_) {}
+      try {
+        record.set('user_agent', getUserAgent(evt))
+      } catch (_) {}
+      app.save(record)
+      return true
+    } catch (errAudit) {
+      console.warn('[consolidar_vendas] auditoria falhou:', errAudit)
+      return false
     }
-    record.set('details', details || '')
-    try {
-      record.set('ip', getClientIp(e))
-    } catch (_) {}
-    try {
-      record.set('user_agent', getUserAgent(e))
-    } catch (_) {}
-    app.save(record)
-    return true
-  } catch (errAudit) {
-    console.warn('[consolidar_vendas] auditoria falhou:', errAudit)
-    return false
   }
-}
 
-// Guarda das rotas de consolidar. modo: 'admin' (consolidar/step) ou 'leitura' (status).
-var consolidarGuard = (e, modo) => {
-  var guardErr = modo === 'admin' ? requireRoleRoute(e, 'admin') : requireAuthRoute(e)
-  if (guardErr) {
+  // Guarda das rotas de consolidar. modo: 'admin' (consolidar/step) ou 'leitura' (status).
+  const consolidarGuard = (e, modo) => {
+    const guardErr = modo === 'admin' ? requireRoleRoute(e, 'admin') : requireAuthRoute(e)
+    if (guardErr) {
+      try {
+        auditComOrigem(
+          $app,
+          'consolidar_' + modo + '_negado',
+          e.auth,
+          'consolidar/' + modo + ' sem permissão (401/403)',
+          e,
+        )
+      } catch (_) {}
+      return guardErr
+    }
     try {
-      auditComOrigem(
-        $app,
-        'consolidar_' + modo + '_negado',
-        e.auth,
-        'consolidar/' + modo + ' sem permissão (401/403)',
-        e,
-      )
+      auditComOrigem($app, 'consolidar_' + modo, e.auth, 'consolidar/' + modo + ' autorizado', e)
     } catch (_) {}
-    return guardErr
+    return null
   }
-  try {
-    auditComOrigem($app, 'consolidar_' + modo, e.auth, 'consolidar/' + modo + ' autorizado', e)
-  } catch (_) {}
-  return null
-}
 
-// Libera o lock ao final da consolidação (sucesso ou falha). Idempotente.
-var consolidarLockRelease = (statusFinal) => {
-  $app
-    .db()
-    .newQuery(
-      'UPDATE vendas_consolidacao_status SET status = {:st}, updated_at = {:now} ' +
-        "WHERE id = 1 AND status = 'in_progress'",
-    )
-    .bind({ st: statusFinal || 'completed', now: new Date().toISOString() })
-    .execute()
-}
-
-// PERF (incidente 03/12): DELETE de tabela inteira em UMA instrução segurava
-// o lock de escrita por segundos (vendas com centenas de milhares de linhas).
-// Em blocos de rowid + commit por bloco, o lock fica sempre curto e o painel
-// segue respondendo. Verificação de término com LIMIT 1 (barato), nunca
-// COUNT(*) (varre a tabela inteira a cada iteração).
-// VIVE NO ESCOPO DE ARQUIVO: os handlers iniciar e step usam a MESMA função
-// ("deleteEmBlocos is not defined" medido em produção quando o iniciar não a via).
-var deleteEmBlocos = (tabela) => {
-  const CHUNK = 20000
-  const existe = arrayOf(new DynamicModel({ r: '' }))
-  for (;;) {
+  // Libera o lock ao final da consolidação (sucesso ou falha). Idempotente.
+  const consolidarLockRelease = (statusFinal) => {
     $app
       .db()
       .newQuery(
-        'DELETE FROM ' +
-          tabela +
-          ' WHERE rowid IN (SELECT rowid FROM ' +
-          tabela +
-          ' LIMIT {:lim});',
+        'UPDATE vendas_consolidacao_status SET status = {:st}, updated_at = {:now} ' +
+          "WHERE id = 1 AND status = 'in_progress'",
       )
-      .bind({ lim: CHUNK })
+      .bind({ st: statusFinal || 'completed', now: new Date().toISOString() })
       .execute()
-    existe.length = 0
-    $app
-      .db()
-      .newQuery('SELECT rowid AS r FROM ' + tabela + ' LIMIT 1')
-      .all(existe)
-    if (existe.length === 0) break
   }
-}
 
-var __consolidarHandler = (e) => {
-  // 0.0.510: guarda admin/serviço + audit com IP/UA — GUARDA INLINE (0.0.514).
+  // PERF (incidente 03/12): DELETE de tabela inteira em UMA instrução segurava
+  // o lock de escrita por segundos (vendas com centenas de milhares de linhas).
+  // Em blocos de rowid + commit por bloco, o lock fica sempre curto e o painel
+  // segue respondendo. Verificação de término com LIMIT 1 (barato), nunca
+  // COUNT(*) (varre a tabela inteira a cada iteração).
+  // GUARDA INLINE (0.0.515): vive DENTRO do corpo deste handler.
+  const deleteEmBlocos = (tabela) => {
+    const CHUNK = 20000
+    const existe = arrayOf(new DynamicModel({ r: '' }))
+    for (;;) {
+      $app
+        .db()
+        .newQuery(
+          'DELETE FROM ' +
+            tabela +
+            ' WHERE rowid IN (SELECT rowid FROM ' +
+            tabela +
+            ' LIMIT {:lim});',
+        )
+        .bind({ lim: CHUNK })
+        .execute()
+      existe.length = 0
+      $app
+        .db()
+        .newQuery('SELECT rowid AS r FROM ' + tabela + ' LIMIT 1')
+        .all(existe)
+      if (existe.length === 0) break
+    }
+  }
+
   const __guardErrIniciar = consolidarGuard(e, 'admin')
   if (__guardErrIniciar) return __guardErrIniciar
 
@@ -606,8 +607,104 @@ var __consolidarHandler = (e) => {
 
 var __consolidarStatusHandler = (e) => {
   // 0.0.510: rota de LEITURA — exige apenas token (401 sem ele).
-  // GUARDA INLINE (globalThis não cruza arquivos neste runtime): consolidarGuard
-  // vive no escopo deste arquivo (0.0.514).
+  // GUARDA INLINE (0.0.515): helpers vivem DENTRO do corpo deste handler.
+  const requireAuthRoute = (e) => {
+    if (!e.auth) {
+      return e.json(401, { error: 'Autenticação obrigatória.' })
+    }
+    return null
+  }
+
+  const requireRoleRoute = (e, role) => {
+    const authErr = requireAuthRoute(e)
+    if (authErr) return authErr
+    const userRole = String(e.auth.get('role') || '')
+    if (role === 'admin') {
+      if (userRole !== 'admin' && userRole !== 'servico') {
+        return e.json(403, { error: 'Somente administradores podem executar esta operação.' })
+      }
+    } else if (role === 'servico') {
+      if (userRole !== 'servico' && userRole !== 'admin') {
+        return e.json(403, { error: 'Perfil insuficiente para esta operação.' })
+      }
+    }
+    return null
+  }
+
+  const getClientIp = (e) => {
+    try {
+      const h = e.request.header
+      const fwd = h.get('X-Forwarded-For')
+      if (fwd) {
+        const parts = String(fwd).split(',')
+        const first = String(parts[0] || '').trim()
+        if (first) return first
+      }
+      const real = h.get('X-Real-IP')
+      if (real) return String(real).trim()
+      return String(e.request.remoteAddr() || '').trim()
+    } catch (_) {
+      return ''
+    }
+  }
+
+  const getUserAgent = (e) => {
+    try {
+      return String(e.request.header.get('User-Agent') || '')
+        .trim()
+        .slice(0, 300)
+    } catch (_) {
+      return ''
+    }
+  }
+
+  const auditComOrigem = (app, action, authRecord, details, evt) => {
+    try {
+      const logsCol = app.findCollectionByNameOrId('audit_logs')
+      const record = new Record(logsCol)
+      record.set('action', action)
+      if (authRecord) {
+        try {
+          record.set('user_id', authRecord.get('id'))
+          record.set('user_email', authRecord.get('email') || '')
+          record.set('user_name', authRecord.get('name') || '')
+        } catch (_) {}
+      }
+      record.set('details', details || '')
+      try {
+        record.set('ip', getClientIp(evt))
+      } catch (_) {}
+      try {
+        record.set('user_agent', getUserAgent(evt))
+      } catch (_) {}
+      app.save(record)
+      return true
+    } catch (errAudit) {
+      console.warn('[consolidar_vendas] auditoria falhou:', errAudit)
+      return false
+    }
+  }
+
+  const consolidarGuard = (e, modo) => {
+    const guardErr = modo === 'admin' ? requireRoleRoute(e, 'admin') : requireAuthRoute(e)
+    if (guardErr) {
+      try {
+        auditComOrigem(
+          $app,
+          'consolidar_' + modo + '_negado',
+          e.auth,
+          'consolidar/' + modo + ' sem permissão (401/403)',
+          e,
+        )
+      } catch (_) {}
+      return guardErr
+    }
+    try {
+      auditComOrigem($app, 'consolidar_' + modo, e.auth, 'consolidar/' + modo + ' autorizado', e)
+    } catch (_) {}
+    return null
+  }
+
   const __guardErrStatus = consolidarGuard(e, 'leitura')
   if (__guardErrStatus) return __guardErrStatus
 
@@ -733,8 +830,117 @@ var __consolidarStatusHandler = (e) => {
 // e responde em menos de 3 a 5 segundos, sem risco de timeout.
 var __consolidarStepHandler = (e) => {
   // 0.0.510: guarda admin/serviço + audit com IP/UA.
-  // GUARDA INLINE (globalThis não cruza arquivos neste runtime): consolidarGuard
-  // vive no escopo deste arquivo (0.0.514).
+  // GUARDA INLINE (0.0.515): helpers vivem DENTRO do corpo deste handler
+  // (deleteEmBlocos já tem cópia local mais abaixo neste mesmo corpo).
+  const requireAuthRoute = (e) => {
+    if (!e.auth) {
+      return e.json(401, { error: 'Autenticação obrigatória.' })
+    }
+    return null
+  }
+
+  const requireRoleRoute = (e, role) => {
+    const authErr = requireAuthRoute(e)
+    if (authErr) return authErr
+    const userRole = String(e.auth.get('role') || '')
+    if (role === 'admin') {
+      if (userRole !== 'admin' && userRole !== 'servico') {
+        return e.json(403, { error: 'Somente administradores podem executar esta operação.' })
+      }
+    } else if (role === 'servico') {
+      if (userRole !== 'servico' && userRole !== 'admin') {
+        return e.json(403, { error: 'Perfil insuficiente para esta operação.' })
+      }
+    }
+    return null
+  }
+
+  const getClientIp = (e) => {
+    try {
+      const h = e.request.header
+      const fwd = h.get('X-Forwarded-For')
+      if (fwd) {
+        const parts = String(fwd).split(',')
+        const first = String(parts[0] || '').trim()
+        if (first) return first
+      }
+      const real = h.get('X-Real-IP')
+      if (real) return String(real).trim()
+      return String(e.request.remoteAddr() || '').trim()
+    } catch (_) {
+      return ''
+    }
+  }
+
+  const getUserAgent = (e) => {
+    try {
+      return String(e.request.header.get('User-Agent') || '')
+        .trim()
+        .slice(0, 300)
+    } catch (_) {
+      return ''
+    }
+  }
+
+  const auditComOrigem = (app, action, authRecord, details, evt) => {
+    try {
+      const logsCol = app.findCollectionByNameOrId('audit_logs')
+      const record = new Record(logsCol)
+      record.set('action', action)
+      if (authRecord) {
+        try {
+          record.set('user_id', authRecord.get('id'))
+          record.set('user_email', authRecord.get('email') || '')
+          record.set('user_name', authRecord.get('name') || '')
+        } catch (_) {}
+      }
+      record.set('details', details || '')
+      try {
+        record.set('ip', getClientIp(evt))
+      } catch (_) {}
+      try {
+        record.set('user_agent', getUserAgent(evt))
+      } catch (_) {}
+      app.save(record)
+      return true
+    } catch (errAudit) {
+      console.warn('[consolidar_vendas] auditoria falhou:', errAudit)
+      return false
+    }
+  }
+
+  const consolidarGuard = (e, modo) => {
+    const guardErr = modo === 'admin' ? requireRoleRoute(e, 'admin') : requireAuthRoute(e)
+    if (guardErr) {
+      try {
+        auditComOrigem(
+          $app,
+          'consolidar_' + modo + '_negado',
+          e.auth,
+          'consolidar/' + modo + ' sem permissão (401/403)',
+          e,
+        )
+      } catch (_) {}
+      return guardErr
+    }
+    try {
+      auditComOrigem($app, 'consolidar_' + modo, e.auth, 'consolidar/' + modo + ' autorizado', e)
+    } catch (_) {}
+    return null
+  }
+
+  // Libera o lock ao final da consolidação (sucesso ou falha). Idempotente.
+  const consolidarLockRelease = (statusFinal) => {
+    $app
+      .db()
+      .newQuery(
+        'UPDATE vendas_consolidacao_status SET status = {:st}, updated_at = {:now} ' +
+          "WHERE id = 1 AND status = 'in_progress'",
+      )
+      .bind({ st: statusFinal || 'completed', now: new Date().toISOString() })
+      .execute()
+  }
+
   const __guardErrStep = consolidarGuard(e, 'admin')
   if (__guardErrStep) return __guardErrStep
 
@@ -1730,9 +1936,8 @@ var __consolidarStepHandler = (e) => {
   }
 }
 
-// 0.0.512 — publica os 3 handlers no globalThis (a validação in-process
-// zz_validar_0512.js chama os handlers REAIS, nunca HTTP, e o Goja não cruza
-// escopo de arquivo: sem isto, o validador lançaria "is not defined").
+// 0.0.515 — publica os 3 handlers no globalThis (validações in-process usam
+// $app e chamam os handlers REAIS, nunca HTTP).
 globalThis.__consolidarHandler = __consolidarHandler
 globalThis.__consolidarStatusHandler = __consolidarStatusHandler
 globalThis.__consolidarStepHandler = __consolidarStepHandler
@@ -1755,8 +1960,104 @@ routerAdd('POST', '/backend/v1/vendas/consolidar/step', __consolidarStepHandler)
 // - step='list_anos': descobre anos presentes na tabela vendas
 routerAdd('POST', '/backend/v1/vendas/reconstruir-resumos', (e) => {
   // 0.0.513 — guarda admin/serviço obrigatória (rota de escrita).
-  // GUARDA INLINE (globalThis não cruza arquivos neste runtime): consolidarGuard
-  // vive no escopo deste arquivo (0.0.514).
+  // GUARDA INLINE (0.0.515): helpers vivem DENTRO do corpo deste callback.
+  const requireAuthRoute = (e) => {
+    if (!e.auth) {
+      return e.json(401, { error: 'Autenticação obrigatória.' })
+    }
+    return null
+  }
+
+  const requireRoleRoute = (e, role) => {
+    const authErr = requireAuthRoute(e)
+    if (authErr) return authErr
+    const userRole = String(e.auth.get('role') || '')
+    if (role === 'admin') {
+      if (userRole !== 'admin' && userRole !== 'servico') {
+        return e.json(403, { error: 'Somente administradores podem executar esta operação.' })
+      }
+    } else if (role === 'servico') {
+      if (userRole !== 'servico' && userRole !== 'admin') {
+        return e.json(403, { error: 'Perfil insuficiente para esta operação.' })
+      }
+    }
+    return null
+  }
+
+  const getClientIp = (e) => {
+    try {
+      const h = e.request.header
+      const fwd = h.get('X-Forwarded-For')
+      if (fwd) {
+        const parts = String(fwd).split(',')
+        const first = String(parts[0] || '').trim()
+        if (first) return first
+      }
+      const real = h.get('X-Real-IP')
+      if (real) return String(real).trim()
+      return String(e.request.remoteAddr() || '').trim()
+    } catch (_) {
+      return ''
+    }
+  }
+
+  const getUserAgent = (e) => {
+    try {
+      return String(e.request.header.get('User-Agent') || '')
+        .trim()
+        .slice(0, 300)
+    } catch (_) {
+      return ''
+    }
+  }
+
+  const auditComOrigem = (app, action, authRecord, details, evt) => {
+    try {
+      const logsCol = app.findCollectionByNameOrId('audit_logs')
+      const record = new Record(logsCol)
+      record.set('action', action)
+      if (authRecord) {
+        try {
+          record.set('user_id', authRecord.get('id'))
+          record.set('user_email', authRecord.get('email') || '')
+          record.set('user_name', authRecord.get('name') || '')
+        } catch (_) {}
+      }
+      record.set('details', details || '')
+      try {
+        record.set('ip', getClientIp(evt))
+      } catch (_) {}
+      try {
+        record.set('user_agent', getUserAgent(evt))
+      } catch (_) {}
+      app.save(record)
+      return true
+    } catch (errAudit) {
+      console.warn('[consolidar_vendas] auditoria falhou:', errAudit)
+      return false
+    }
+  }
+
+  const consolidarGuard = (e, modo) => {
+    const guardErr = modo === 'admin' ? requireRoleRoute(e, 'admin') : requireAuthRoute(e)
+    if (guardErr) {
+      try {
+        auditComOrigem(
+          $app,
+          'consolidar_' + modo + '_negado',
+          e.auth,
+          'consolidar/' + modo + ' sem permissão (401/403)',
+          e,
+        )
+      } catch (_) {}
+      return guardErr
+    }
+    try {
+      auditComOrigem($app, 'consolidar_' + modo, e.auth, 'consolidar/' + modo + ' autorizado', e)
+    } catch (_) {}
+    return null
+  }
+
   const __guardErrRec = consolidarGuard(e, 'admin')
   if (__guardErrRec) return __guardErrRec
 

@@ -14,23 +14,20 @@
 // (vii) REGRA Silvio (0.0.357): em TODAS as séries/gráficos da Visão Canais o
 //     valor é o Valor Total (Bruto) = SUM(total_nf_novo) LINHA A LINHA — nunca
 //     MAX/MIN por NF nem total_linha.
-// GUARDA INLINE (globalThis não cruza arquivos neste runtime) — copiada de
-// route_guards.js para DENTRO deste arquivo (0.0.514). Retorna a resposta 401
-// quando bloqueia, ou null quando libera.
-var requireAuthRoute = (e) => {
-  if (!e.auth) {
-    return e.json(401, { error: 'Autenticação obrigatória.' })
-  }
-  return null
-}
-
-console.log(
-  '[boot-guards] requireAuthRoute visível=' +
-    (typeof requireAuthRoute === 'function' ? 'SIM (inline)' : 'NÃO'),
-)
-
 var __dashboardStatsHandler = (e) => {
-  // GUARDA INLINE (globalThis não cruza arquivos neste runtime): 401 sem token.
+  // GUARDA INLINE (0.0.515): no JSVM do PocketBase o escopo de arquivo NÃO é
+  // visível dentro do callback em runtime (ReferenceError: requireAuthRoute is
+  // not defined) — a guarda vive DENTRO do corpo do handler. 401 sem token.
+  const requireAuthRoute = (e) => {
+    if (!e.auth) {
+      return e.json(401, { error: 'Autenticação obrigatória.' })
+    }
+    return null
+  }
+  console.log(
+    '[boot-guards] requireAuthRoute visível=' +
+      (typeof requireAuthRoute === 'function' ? 'SIM (inline)' : 'NÃO'),
+  )
   const guardErr = requireAuthRoute(e)
   if (guardErr) return guardErr
 

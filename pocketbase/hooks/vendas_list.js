@@ -25,17 +25,16 @@
 //     tipoCliente[]           (string[])//
 // Retorna: { items, page, perPage, totalItems, totalPages }
 //
-// GUARDA INLINE (globalThis não cruza arquivos neste runtime) — copiada de
-// route_guards.js para DENTRO deste arquivo (0.0.514). 401 sem token.
-var requireAuthRoute = (e) => {
-  if (!e.auth) {
-    return e.json(401, { error: 'Autenticação obrigatória.' })
-  }
-  return null
-}
-
 var __vendasListHandler = (e) => {
-  // GUARDA INLINE (globalThis não cruza arquivos neste runtime): 401 sem token.
+  // GUARDA INLINE (0.0.515): no JSVM o escopo de arquivo NÃO é visível dentro
+  // do callback em runtime (ReferenceError: requireAuthRoute is not defined) —
+  // a guarda vive DENTRO do corpo do handler. 401 sem token.
+  const requireAuthRoute = (e) => {
+    if (!e.auth) {
+      return e.json(401, { error: 'Autenticação obrigatória.' })
+    }
+    return null
+  }
   const guardErr = requireAuthRoute(e)
   if (guardErr) return guardErr
 
