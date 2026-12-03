@@ -27,9 +27,8 @@
 var __vendasExportHandler = (e) => {
   // 0.0.512: guarda de leitura (401 sem token) — Goja: escopo de arquivo não
   // cruza, a guarda chega via globalThis (route_guards.js).
-  const __guardErrExport = (globalThis.__ROUTE_GUARDS__ || {}).requireAuthRoute
-    ? (globalThis.__ROUTE_GUARDS__ || {}).requireAuthRoute(e)
-    : null
+  const __guardRouteExport = (globalThis.__ROUTE_GUARDS__ || {}).requireAuthRoute
+  const __guardErrExport = typeof __guardRouteExport === 'function' ? __guardRouteExport(e) : null
   if (__guardErrExport) return __guardErrExport
 
   const startTime = Date.now()
@@ -1078,5 +1077,6 @@ var __vendasExportHandler = (e) => {
   }
 }
 
-routerAdd('POST', '/backend/v1/vendas/export', __vendasExportHandler)
-routerAdd('GET', '/backend/v1/vendas/export', __vendasExportHandler)
+globalThis.__vendasExportHandler = __vendasExportHandler
+routerAdd('POST', '/backend/v1/vendas/export', globalThis.__vendasExportHandler)
+routerAdd('GET', '/backend/v1/vendas/export', globalThis.__vendasExportHandler)

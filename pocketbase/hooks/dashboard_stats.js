@@ -17,7 +17,8 @@
 var __dashboardStatsHandler = (e) => {
   // Guarda de segurança (0.0.509): 401 sem token — rota de leitura de dados reais.
   // Goja: escopo de arquivo não cruza — a guarda chega via globalThis (route_guards.js).
-  const guardErr = (globalThis.__ROUTE_GUARDS__ || {}).requireAuthRoute(e)
+  const __guardRoute = (globalThis.__ROUTE_GUARDS__ || {}).requireAuthRoute
+  const guardErr = typeof __guardRoute === 'function' ? __guardRoute(e) : null
   if (guardErr) return guardErr
 
   const startTime = Date.now()
@@ -2933,6 +2934,5 @@ var __dashboardStatsHandler = (e) => {
 }
 
 globalThis.__dashboardStatsHandler = __dashboardStatsHandler
-
-routerAdd('POST', '/backend/v1/dashboard/stats', __dashboardStatsHandler)
-routerAdd('GET', '/backend/v1/dashboard/stats', __dashboardStatsHandler)
+routerAdd('POST', '/backend/v1/dashboard/stats', globalThis.__dashboardStatsHandler)
+routerAdd('GET', '/backend/v1/dashboard/stats', globalThis.__dashboardStatsHandler)

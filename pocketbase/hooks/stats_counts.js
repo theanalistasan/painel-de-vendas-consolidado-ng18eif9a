@@ -11,7 +11,8 @@
 globalThis.__statsCountsHandler = (e) => {
   // Guarda de segurança (0.0.509): 401 sem token.
   // Goja: escopo de arquivo não cruza — a guarda chega via globalThis (route_guards.js).
-  const guardErr = (globalThis.__ROUTE_GUARDS__ || {}).requireAuthRoute(e)
+  const __guardRoute = (globalThis.__ROUTE_GUARDS__ || {}).requireAuthRoute
+  const guardErr = typeof __guardRoute === 'function' ? __guardRoute(e) : null
   if (guardErr) return guardErr
 
   const names = [

@@ -598,7 +598,7 @@ var __consolidarStatusHandler = (e) => {
       stage: 'status',
     })
   }
-})
+}
 
 // Endpoint de avanço de lote: processa exatamente 1 lote (ou finalização atômica)
 // e responde em menos de 3 a 5 segundos, sem risco de timeout.
