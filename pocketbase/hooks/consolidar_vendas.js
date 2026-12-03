@@ -20,7 +20,10 @@
 //    - POST /backend/v1/vendas/consolidar/step executa um lote por vez (<3-5s cada), impedindo qualquer estouro de timeout HTTP!
 
 routerAdd('POST', '/backend/v1/vendas/consolidar', (e) => {
-  const BATCH_SIZE = 10000
+  // BATCH_SIZE 2000 (era 10000): lote menor mantém cada /step curto o
+  // suficiente para o painel seguir respondendo (<2s) durante a consolidação
+  // (incidente 03/12 02:59 UTC). Nenhuma regra de join/dedupe muda.
+  const BATCH_SIZE = 2000
 
   const toInt = (v) => {
     if (v === undefined || v === null || v === '') return 0
@@ -109,6 +112,11 @@ routerAdd('POST', '/backend/v1/vendas/consolidar', (e) => {
           'CREATE INDEX IF NOT EXISTS idx_vh_routing_keys ON vendas_historico (numero_sap, numero_nfe, codigo_item, codigo_cliente);',
         )
         .execute()
+    } catch (_) {}
+    // PERF (incidente 03/12): a paginação dos lotes usa ORDER BY id + LIMIT/OFFSET
+    // sobre netsales; sem índice em id o SQLite ordenava a subquery inteira a cada lote.
+    try {
+      $app.db().newQuery('CREATE INDEX IF NOT EXISTS idx_netsales_id ON netsales (id);').execute()
     } catch (_) {}
 
     $app
@@ -519,7 +527,10 @@ routerAdd('GET', '/backend/v1/vendas/consolidar/status', (e) => {
 // Endpoint de avanço de lote: processa exatamente 1 lote (ou finalização atômica)
 // e responde em menos de 3 a 5 segundos, sem risco de timeout.
 routerAdd('POST', '/backend/v1/vendas/consolidar/step', (e) => {
-  const BATCH_SIZE = 10000
+  // BATCH_SIZE 2000 (era 10000): cada /step deve terminar rápido para o
+  // dashboard seguir respondendo durante a consolidação (incidente 03/12).
+  const BATCH_SIZE = 2000
+  const stepStartMs = Date.now()
 
   // Helper da janela dinâmica inline.
   // JANELA AMPLIADA PARA 4 ANOS (decisão do Silvio, 2026-11-18 — opção A1):
@@ -681,7 +692,9 @@ routerAdd('POST', '/backend/v1/vendas/consolidar/step', (e) => {
         throw new Error('Nenhum registro encontrado em staging para realizar a substituição.')
       }
 
-      const SWAP_CHUNK_SIZE = 25000
+      // 5000 (era 25000): o swap também é escrita em massa e participou da
+      // saturação de 03/12; blocos menores = lock de escrita mais curto.
+      const SWAP_CHUNK_SIZE = 5000
       const totalSwapSteps = Math.max(1, Math.ceil(stagingCount / SWAP_CHUNK_SIZE))
       // etapa_swap indica quantos blocos já foram copiados
       // Exemplo no campo etapa: swap_bloco_X_de_Y
@@ -986,195 +999,221 @@ routerAdd('POST', '/backend/v1/vendas/consolidar/step', (e) => {
         historicoCol = $app.findCollectionByNameOrId('vendas_historico')
       } catch (_) {}
 
-      for (let i = 0; i < calculatedRows.length; i++) {
-        const row = calculatedRows[i]
-        const dataLanc = (row.data_lancamento || '').toString().trim()
-        const foraDaJanela = isForaDaJanela(dataLanc)
+      // PERF (incidente 03/12 02:59 UTC): antes, cada INSERT/save gravava em
+      // AUTOCOMMIT (1 fsync por linha) — 10 mil transações de 1 linha seguravam
+      // o lock de escrita por dezenas de segundos e o dashboard/stats entrava
+      // em fila (504 de 27-30s). Agora: UMA transação CURTA por lote (commit
+      // único ao fim do lote, já com lote reduzido). Mesmas linhas, mesmos
+      // campos, mesma ordem — nada muda no resultado, só na duração do lock.
+      $app.runInTransaction((txApp) => {
+        for (let i = 0; i < calculatedRows.length; i++) {
+          const row = calculatedRows[i]
+          const dataLanc = (row.data_lancamento || '').toString().trim()
+          const foraDaJanela = isForaDaJanela(dataLanc)
 
-        if (foraDaJanela) {
-          // Roteia para vendas_historico por chave composta
-          const numeroSap = (row.numero_sap || '').toString().trim()
-          const numeroNfe = (row.numero_nfe || '').toString().trim()
-          const codigoItem = (row.codigo_item || '').toString().trim()
-          const codigoCliente = (row.codigo_cliente || '').toString().trim()
+          if (foraDaJanela) {
+            // Roteia para vendas_historico por chave composta
+            const numeroSap = (row.numero_sap || '').toString().trim()
+            const numeroNfe = (row.numero_nfe || '').toString().trim()
+            const codigoItem = (row.codigo_item || '').toString().trim()
+            const codigoCliente = (row.codigo_cliente || '').toString().trim()
 
-          const filter =
-            "numero_sap = '" +
-            numeroSap +
-            "' && numero_nfe = '" +
-            numeroNfe +
-            "' && codigo_item = '" +
-            codigoItem +
-            "' && codigo_cliente = '" +
-            codigoCliente +
-            "'"
-          let found = []
-          try {
-            found = $app.findRecordsByFilter('vendas_historico', filter, '', 1, 0) || []
-          } catch (fErr) {
-            found = []
-          }
+            const filter =
+              "numero_sap = '" +
+              numeroSap +
+              "' && numero_nfe = '" +
+              numeroNfe +
+              "' && codigo_item = '" +
+              codigoItem +
+              "' && codigo_cliente = '" +
+              codigoCliente +
+              "'"
+            let found = []
+            try {
+              found = $app.findRecordsByFilter('vendas_historico', filter, '', 1, 0) || []
+            } catch (fErr) {
+              found = []
+            }
 
-          let record
-          if (found && found.length > 0) {
-            record = found[0]
-          } else {
-            record = new Record(historicoCol)
-          }
+            let record
+            if (found && found.length > 0) {
+              record = found[0]
+            } else {
+              record = new Record(historicoCol)
+            }
 
-          record.set('tipo_documento', (row.tipo_documento || '').toString().trim())
-          record.set('nf_entrega_futura', (row.nf_entrega_futura || '').toString().trim())
-          record.set('numero_sap', numeroSap)
-          record.set('numero_nfe', numeroNfe)
-          record.set('data_lancamento', dataLanc)
-          record.set('ultima_data_vencimento', (row.ultima_data_vencimento || '').toString().trim())
-          record.set('docto_origem_destino', (row.docto_origem_destino || '').toString().trim())
-          record.set('data_origem_destino', (row.data_origem_destino || '').toString().trim())
-          record.set('condicao_pagamento', (row.condicao_pagamento || '').toString().trim())
-          record.set('codigo_cliente', codigoCliente)
-          record.set('nome_cliente', (row.nome_cliente || '').toString().trim())
-          record.set('numero_linha', toNum(row.numero_linha))
-          record.set('codigo_item', codigoItem)
-          record.set('descricao_item', (row.descricao_item || '').toString().trim())
-          record.set('quantidade', toNum(row.quantidade))
-          record.set('qty_kg_lt', toNum(row.qty_kg_lt))
-          record.set('preco_item', toNum(row.preco_item))
-          record.set('desconto_linha', toNum(row.desconto_linha))
-          record.set('icms', toNum(row.icms))
-          record.set('pis', toNum(row.pis))
-          record.set('cofins', toNum(row.cofins))
-          record.set('ipi', toNum(row.ipi))
-          record.set('icms_partilha', toNum(row.icms_partilha))
-          record.set('total_linha', toNum(row.total_linha))
-          record.set('utilizacao', (row.utilizacao || '').toString().trim())
-          record.set('nome_vendedor', (row.nome_vendedor || '').toString().trim())
-          record.set('custo_item', toNum(row.custo_item))
-          record.set('nome_filial', (row.nome_filial || '').toString().trim())
-          record.set('conta', (row.conta || '').toString().trim())
-          record.set('estado', (row.estado || '').toString().trim())
-          record.set('cidade', (row.cidade || '').toString().trim())
-          record.set('grupo_cliente', (row.grupo_cliente || '').toString().trim())
-          record.set('mercado', (row.mercado || '').toString().trim())
-          record.set('usuario_emissor_pedido', (row.usuario_emissor_pedido || '').toString().trim())
-          record.set('itms_grp_nam', (row.itms_grp_nam || '').toString().trim())
-          record.set(
-            'numero_documento_netsales',
-            (row.numero_documento_netsales || '').toString().trim(),
-          )
-          record.set('serial_equipamento', (row.serial_equipamento || '').toString().trim())
-          record.set('preco_unitario', toNum(row.preco_unitario))
-          record.set('total_nf_sem_frete', toNum(row.total_nf_sem_frete))
-          record.set('total_nf_novo', toNum(row.total_nf_novo))
-          record.set('valor_liquido', toNum(row.valor_liquido))
-          record.set('custo_total', toNum(row.custo_total))
-          record.set('classificacao', (row.classificacao || '').toString().trim())
-          record.set('vendedor_revenda', (row.vendedor_revenda || '').toString().trim())
-          record.set('grupo_item', (row.grupo_item || '').toString().trim())
-          record.set('vendedor_cliente', (row.vendedor_cliente || '').toString().trim())
-          record.set('origem', 'Consolidado')
-          record.set('data_carga', nowIso)
-          // Preserva proveniência do cálculo de consolidação
-          record.set('tem_netsales', toInt(row.tem_netsales) === 1)
-          record.set('status_cadastro', (row.status_cadastro || '').toString().trim())
-          record.set('tipo_pn', (row.tipo_pn || '').toString().trim())
-          record.set('tipo_cliente', (row.tipo_cliente || '').toString().trim())
-
-          $app.save(record)
-        } else {
-          // Dentro da janela dinâmica -> grava no staging de vendas para fluxo normal
-          $app
-            .db()
-            .newQuery(
-              'INSERT INTO vendas_staging (' +
-                '  id, tipo_documento, nf_entrega_futura, numero_sap, numero_nfe, ' +
-                '  data_lancamento, ultima_data_vencimento, docto_origem_destino, ' +
-                '  data_origem_destino, condicao_pagamento, codigo_cliente, ' +
-                '  nome_cliente, numero_linha, codigo_item, descricao_item, ' +
-                '  quantidade, qty_kg_lt, preco_item, desconto_linha, icms, pis, ' +
-                '  cofins, ipi, icms_partilha, total_linha, utilizacao, ' +
-                '  nome_vendedor, custo_item, nome_filial, conta, estado, cidade, ' +
-                '  grupo_cliente, mercado, usuario_emissor_pedido, itms_grp_nam, ' +
-                '  numero_documento_netsales, serial_equipamento, preco_unitario, total_nf_sem_frete, ' +
-                '  total_nf_novo, valor_liquido, custo_total, classificacao, ' +
-                '  vendedor_revenda, grupo_item, vendedor_cliente, origem, ' +
-                '  tem_netsales, ' +
-                '  status_cadastro, tipo_pn, tipo_cliente, ' +
-                '  data_carga, created, updated' +
-                ') VALUES (' +
-                '  {:id}, {:tipo_documento}, {:nf_entrega_futura}, {:numero_sap}, {:numero_nfe}, ' +
-                '  {:data_lancamento}, {:ultima_data_vencimento}, {:docto_origem_destino}, ' +
-                '  {:data_origem_destino}, {:condicao_pagamento}, {:codigo_cliente}, ' +
-                '  {:nome_cliente}, {:numero_linha}, {:codigo_item}, {:descricao_item}, ' +
-                '  {:quantidade}, {:qty_kg_lt}, {:preco_item}, {:desconto_linha}, {:icms}, {:pis}, ' +
-                '  {:cofins}, {:ipi}, {:icms_partilha}, {:total_linha}, {:utilizacao}, ' +
-                '  {:nome_vendedor}, {:custo_item}, {:nome_filial}, {:conta}, {:estado}, {:cidade}, ' +
-                '  {:grupo_cliente}, {:mercado}, {:usuario_emissor_pedido}, {:itms_grp_nam}, ' +
-                '  {:numero_documento_netsales}, {:serial_equipamento}, {:preco_unitario}, {:total_nf_sem_frete}, ' +
-                '  {:total_nf_novo}, {:valor_liquido}, {:custo_total}, {:classificacao}, ' +
-                '  {:vendedor_revenda}, {:grupo_item}, {:vendedor_cliente}, {:origem}, ' +
-                '  {:tem_netsales}, ' +
-                '  {:status_cadastro}, {:tipo_pn}, {:tipo_cliente}, ' +
-                '  {:now}, {:now}, {:now}' +
-                ')',
+            record.set('tipo_documento', (row.tipo_documento || '').toString().trim())
+            record.set('nf_entrega_futura', (row.nf_entrega_futura || '').toString().trim())
+            record.set('numero_sap', numeroSap)
+            record.set('numero_nfe', numeroNfe)
+            record.set('data_lancamento', dataLanc)
+            record.set(
+              'ultima_data_vencimento',
+              (row.ultima_data_vencimento || '').toString().trim(),
             )
-            .bind({
-              id: row.id,
-              tipo_documento: row.tipo_documento || '',
-              nf_entrega_futura: row.nf_entrega_futura || '',
-              numero_sap: row.numero_sap || '',
-              numero_nfe: row.numero_nfe || '',
-              data_lancamento: dataLanc,
-              ultima_data_vencimento: row.ultima_data_vencimento || '',
-              docto_origem_destino: row.docto_origem_destino || '',
-              data_origem_destino: row.data_origem_destino || '',
-              condicao_pagamento: row.condicao_pagamento || '',
-              codigo_cliente: row.codigo_cliente || '',
-              nome_cliente: row.nome_cliente || '',
-              numero_linha: toNum(row.numero_linha),
-              codigo_item: row.codigo_item || '',
-              descricao_item: row.descricao_item || '',
-              quantidade: toNum(row.quantidade),
-              qty_kg_lt: toNum(row.qty_kg_lt),
-              preco_item: toNum(row.preco_item),
-              desconto_linha: toNum(row.desconto_linha),
-              icms: toNum(row.icms),
-              pis: toNum(row.pis),
-              cofins: toNum(row.cofins),
-              ipi: toNum(row.ipi),
-              icms_partilha: toNum(row.icms_partilha),
-              total_linha: toNum(row.total_linha),
-              utilizacao: row.utilizacao || '',
-              nome_vendedor: row.nome_vendedor || '',
-              custo_item: toNum(row.custo_item),
-              nome_filial: row.nome_filial || '',
-              conta: row.conta || '',
-              estado: row.estado || '',
-              cidade: row.cidade || '',
-              grupo_cliente: row.grupo_cliente || '',
-              mercado: row.mercado || '',
-              usuario_emissor_pedido: row.usuario_emissor_pedido || '',
-              itms_grp_nam: row.itms_grp_nam || '',
-              numero_documento_netsales: row.numero_documento_netsales || '',
-              serial_equipamento: row.serial_equipamento || '',
-              preco_unitario: toNum(row.preco_unitario),
-              total_nf_sem_frete: toNum(row.total_nf_sem_frete),
-              total_nf_novo: toNum(row.total_nf_novo),
-              valor_liquido: toNum(row.valor_liquido),
-              custo_total: toNum(row.custo_total),
-              classificacao: row.classificacao || '',
-              vendedor_revenda: row.vendedor_revenda || '',
-              grupo_item: row.grupo_item || 'Não Categorizado',
-              vendedor_cliente: row.vendedor_cliente || '',
-              origem: 'Consolidado',
-              tem_netsales: toInt(row.tem_netsales),
-              status_cadastro: row.status_cadastro || '',
-              tipo_pn: row.tipo_pn || '',
-              tipo_cliente: row.tipo_cliente || '',
-              now: nowIso,
-            })
-            .execute()
+            record.set('docto_origem_destino', (row.docto_origem_destino || '').toString().trim())
+            record.set('data_origem_destino', (row.data_origem_destino || '').toString().trim())
+            record.set('condicao_pagamento', (row.condicao_pagamento || '').toString().trim())
+            record.set('codigo_cliente', codigoCliente)
+            record.set('nome_cliente', (row.nome_cliente || '').toString().trim())
+            record.set('numero_linha', toNum(row.numero_linha))
+            record.set('codigo_item', codigoItem)
+            record.set('descricao_item', (row.descricao_item || '').toString().trim())
+            record.set('quantidade', toNum(row.quantidade))
+            record.set('qty_kg_lt', toNum(row.qty_kg_lt))
+            record.set('preco_item', toNum(row.preco_item))
+            record.set('desconto_linha', toNum(row.desconto_linha))
+            record.set('icms', toNum(row.icms))
+            record.set('pis', toNum(row.pis))
+            record.set('cofins', toNum(row.cofins))
+            record.set('ipi', toNum(row.ipi))
+            record.set('icms_partilha', toNum(row.icms_partilha))
+            record.set('total_linha', toNum(row.total_linha))
+            record.set('utilizacao', (row.utilizacao || '').toString().trim())
+            record.set('nome_vendedor', (row.nome_vendedor || '').toString().trim())
+            record.set('custo_item', toNum(row.custo_item))
+            record.set('nome_filial', (row.nome_filial || '').toString().trim())
+            record.set('conta', (row.conta || '').toString().trim())
+            record.set('estado', (row.estado || '').toString().trim())
+            record.set('cidade', (row.cidade || '').toString().trim())
+            record.set('grupo_cliente', (row.grupo_cliente || '').toString().trim())
+            record.set('mercado', (row.mercado || '').toString().trim())
+            record.set(
+              'usuario_emissor_pedido',
+              (row.usuario_emissor_pedido || '').toString().trim(),
+            )
+            record.set('itms_grp_nam', (row.itms_grp_nam || '').toString().trim())
+            record.set(
+              'numero_documento_netsales',
+              (row.numero_documento_netsales || '').toString().trim(),
+            )
+            record.set('serial_equipamento', (row.serial_equipamento || '').toString().trim())
+            record.set('preco_unitario', toNum(row.preco_unitario))
+            record.set('total_nf_sem_frete', toNum(row.total_nf_sem_frete))
+            record.set('total_nf_novo', toNum(row.total_nf_novo))
+            record.set('valor_liquido', toNum(row.valor_liquido))
+            record.set('custo_total', toNum(row.custo_total))
+            record.set('classificacao', (row.classificacao || '').toString().trim())
+            record.set('vendedor_revenda', (row.vendedor_revenda || '').toString().trim())
+            record.set('grupo_item', (row.grupo_item || '').toString().trim())
+            record.set('vendedor_cliente', (row.vendedor_cliente || '').toString().trim())
+            record.set('origem', 'Consolidado')
+            record.set('data_carga', nowIso)
+            // Preserva proveniência do cálculo de consolidação
+            record.set('tem_netsales', toInt(row.tem_netsales) === 1)
+            record.set('status_cadastro', (row.status_cadastro || '').toString().trim())
+            record.set('tipo_pn', (row.tipo_pn || '').toString().trim())
+            record.set('tipo_cliente', (row.tipo_cliente || '').toString().trim())
+
+            txApp.save(record)
+          } else {
+            // Dentro da janela dinâmica -> grava no staging de vendas para fluxo normal
+            txApp
+              .db()
+              .newQuery(
+                'INSERT INTO vendas_staging (' +
+                  '  id, tipo_documento, nf_entrega_futura, numero_sap, numero_nfe, ' +
+                  '  data_lancamento, ultima_data_vencimento, docto_origem_destino, ' +
+                  '  data_origem_destino, condicao_pagamento, codigo_cliente, ' +
+                  '  nome_cliente, numero_linha, codigo_item, descricao_item, ' +
+                  '  quantidade, qty_kg_lt, preco_item, desconto_linha, icms, pis, ' +
+                  '  cofins, ipi, icms_partilha, total_linha, utilizacao, ' +
+                  '  nome_vendedor, custo_item, nome_filial, conta, estado, cidade, ' +
+                  '  grupo_cliente, mercado, usuario_emissor_pedido, itms_grp_nam, ' +
+                  '  numero_documento_netsales, serial_equipamento, preco_unitario, total_nf_sem_frete, ' +
+                  '  total_nf_novo, valor_liquido, custo_total, classificacao, ' +
+                  '  vendedor_revenda, grupo_item, vendedor_cliente, origem, ' +
+                  '  tem_netsales, ' +
+                  '  status_cadastro, tipo_pn, tipo_cliente, ' +
+                  '  data_carga, created, updated' +
+                  ') VALUES (' +
+                  '  {:id}, {:tipo_documento}, {:nf_entrega_futura}, {:numero_sap}, {:numero_nfe}, ' +
+                  '  {:data_lancamento}, {:ultima_data_vencimento}, {:docto_origem_destino}, ' +
+                  '  {:data_origem_destino}, {:condicao_pagamento}, {:codigo_cliente}, ' +
+                  '  {:nome_cliente}, {:numero_linha}, {:codigo_item}, {:descricao_item}, ' +
+                  '  {:quantidade}, {:qty_kg_lt}, {:preco_item}, {:desconto_linha}, {:icms}, {:pis}, ' +
+                  '  {:cofins}, {:ipi}, {:icms_partilha}, {:total_linha}, {:utilizacao}, ' +
+                  '  {:nome_vendedor}, {:custo_item}, {:nome_filial}, {:conta}, {:estado}, {:cidade}, ' +
+                  '  {:grupo_cliente}, {:mercado}, {:usuario_emissor_pedido}, {:itms_grp_nam}, ' +
+                  '  {:numero_documento_netsales}, {:serial_equipamento}, {:preco_unitario}, {:total_nf_sem_frete}, ' +
+                  '  {:total_nf_novo}, {:valor_liquido}, {:custo_total}, {:classificacao}, ' +
+                  '  {:vendedor_revenda}, {:grupo_item}, {:vendedor_cliente}, {:origem}, ' +
+                  '  {:tem_netsales}, ' +
+                  '  {:status_cadastro}, {:tipo_pn}, {:tipo_cliente}, ' +
+                  '  {:now}, {:now}, {:now}' +
+                  ')',
+              )
+              .bind({
+                id: row.id,
+                tipo_documento: row.tipo_documento || '',
+                nf_entrega_futura: row.nf_entrega_futura || '',
+                numero_sap: row.numero_sap || '',
+                numero_nfe: row.numero_nfe || '',
+                data_lancamento: dataLanc,
+                ultima_data_vencimento: row.ultima_data_vencimento || '',
+                docto_origem_destino: row.docto_origem_destino || '',
+                data_origem_destino: row.data_origem_destino || '',
+                condicao_pagamento: row.condicao_pagamento || '',
+                codigo_cliente: row.codigo_cliente || '',
+                nome_cliente: row.nome_cliente || '',
+                numero_linha: toNum(row.numero_linha),
+                codigo_item: row.codigo_item || '',
+                descricao_item: row.descricao_item || '',
+                quantidade: toNum(row.quantidade),
+                qty_kg_lt: toNum(row.qty_kg_lt),
+                preco_item: toNum(row.preco_item),
+                desconto_linha: toNum(row.desconto_linha),
+                icms: toNum(row.icms),
+                pis: toNum(row.pis),
+                cofins: toNum(row.cofins),
+                ipi: toNum(row.ipi),
+                icms_partilha: toNum(row.icms_partilha),
+                total_linha: toNum(row.total_linha),
+                utilizacao: row.utilizacao || '',
+                nome_vendedor: row.nome_vendedor || '',
+                custo_item: toNum(row.custo_item),
+                nome_filial: row.nome_filial || '',
+                conta: row.conta || '',
+                estado: row.estado || '',
+                cidade: row.cidade || '',
+                grupo_cliente: row.grupo_cliente || '',
+                mercado: row.mercado || '',
+                usuario_emissor_pedido: row.usuario_emissor_pedido || '',
+                itms_grp_nam: row.itms_grp_nam || '',
+                numero_documento_netsales: row.numero_documento_netsales || '',
+                serial_equipamento: row.serial_equipamento || '',
+                preco_unitario: toNum(row.preco_unitario),
+                total_nf_sem_frete: toNum(row.total_nf_sem_frete),
+                total_nf_novo: toNum(row.total_nf_novo),
+                valor_liquido: toNum(row.valor_liquido),
+                custo_total: toNum(row.custo_total),
+                classificacao: row.classificacao || '',
+                vendedor_revenda: row.vendedor_revenda || '',
+                grupo_item: row.grupo_item || 'Não Categorizado',
+                vendedor_cliente: row.vendedor_cliente || '',
+                origem: 'Consolidado',
+                tem_netsales: toInt(row.tem_netsales),
+                status_cadastro: row.status_cadastro || '',
+                tipo_pn: row.tipo_pn || '',
+                tipo_cliente: row.tipo_cliente || '',
+                now: nowIso,
+              })
+              .execute()
+          }
         }
-      }
+      })
+
+      console.log(
+        '[consolidar_step] lote ' +
+          (batchIdx + 1) +
+          '/' +
+          totalBatches +
+          ' gravado em ' +
+          (Date.now() - stepStartMs) +
+          'ms (' +
+          calculatedRows.length +
+          ' linhas, transação única)',
+      )
     } catch (insertErr) {
       const dbErrMsg = String(insertErr && insertErr.message ? insertErr.message : insertErr)
       if (dbErrMsg.indexOf('no rows in result set') >= 0) {

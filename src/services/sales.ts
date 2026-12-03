@@ -164,7 +164,10 @@ export async function consolidarVendasApi(options?: {
 
   // 2. Itera executando os lotes passo a passo (cada um leva <2-5 segundos)
   // Isso impede que qualquer requisição única exceda o timeout de proxy HTTP.
-  const maxIterations = 100 // Teto de segurança
+  // PERF (incidente 03/12): lote do consolidador reduzido (10000 -> 2000) e
+  // swap de 25000 -> 5000, então o teto precisa cobrir lotes + blocos de swap:
+  // 400 lotes + 60 blocos de swap = 460.
+  const maxIterations = 460 // Teto de segurança
   let iterations = 0
 
   while (iterations < maxIterations) {
