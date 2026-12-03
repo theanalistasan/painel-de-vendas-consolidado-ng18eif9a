@@ -43,8 +43,11 @@ screenshot.png
 .oxlintcache
 
 # Environment variables
+# NUNCA reabrir excecao para .env: ele carrega senhas (ADMIN_PASSWORD,
+# CANAIS_SYNC_PASSWORD, DEDUPE_KEY, SVC_CONSOLIDADOR_PASSWORD).
+# As variaveis de runtime vivem na configuracao de env do projeto Skip.
 .env*
-!.env
+*.env
 
 # Linux kernel core dumps (e.g. when oxfmt or pnpm crash)
 core.[0-9]*
