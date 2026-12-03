@@ -33,15 +33,22 @@
 //   conjunto de valores aparece em MAIS DE UMA data_carga distinta (= veio de
 //   arquivos diferentes). Repetições dentro do MESMO arquivo ficam intactas.
 routerAdd('POST', '/backend/v1/admin/dedupe-netsales', (e) => {
+  // FAIL-CLOSED (0.0.510 — Maestro): sem a variável de ambiente DEDUPE_KEY
+  // configurada, a rota devolve 401 e NADA executa. Nunca há chave default
+  // escrita no código — o segredo vive só no ambiente do backend.
   let expected = ''
   try {
     expected = $secrets.get('DEDUPE_KEY') || $os.getenv('DEDUPE_KEY') || ''
   } catch (_) {
     expected = ''
   }
-  if (!expected) expected = 'Dedupe#Painel2026$Nov'
+  expected = String(expected).trim()
+  if (!expected) {
+    console.error('[dedupe-netsales] DEDUPE_KEY ausente no ambiente — rota recusada (fail-closed).')
+    return e.json(401, { error: 'Endpoint desabilitado: DEDUPE_KEY não configurada.' })
+  }
   const provided = String(e.request.header.get('X-Dedupe-Key') || '').trim()
-  if (provided !== String(expected).trim()) {
+  if (!provided || provided !== expected) {
     return e.json(401, { error: 'Credencial inválida para dedupe.' })
   }
 

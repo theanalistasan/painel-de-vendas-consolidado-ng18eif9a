@@ -18,8 +18,20 @@
 //    - POST /backend/v1/vendas/consolidar inicia ou retoma o processo com segurança.
 //    - GET  /backend/v1/vendas/consolidar/status monitora lote atual, etapa, registros processados e erros.
 //    - POST /backend/v1/vendas/consolidar/step executa um lote por vez (<3-5s cada), impedindo qualquer estouro de timeout HTTP!
+//
+// SEGURANÇA/CONCORRÊNCIA (0.0.510 — recomendações do Maestro, ver consolidar_guards.js):
+//   - Guardas: consolidar e consolidar/step exigem token + role admin|servico
+//     (403 para não-admin, padrão admin/reset-bases); consolidar/status exige só token.
+//   - Lock atômico (CAS) na linha de status substitui a guarda otimista de 5 min:
+//     cobre a fase de swap (status segue 'in_progress' do início ao fim) e o
+//     estado 'completed' (dois POSTs simultâneos não resetam mais). Audit com
+//     IP + user-agent em toda chamada (auditComOrigem).
 
 routerAdd('POST', '/backend/v1/vendas/consolidar', (e) => {
+  // 0.0.510: guarda admin/serviço + audit com IP/UA (route_guards.js)
+  const __guardErrIniciar = __consolidarGuard(e, 'admin')
+  if (__guardErrIniciar) return __guardErrIniciar
+
   // BATCH_SIZE 2000 (era 10000): lote menor mantém cada /step curto o
   // suficiente para o painel seguir respondendo (<2s) durante a consolidação
   // (incidente 03/12 02:59 UTC). Nenhuma regra de join/dedupe muda.
@@ -282,29 +294,36 @@ routerAdd('POST', '/backend/v1/vendas/consolidar', (e) => {
   try {
     const statusRecord = getStatus()
 
-    // Se já estiver em andamento há menos de 5 minutos, retorna o status existente sem resetar
-    // (a menos que o usuário tenha forçado ou a requisição venha com reset)
-    const reqBody = e.request ? e.request.body : null
-    let forceRestart = false
-    try {
-      if (reqBody && reqBody.force) forceRestart = true
-    } catch (_) {}
+    // 0.0.510 — LOCK ATÔMICO (CAS) substituindo a guarda otimista de 5 min.
+    // Furos fechados (medidos no Maestro): (i) 2º POST durante o swap — agora
+    // recusado (status segue 'in_progress' na fase de swap); (ii) expiração de
+    // 5 min menor que a duração real (~11 min) — não existe mais janela de
+    // expiração; (iii) dois POSTs ambos vendo 'completed' e resetando — o CAS
+    // UPDATE ... WHERE status <> 'in_progress' só vence para UM deles.
+    // 'force' NÃO existe mais: enquanto status = 'in_progress', o início é
+    // sempre recusado — o progresso é retomado pelo /step, nunca reiniciado.
+    if (statusRecord.status === 'in_progress') {
+      return e.json(409, {
+        success: false,
+        started: false,
+        already_running: true,
+        error: 'Outra consolidação está em andamento.',
+        message:
+          'Outra consolidação está em andamento. Aguarde a conclusão (ou um erro) para iniciar novamente.',
+        status: statusRecord,
+      })
+    }
 
-    if (!forceRestart && statusRecord.status === 'in_progress' && statusRecord.started_at) {
-      const elapsedMs = Date.now() - new Date(statusRecord.started_at).getTime()
-      if (
-        elapsedMs < 300000 &&
-        statusRecord.total_lotes > 0 &&
-        statusRecord.lote_atual < statusRecord.total_lotes
-      ) {
-        return e.json(200, {
-          success: true,
-          started: false,
-          already_running: true,
-          message: 'Consolidação já em andamento.',
-          status: statusRecord,
-        })
-      }
+    const lock = consolidarLockTryAcquire()
+    if (!lock.ok) {
+      return e.json(409, {
+        success: false,
+        started: false,
+        already_running: true,
+        error: 'Outra consolidação venceu a corrida pelo lock.',
+        message: 'Outra consolidação venceu a corrida pelo lock. Aguarde.',
+        status: getStatus(),
+      })
     }
 
     // Limpa staging para nova consolidação (vendas original fica intacta!)
@@ -327,6 +346,8 @@ routerAdd('POST', '/backend/v1/vendas/consolidar', (e) => {
       totalNetsalesRows.length > 0 ? toInt(totalNetsalesRows[0].total) : 0
 
     if (totalRegistrosNetsales === 0) {
+      // Lock liberado: nada a consolidar — status final já é 'completed'.
+      consolidarLockRelease('completed')
       setStatus({
         status: 'completed',
         etapa: 'sem_registros',
@@ -383,6 +404,10 @@ routerAdd('POST', '/backend/v1/vendas/consolidar', (e) => {
   } catch (err) {
     const errorMsg = String(err && err.message ? err.message : err)
     console.error('[consolidar_iniciar] Falha ao iniciar:', errorMsg)
+    // Lock liberado mesmo em falha de inicialização (regra: início→fim).
+    try {
+      consolidarLockRelease('error')
+    } catch (_) {}
     try {
       setStatus({
         status: 'error',
@@ -410,6 +435,10 @@ routerAdd('POST', '/backend/v1/vendas/consolidar', (e) => {
 })
 
 routerAdd('GET', '/backend/v1/vendas/consolidar/status', (e) => {
+  // 0.0.510: rota de LEITURA — exige apenas token (401 sem ele).
+  const __guardErrStatus = __consolidarGuard(e, 'leitura')
+  if (__guardErrStatus) return __guardErrStatus
+
   const toInt = (v) => {
     if (v === undefined || v === null || v === '') return 0
     const n = parseInt(v, 10)
@@ -531,6 +560,10 @@ routerAdd('GET', '/backend/v1/vendas/consolidar/status', (e) => {
 // Endpoint de avanço de lote: processa exatamente 1 lote (ou finalização atômica)
 // e responde em menos de 3 a 5 segundos, sem risco de timeout.
 routerAdd('POST', '/backend/v1/vendas/consolidar/step', (e) => {
+  // 0.0.510: guarda admin/serviço + audit com IP/UA (route_guards.js)
+  const __guardErrStep = __consolidarGuard(e, 'admin')
+  if (__guardErrStep) return __guardErrStep
+
   // BATCH_SIZE 2000 (era 10000): cada /step deve terminar rápido para o
   // dashboard seguir respondendo durante a consolidação (incidente 03/12).
   const BATCH_SIZE = 2000
@@ -972,6 +1005,8 @@ routerAdd('POST', '/backend/v1/vendas/consolidar/step', (e) => {
         mensagem: 'Consolidação de vendas concluída com sucesso (' + stagingCount + ' registros).',
         finished_at: new Date().toISOString(),
       })
+      // Lock liberado ao final (sucesso). 0.0.510 — CAS início→fim.
+      consolidarLockRelease('completed')
 
       return e.json(200, {
         success: true,
@@ -1464,6 +1499,10 @@ routerAdd('POST', '/backend/v1/vendas/consolidar/step', (e) => {
   } catch (err) {
     const errorMsg = String(err && err.message ? err.message : err)
     console.error('[consolidar_step] Exceção capturada:', errorMsg)
+    // Lock liberado em falha de lote (regra: início→fim, sucesso OU falha).
+    try {
+      consolidarLockRelease('error')
+    } catch (_) {}
     let current
     try {
       current = getStatus()
