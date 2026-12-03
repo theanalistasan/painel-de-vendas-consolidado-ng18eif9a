@@ -89,11 +89,7 @@ globalThis.__sapColetaEstoqueReal = () => {
     $app.logger().error('sap_coleta_estoque: ' + etapa, 'err', msg)
     logAction(
       'sap_coleta_estoque_falha',
-      etapa +
-        ' em ' +
-        inicioIso +
-        '. Base de Estoque NAO alterada. Erro: ' +
-        msgTxt,
+      etapa + ' em ' + inicioIso + '. Base de Estoque NAO alterada. Erro: ' + msgTxt,
     )
     return { ok: false, etapa: etapa, detalhe: String(msg).slice(0, 400) }
   }
@@ -236,9 +232,9 @@ globalThis.__sapColetaEstoqueReal = () => {
     let pagina = 0
     let pc = ''
     let pw = ''
-  const tColeta = Date.now()
-  try {
-    for (pagina = 1; pagina <= MAX_PAGINAS; pagina++) {
+    const tColeta = Date.now()
+    try {
+      for (pagina = 1; pagina <= MAX_PAGINAS; pagina++) {
         const param =
           "pc='" + String(pc).replace(/'/g, "''") + "'&pw='" + String(pw).replace(/'/g, "''") + "'"
         // RETRY TRANSIENTE: uma unica falha 4xx/5xx na fronteira do keyset nao
@@ -400,7 +396,7 @@ globalThis.__sapColetaEstoqueReal = () => {
       duracaoColetaMs: duracaoColeta,
       duracaoMs: Date.now() - startedAt,
     }
-   console.log(
+    console.log(
       '[atualizar-estoque] OK: ' +
         gravados +
         ' linhas gravadas, ' +
@@ -435,6 +431,8 @@ globalThis.__sapColetaEstoqueReal = () => {
     }
     return falhar('Erro inesperado', String(fatalErr.message || fatalErr))
   }
+}
+
+cronAdd('sap_coleta_estoque_real', '45 11,15,19 * * 1-6', () => {
+  globalThis.__sapColetaEstoqueReal()
 })
-
-
