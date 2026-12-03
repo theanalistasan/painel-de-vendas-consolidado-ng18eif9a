@@ -1163,7 +1163,6 @@ var __consolidarStepHandler = (e) => {
       // 5000 (era 25000): o swap também é escrita em massa e participou da
       // saturação de 03/12; blocos menores = lock de escrita mais curto.
       const SWAP_CHUNK_SIZE = 5000
-
       // Janela de tempo deste step na fase de swap (ms): idem lotes — cada
       // step faz no máximo 2 blocos e devolve o controle ao painel.
       const SWAP_MAX_STEPS_PER_REQUEST = 2
@@ -1177,7 +1176,70 @@ var __consolidarStepHandler = (e) => {
         swapStep = toInt(parts[2])
       }
 
-      if (swapStep === 0) {
+      // ---- 0.0.531 — TRAVA EXCLUSIVA DA FASE DE SWAP ----------------------
+      // Incidente 03/12: o swap nao era idempotente. Um cliente que desiste e
+      // reenvia dispara DUAS execucoes; as duas zeram `vendas` e uma apaga o
+      // que a outra inseriu (UNIQUE vendas.id), deixando a base pela metade.
+      // So a execucao dona do token executa o swap; as demais devolvem sem
+      // tocar em nada. Token morto (> 10 min) e' retomado.
+      const meuToken = nowIso + '-' + String(Math.random()).slice(2, 10) + '-' + Date.now()
+      let souDonoDoSwap = false
+      try {
+        $app
+          .db()
+          .newQuery(
+            'INSERT OR IGNORE INTO consolidacao_swap_lock (id, token, taken_at) VALUES (1, {:tk}, {:now})',
+          )
+          .bind({ tk: meuToken, now: new Date().toISOString() })
+          .execute()
+        const dono = arrayOf(new DynamicModel({ token: '', taken_at: '' }))
+        $app
+          .db()
+          .newQuery(
+            "SELECT COALESCE(token, '') AS token, COALESCE(taken_at, '') AS taken_at " +
+              'FROM consolidacao_swap_lock WHERE id = 1',
+          )
+          .all(dono)
+        const tokenAtual = dono.length > 0 ? String(dono[0].token || '') : ''
+        if (tokenAtual === meuToken) {
+          souDonoDoSwap = true
+        } else {
+          const takenAt = Date.parse(String(dono[0].taken_at || '')) || 0
+          if (Date.now() - takenAt > 10 * 60 * 1000) {
+            $app
+              .db()
+              .newQuery(
+                'UPDATE consolidacao_swap_lock SET token = {:tk}, taken_at = {:now} WHERE id = 1',
+              )
+              .bind({ tk: meuToken, now: new Date().toISOString() })
+              .execute()
+            souDonoDoSwap = true
+            console.log('[consolidar_step] swap: token abandonado assumido')
+          }
+        }
+      } catch (swapLockErr) {
+        console.warn('[consolidar_step] swap lock indisponivel: ' + String(swapLockErr))
+        souDonoDoSwap = true
+      }
+
+      if (!souDonoDoSwap) {
+        console.log('[consolidar_step] swap em andamento em outra execucao — devolvendo')
+        return e.json(200, {
+          success: true,
+          done: false,
+          swap_busy: true,
+          message: 'Swap em andamento em outra execucao. Aguarde.',
+          status: getStatus(),
+        })
+      }
+
+      // ---- RETOMADA SEGURA ------------------------------------------------
+      // So zera `vendas` quando o swap REALMENTE nao comecou. Se a etapa ja
+      // indica bloco copiado, RETOMA de onde parou — nunca zera de novo, que
+      // era o que destruia a base quando o swap era repetido.
+      const jaNoSwap = String(current.etapa || '').indexOf('swap') === 0 && swapStep > 0
+
+      if (swapStep === 0 && !jaNoSwap) {
         setStatus({
           etapa: 'swap_iniciando',
           mensagem: 'Iniciando troca segura da base de vendas...',
@@ -1374,7 +1436,16 @@ var __consolidarStepHandler = (e) => {
       const t0SwapFim = Date.now()
       deleteEmBlocos('vendas_staging')
       console.log('[consolidar_step] staging limpo em ' + (Date.now() - t0SwapFim) + 'ms')
-
+      // 0.0.531 — libera a trava da fase de swap (so o dono do token libera).
+      try {
+        $app
+          .db()
+          .newQuery('DELETE FROM consolidacao_swap_lock WHERE id = 1 AND token = {:tk}')
+          .bind({ tk: meuToken })
+          .execute()
+      } catch (swapRelErr) {
+        console.warn('[consolidar_step] swap lock release: ' + String(swapRelErr))
+      }
       // Consolidação concluída: invalida o cache de opções dinâmicas dos filtros
       // (30 min) e o cache do dashboard (5 min) para refletir os dados novos.
       try {
