@@ -25,6 +25,13 @@
 //
 // Retorna: { items, totalItems }
 var __vendasExportHandler = (e) => {
+  // 0.0.512: guarda de leitura (401 sem token) — Goja: escopo de arquivo não
+  // cruza, a guarda chega via globalThis (route_guards.js).
+  const __guardErrExport = (globalThis.__ROUTE_GUARDS__ || {}).requireAuthRoute
+    ? (globalThis.__ROUTE_GUARDS__ || {}).requireAuthRoute(e)
+    : null
+  if (__guardErrExport) return __guardErrExport
+
   const startTime = Date.now()
   const MAX_EXEC_TIME_MS = 35000 // Teto de 35s (abaixo do timeout de 45s do cliente)
 
@@ -701,8 +708,9 @@ var __vendasExportHandler = (e) => {
           origem: hasNetsales && hasRacnew ? 'Consolidado' : hasNetsales ? 'NetSales' : 'RacNew',
         }
         try {
-          if (typeof isVendedorNaoComissionadoHook === 'function') {
-            itemGrouped.nao_comissionado = isVendedorNaoComissionadoHook(itemGrouped)
+          var __isNcE = (globalThis.__COMISSAO__ || {}).isVendedorNaoComissionadoHook
+          if (__isNcE) {
+            itemGrouped.nao_comissionado = __isNcE(itemGrouped)
           }
         } catch (_) {}
         items.push(itemGrouped)
@@ -907,8 +915,9 @@ var __vendasExportHandler = (e) => {
                 : 'RacNew',
         }
         try {
-          if (typeof isVendedorNaoComissionadoHook === 'function') {
-            itemPedido.nao_comissionado = isVendedorNaoComissionadoHook(itemPedido)
+          var __isNcP = (globalThis.__COMISSAO__ || {}).isVendedorNaoComissionadoHook
+          if (__isNcP) {
+            itemPedido.nao_comissionado = __isNcP(itemPedido)
           }
         } catch (_) {}
         pedidoItems.push(itemPedido)
@@ -1042,8 +1051,9 @@ var __vendasExportHandler = (e) => {
         updated: r.updated,
       }
       try {
-        if (typeof isVendedorNaoComissionadoHook === 'function') {
-          vendaItem.nao_comissionado = isVendedorNaoComissionadoHook(vendaItem)
+        var __isNcD = (globalThis.__COMISSAO__ || {}).isVendedorNaoComissionadoHook
+        if (__isNcD) {
+          vendaItem.nao_comissionado = __isNcD(vendaItem)
         }
       } catch (_) {}
       items.push(vendaItem)

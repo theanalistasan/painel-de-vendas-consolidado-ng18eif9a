@@ -160,3 +160,15 @@ globalThis.checkWriteRateLimit = checkWriteRateLimit
 globalThis.requireAuthRoute = requireAuthRoute
 globalThis.requireRoleRoute = requireRoleRoute
 globalThis.auditComOrigem = auditComOrigem
+
+// 0.0.511/0512 — OBJETO COMPARTILHADO: consumidores leem
+// globalThis.__ROUTE_GUARDS__.requireAuthRoute etc. (o acesso por membro
+// direto em globalThis quebrou em produção — "Object has no member").
+globalThis.__ROUTE_GUARDS__ = {
+  requireAuthRoute: requireAuthRoute,
+  requireRoleRoute: requireRoleRoute,
+  getClientIp: getClientIp,
+  getUserAgent: getUserAgent,
+  checkWriteRateLimit: checkWriteRateLimit,
+  auditComOrigem: auditComOrigem,
+}

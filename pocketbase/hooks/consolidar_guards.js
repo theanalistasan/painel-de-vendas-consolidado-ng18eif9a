@@ -87,3 +87,12 @@ var __consolidarGuard = (e, modo) => {
   } catch (_) {}
   return null
 }
+
+// 0.0.511/0512 — publica no globalThis: os consumidores (consolidar_vendas.js)
+// vivem em OUTRO escopo de arquivo e leem via globalThis.__CONSOLIDAR__ —
+// o acesso por nome direto lança "__consolidarGuard is not defined" no Goja.
+globalThis.__CONSOLIDAR__ = {
+  consolidarLockTryAcquire: consolidarLockTryAcquire,
+  consolidarLockRelease: consolidarLockRelease,
+  consolidarGuard: __consolidarGuard,
+}

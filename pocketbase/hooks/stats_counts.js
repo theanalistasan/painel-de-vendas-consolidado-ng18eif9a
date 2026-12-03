@@ -4,7 +4,11 @@
 // nem dependência de paginação do cliente).
 //
 // 0.0.509: exige autenticação (rota de leitura) — ver route_guards.js.
-routerAdd('GET', '/backend/v1/stats/counts', (e) => {
+// 0.0.512: handler nomeado e publicado no globalThis para a validação
+// in-process ([validar-0512]) chamar o handler de verdade com $app
+// (hosts *.internal.goskip.dev inalcançáveis de dentro do container —
+// nunca HTTP).
+globalThis.__statsCountsHandler = (e) => {
   // Guarda de segurança (0.0.509): 401 sem token.
   // Goja: escopo de arquivo não cruza — a guarda chega via globalThis (route_guards.js).
   const guardErr = (globalThis.__ROUTE_GUARDS__ || {}).requireAuthRoute(e)
@@ -166,4 +170,6 @@ routerAdd('GET', '/backend/v1/stats/counts', (e) => {
   }
 
   return e.json(200, result)
-})
+}
+
+routerAdd('GET', '/backend/v1/stats/counts', globalThis.__statsCountsHandler)

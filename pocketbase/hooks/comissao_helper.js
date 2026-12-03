@@ -164,3 +164,9 @@ function isVendedorNaoComissionadoHook(venda) {
 
   return false
 }
+
+// Publica no globalThis: escopo de arquivo não cruza no Goja — vendas_list.js
+// lê via globalThis.__COMISSAO__ (o nome direto sempre deu "undefined").
+globalThis.__COMISSAO__ = {
+  isVendedorNaoComissionadoHook: isVendedorNaoComissionadoHook,
+}

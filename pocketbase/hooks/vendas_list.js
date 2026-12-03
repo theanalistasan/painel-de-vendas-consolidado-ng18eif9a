@@ -1031,8 +1031,9 @@ var __vendasListHandler = (e) => {
                 : 'RacNew',
         }
         try {
-          if (typeof isVendedorNaoComissionadoHook === 'function') {
-            itemPedido.nao_comissionado = isVendedorNaoComissionadoHook(itemPedido)
+          var __isNc = (globalThis.__COMISSAO__ || {}).isVendedorNaoComissionadoHook
+          if (__isNc) {
+            itemPedido.nao_comissionado = __isNc(itemPedido)
           }
         } catch (_) {}
         pedidoItems.push(itemPedido)
@@ -1332,8 +1333,9 @@ var __vendasListHandler = (e) => {
         updated: r.updated,
       }
       try {
-        if (typeof isVendedorNaoComissionadoHook === 'function') {
-          vendaItem.nao_comissionado = isVendedorNaoComissionadoHook(vendaItem)
+        var __isNc2 = (globalThis.__COMISSAO__ || {}).isVendedorNaoComissionadoHook
+        if (__isNc2) {
+          vendaItem.nao_comissionado = __isNc2(vendaItem)
         }
       } catch (_) {}
       items.push(vendaItem)
@@ -1362,6 +1364,11 @@ var __vendasListHandler = (e) => {
     })
   }
 }
+
+// 0.0.512 — publicado no globalThis para a validação in-process
+// ([validar-0512]) chamar o handler de verdade com $app (hosts
+// *.internal.goskip.dev inalcançáveis de dentro do container — nunca HTTP).
+globalThis.__vendasListHandler = __vendasListHandler
 
 routerAdd('POST', '/backend/v1/vendas/list', __vendasListHandler)
 routerAdd('GET', '/backend/v1/vendas/list', __vendasListHandler)

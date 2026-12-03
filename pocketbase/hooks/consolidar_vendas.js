@@ -29,7 +29,9 @@
 
 routerAdd('POST', '/backend/v1/vendas/consolidar', (e) => {
   // 0.0.510: guarda admin/serviço + audit com IP/UA (route_guards.js)
-  const __guardErrIniciar = __consolidarGuard(e, 'admin')
+  // Goja: escopo de arquivo não cruza — guardas via globalThis (consolidar_guards.js).
+  var __cg = globalThis.__CONSOLIDAR__ || {}
+  const __guardErrIniciar = __cg.consolidarGuard && __cg.consolidarGuard(e, 'admin')
   if (__guardErrIniciar) return __guardErrIniciar
 
   // BATCH_SIZE 2000 (era 10000): lote menor mantém cada /step curto o
@@ -314,7 +316,30 @@ routerAdd('POST', '/backend/v1/vendas/consolidar', (e) => {
       })
     }
 
-    const lock = consolidarLockTryAcquire()
+    // 0.0.511/0512 — helpers declarados NO ESCOPO deste handler ("deleteEmBlocos
+    // is not defined" medido em produção: o iniciar declarava-o apenas no /step,
+    // e o escopo de arquivo não cruza no Goja).
+    const toIntLocal = (v) => {
+      if (v === undefined || v === null || v === '') return 0
+      const n = parseInt(v, 10)
+      return isNaN(n) ? 0 : n
+    }
+
+    // CAS no próprio registro de status: UPDATE ... WHERE status <> 'in_progress'
+    // vence para no máximo UM POST concorrente (o outro vê ok=false -> 409).
+    const lock = { ok: false }
+    $app
+      .db()
+      .newQuery(
+        "UPDATE vendas_consolidacao_status SET status = 'in_progress', etapa = 'iniciando', updated_at = {:now} " +
+          "WHERE id = 1 AND COALESCE(status, '') <> 'in_progress'",
+      )
+      .bind({ now: nowIso })
+      .execute()
+    const casRows = arrayOf(new DynamicModel({ c: '' }))
+    $app.db().newQuery('SELECT changes() AS c').all(casRows)
+    lock.ok = toIntLocal(casRows.length > 0 ? casRows[0].c : 0) > 0
+
     if (!lock.ok) {
       return e.json(409, {
         success: false,
@@ -331,7 +356,22 @@ routerAdd('POST', '/backend/v1/vendas/consolidar', (e) => {
     // o lock de escrita por segundos (o incidente mostrou vendas/staging com
     // centenas de milhares de linhas). deleteEmBlocos (helper do /step) aplica a
     // mesma estratégia: blocos de rowid + commit por bloco, verificação barata.
-    deleteEmBlocos('vendas_staging')
+    ;(() => {
+      const CHUNK = 20000
+      const existe = arrayOf(new DynamicModel({ r: '' }))
+      for (;;) {
+        $app
+          .db()
+          .newQuery(
+            'DELETE FROM vendas_staging WHERE rowid IN (SELECT rowid FROM vendas_staging LIMIT {:lim});',
+          )
+          .bind({ lim: CHUNK })
+          .execute()
+        existe.length = 0
+        $app.db().newQuery('SELECT rowid AS r FROM vendas_staging LIMIT 1').all(existe)
+        if (existe.length === 0) break
+      }
+    })()
 
     // Contagem de NetSales_v4 elegível (fonte única)
     const totalNetsalesRows = arrayOf(new DynamicModel({ total: '' }))
@@ -347,7 +387,8 @@ routerAdd('POST', '/backend/v1/vendas/consolidar', (e) => {
 
     if (totalRegistrosNetsales === 0) {
       // Lock liberado: nada a consolidar — status final já é 'completed'.
-      consolidarLockRelease('completed')
+      ;(globalThis.__CONSOLIDAR__ || {}).consolidarLockRelease &&
+        (globalThis.__CONSOLIDAR__ || {}).consolidarLockRelease('completed')
       setStatus({
         status: 'completed',
         etapa: 'sem_registros',
@@ -406,7 +447,8 @@ routerAdd('POST', '/backend/v1/vendas/consolidar', (e) => {
     console.error('[consolidar_iniciar] Falha ao iniciar:', errorMsg)
     // Lock liberado mesmo em falha de inicialização (regra: início→fim).
     try {
-      consolidarLockRelease('error')
+      ;(globalThis.__CONSOLIDAR__ || {}).consolidarLockRelease &&
+        (globalThis.__CONSOLIDAR__ || {}).consolidarLockRelease('error')
     } catch (_) {}
     try {
       setStatus({
@@ -436,7 +478,8 @@ routerAdd('POST', '/backend/v1/vendas/consolidar', (e) => {
 
 routerAdd('GET', '/backend/v1/vendas/consolidar/status', (e) => {
   // 0.0.510: rota de LEITURA — exige apenas token (401 sem ele).
-  const __guardErrStatus = __consolidarGuard(e, 'leitura')
+  var __cgStatus = (globalThis.__CONSOLIDAR__ || {}).consolidarGuard
+  const __guardErrStatus = __cgStatus && __cgStatus(e, 'leitura')
   if (__guardErrStatus) return __guardErrStatus
 
   const toInt = (v) => {
@@ -561,7 +604,8 @@ routerAdd('GET', '/backend/v1/vendas/consolidar/status', (e) => {
 // e responde em menos de 3 a 5 segundos, sem risco de timeout.
 routerAdd('POST', '/backend/v1/vendas/consolidar/step', (e) => {
   // 0.0.510: guarda admin/serviço + audit com IP/UA (route_guards.js)
-  const __guardErrStep = __consolidarGuard(e, 'admin')
+  var __cgStep = (globalThis.__CONSOLIDAR__ || {}).consolidarGuard
+  const __guardErrStep = __cgStep && __cgStep(e, 'admin')
   if (__guardErrStep) return __guardErrStep
 
   // BATCH_SIZE 2000 (era 10000): cada /step deve terminar rápido para o
@@ -1006,7 +1050,8 @@ routerAdd('POST', '/backend/v1/vendas/consolidar/step', (e) => {
         finished_at: new Date().toISOString(),
       })
       // Lock liberado ao final (sucesso). 0.0.510 — CAS início→fim.
-      consolidarLockRelease('completed')
+      ;(globalThis.__CONSOLIDAR__ || {}).consolidarLockRelease &&
+        (globalThis.__CONSOLIDAR__ || {}).consolidarLockRelease('completed')
 
       return e.json(200, {
         success: true,
@@ -1501,7 +1546,8 @@ routerAdd('POST', '/backend/v1/vendas/consolidar/step', (e) => {
     console.error('[consolidar_step] Exceção capturada:', errorMsg)
     // Lock liberado em falha de lote (regra: início→fim, sucesso OU falha).
     try {
-      consolidarLockRelease('error')
+      ;(globalThis.__CONSOLIDAR__ || {}).consolidarLockRelease &&
+        (globalThis.__CONSOLIDAR__ || {}).consolidarLockRelease('error')
     } catch (_) {}
     let current
     try {
