@@ -24,27 +24,27 @@
 // serial+docdate+codigo_cliente+codigo_item), ids/rotas dos endpoints.
 
 // ---- Guardas inline (copiadas de route_guards.js) ---------------------------
-// Retornam um "e.json(...)" de erro (verdadeiro) quando bloqueiam, ou null quando liberam.
+// 0.0.517 — padrão THROW (ApiError): no JSVM `return e.json()` devolve null e
+// NUNCA interrompe o handler — a guarda lança em vez de retornar erro.
 var requireAuthRoute = (e) => {
   if (!e.auth) {
-    return e.json(401, { error: 'Autenticação obrigatória.' })
+    throw new ApiError(401, 'Autenticação obrigatória.')
   }
   return null
 }
 
 var requireRoleRoute = (e, role) => {
-  var authErr = requireAuthRoute(e)
-  if (authErr) return authErr
+  requireAuthRoute(e)
   var userRole = String(e.auth.get('role') || '')
   if (role === 'admin') {
     // role 'servico' é um perfil de serviço dedicado (automação) — tem os
     // poderes administrativos operacionais, mas continua sendo um usuário normal.
     if (userRole !== 'admin' && userRole !== 'servico') {
-      return e.json(403, { error: 'Somente administradores podem executar esta operação.' })
+      throw new ApiError(403, 'Somente administradores podem executar esta operação.')
     }
   } else if (role === 'servico') {
     if (userRole !== 'servico' && userRole !== 'admin') {
-      return e.json(403, { error: 'Perfil insuficiente para esta operação.' })
+      throw new ApiError(403, 'Perfil insuficiente para esta operação.')
     }
   }
   return null
@@ -106,13 +106,17 @@ var auditComOrigem = (app, action, authRecord, details, e) => {
   }
 }
 
-// Guarda das rotas de consolidar. Retorna a resposta de erro (verdadeira)
-// quando bloqueia, ou null quando libera. Grava audit com IP + user-agent
-// em TODA chamada — aceita ou recusada.
+// Guarda das rotas de consolidar. Lança ApiError quando bloqueia (padrão THROW
+// 0.0.517) e retorna null quando libera. Grava audit com IP + user-agent em
+// TODA chamada — aceita ou recusada.
 var consolidarGuard = (e, modo) => {
   // modo: 'admin' (consolidar/step) ou 'leitura' (status).
-  var guardErr = modo === 'admin' ? requireRoleRoute(e, 'admin') : requireAuthRoute(e)
-  if (guardErr) {
+  // Padrão THROW: a guarda lança ApiError em vez de devolver resposta de erro.
+  try {
+    if (modo === 'admin') requireRoleRoute(e, 'admin')
+    else requireAuthRoute(e)
+    auditComOrigem($app, 'consolidar_' + modo, e.auth, 'consolidar/' + modo + ' autorizado', e)
+  } catch (guardThrow) {
     try {
       auditComOrigem(
         $app,
@@ -122,11 +126,8 @@ var consolidarGuard = (e, modo) => {
         e,
       )
     } catch (_) {}
-    return guardErr
+    throw guardThrow
   }
-  try {
-    auditComOrigem($app, 'consolidar_' + modo, e.auth, 'consolidar/' + modo + ' autorizado', e)
-  } catch (_) {}
   return null
 }
 

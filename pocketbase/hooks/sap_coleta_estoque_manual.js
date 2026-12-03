@@ -226,15 +226,25 @@ routerAdd('POST', '/backend/v1/admin/estoque/coletar-sap', (e) => {
   const tColeta = Date.now()
   try {
     for (pagina = 1; pagina <= MAX_PAGINAS; pagina++) {
-      const param =
-        "pc='" + String(pc).replace(/'/g, "''") + "'&pw='" + String(pw).replace(/'/g, "''") + "'"
+      // EST_PAINEL referencia :pc DUAS vezes no SQL (> e =) e :pw uma vez: o
+      // Service Layer casa ParamList com as OCORRENCIAS, na ordem. Com 2 pares
+      // (pc,pw) a pagina com ItemCode de acento/espaco volta 400/704; com 3
+      // pares (pc,pc,pw) responde 200. O formato de 2 pares fica na 2a tentativa.
+      const escParam = (v) => String(v).replace(/'/g, "''")
+      const param = "pc='" + escParam(pc) + "'&pc='" + escParam(pc) + "'&pw='" + escParam(pw) + "'"
+      const param2 = "pc='" + escParam(pc) + "'&pw='" + escParam(pw) + "'"
       // RETRY TRANSIENTE: uma unica falha 4xx/5xx na fronteira do keyset nao
       // derruba a rodada inteira. Uma segunda falha CONSECUTIVA no MESMO
       // cursor encerra a coleta.
       let r = null
       let ultimaFalha = ''
       for (let tent = 1; tent <= 2; tent++) {
-        r = slCall('POST', "/SQLQueries('" + SQL_CODE + "')/List", { ParamList: param }, 90)
+        r = slCall(
+          'POST',
+          "/SQLQueries('" + SQL_CODE + "')/List",
+          { ParamList: tent === 1 ? param : param2 },
+          90,
+        )
         if (r.status === 200) break
         ultimaFalha = 'pagina ' + pagina + ' HTTP ' + r.status + ' — ' + r.raw.slice(0, 300)
         console.log(

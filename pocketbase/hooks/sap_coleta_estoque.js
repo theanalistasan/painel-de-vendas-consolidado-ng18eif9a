@@ -235,15 +235,29 @@ globalThis.__sapColetaEstoqueReal = () => {
     const tColeta = Date.now()
     try {
       for (pagina = 1; pagina <= MAX_PAGINAS; pagina++) {
+        // EST_PAINEL referencia :pc DUAS vezes no SQL (> e =) e :pw uma vez:
+        // o Service Layer casa ParamList com as OCORRENCIAS dos placeholders,
+        // na ordem. Com 2 pares (pc,pw) a pagina cujo ItemCode tem acento/espaco
+        // (ex.: "REMESSA EXPOSICAO") volta 400/704 "Parameter error" — medido em
+        // 03/12 na pagina 242. Com 3 pares (pc,pc,pw) a mesma pagina responde
+        // 200. Mantemos o formato de 2 pares como segunda tentativa (paginas
+        // simples sempre funcionaram assim).
+        const escParam = (v) => String(v).replace(/'/g, "''")
         const param =
-          "pc='" + String(pc).replace(/'/g, "''") + "'&pw='" + String(pw).replace(/'/g, "''") + "'"
+          "pc='" + escParam(pc) + "'&pc='" + escParam(pc) + "'&pw='" + escParam(pw) + "'"
+        const param2 = "pc='" + escParam(pc) + "'&pw='" + escParam(pw) + "'"
         // RETRY TRANSIENTE: uma unica falha 4xx/5xx na fronteira do keyset nao
         // derruba a rodada inteira (241 paginas ja lidas sao descartadas). Uma
         // segunda falha CONSECUTIVA no MESMO cursor encerra a coleta.
         let r = null
         let ultimaFalha = ''
         for (let tent = 1; tent <= 2; tent++) {
-          r = slCall('POST', "/SQLQueries('" + SQL_CODE + "')/List", { ParamList: param }, 90)
+          r = slCall(
+            'POST',
+            "/SQLQueries('" + SQL_CODE + "')/List",
+            { ParamList: tent === 1 ? param : param2 },
+            90,
+          )
           if (r.status === 200) break
           ultimaFalha = 'pagina ' + pagina + ' HTTP ' + r.status + ' — ' + r.raw.slice(0, 300)
           console.log(
