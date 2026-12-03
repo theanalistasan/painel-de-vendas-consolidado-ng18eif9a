@@ -27,7 +27,7 @@
 //     estado 'completed' (dois POSTs simultâneos não resetam mais). Audit com
 //     IP + user-agent em toda chamada (auditComOrigem).
 
-routerAdd('POST', '/backend/v1/vendas/consolidar', (e) => {
+var __consolidarHandler = (e) => {
   // 0.0.510: guarda admin/serviço + audit com IP/UA (route_guards.js)
   // Goja: escopo de arquivo não cruza — guardas via globalThis (consolidar_guards.js).
   var __cg = globalThis.__CONSOLIDAR__ || {}
@@ -474,9 +474,9 @@ routerAdd('POST', '/backend/v1/vendas/consolidar', (e) => {
       status: currentStat,
     })
   }
-})
+}
 
-routerAdd('GET', '/backend/v1/vendas/consolidar/status', (e) => {
+var __consolidarStatusHandler = (e) => {
   // 0.0.510: rota de LEITURA — exige apenas token (401 sem ele).
   var __cgStatus = (globalThis.__CONSOLIDAR__ || {}).consolidarGuard
   const __guardErrStatus = __cgStatus && __cgStatus(e, 'leitura')
@@ -602,7 +602,7 @@ routerAdd('GET', '/backend/v1/vendas/consolidar/status', (e) => {
 
 // Endpoint de avanço de lote: processa exatamente 1 lote (ou finalização atômica)
 // e responde em menos de 3 a 5 segundos, sem risco de timeout.
-routerAdd('POST', '/backend/v1/vendas/consolidar/step', (e) => {
+var __consolidarStepHandler = (e) => {
   // 0.0.510: guarda admin/serviço + audit com IP/UA (route_guards.js)
   var __cgStep = (globalThis.__CONSOLIDAR__ || {}).consolidarGuard
   const __guardErrStep = __cgStep && __cgStep(e, 'admin')
@@ -1596,7 +1596,18 @@ routerAdd('POST', '/backend/v1/vendas/consolidar/step', (e) => {
       status: finalStatus,
     })
   }
-})
+}
+
+// 0.0.512 — publica os 3 handlers no globalThis (a validação in-process
+// zz_validar_0512.js chama os handlers REAIS, nunca HTTP, e o Goja não cruza
+// escopo de arquivo: sem isto, o validador lançaria "is not defined").
+globalThis.__consolidarHandler = __consolidarHandler
+globalThis.__consolidarStatusHandler = __consolidarStatusHandler
+globalThis.__consolidarStepHandler = __consolidarStepHandler
+
+routerAdd('POST', '/backend/v1/vendas/consolidar', __consolidarHandler)
+routerAdd('GET', '/backend/v1/vendas/consolidar/status', __consolidarStatusHandler)
+routerAdd('POST', '/backend/v1/vendas/consolidar/step', __consolidarStepHandler)
 
 // Endpoint: POST /backend/v1/vendas/reconstruir-resumos
 // Reconstrói as 3 tabelas de resumo SQLite (resumo_vendas_mensal, resumo_clientes_ativos, resumo_vendas_uf_regiao)

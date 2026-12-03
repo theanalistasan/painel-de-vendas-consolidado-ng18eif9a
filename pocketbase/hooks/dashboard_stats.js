@@ -2932,5 +2932,7 @@ var __dashboardStatsHandler = (e) => {
   }
 }
 
+globalThis.__dashboardStatsHandler = __dashboardStatsHandler
+
 routerAdd('POST', '/backend/v1/dashboard/stats', __dashboardStatsHandler)
 routerAdd('GET', '/backend/v1/dashboard/stats', __dashboardStatsHandler)
