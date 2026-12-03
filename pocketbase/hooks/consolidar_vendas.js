@@ -1156,8 +1156,14 @@ var __consolidarStepHandler = (e) => {
       $app.db().newQuery('SELECT COUNT(*) AS c FROM vendas_staging').all(cntStaging)
       const stagingCount = cntStaging.length > 0 ? toInt(cntStaging[0].c) : 0
 
-      if (stagingCount === 0 && totalRegistros > 0) {
-        throw new Error('Nenhum registro encontrado em staging para realizar a substituição.')
+      // 0.0.532 - REGRA DE FERRO: staging vazio NUNCA justifica zerar vendas.
+      // A guarda antiga so disparava com totalRegistros > 0; com total_registros
+      // = 0 o swap apagava vendas inteira, inseria nada e respondia done:true,
+      // sem erro - perda total silenciosa.
+      if (stagingCount === 0) {
+        throw new Error(
+          'Escrita bloqueada: vendas_staging esta vazia. Nada foi apagado da base vendas.',
+        )
       }
 
       // 5000 (era 25000): o swap também é escrita em massa e participou da
@@ -1170,27 +1176,34 @@ var __consolidarStepHandler = (e) => {
       const totalSwapSteps = Math.max(1, Math.ceil(stagingCount / SWAP_CHUNK_SIZE))
       // etapa_swap indica quantos blocos já foram copiados
       // Exemplo no campo etapa: swap_bloco_X_de_Y
+      // 0.0.532 - swapStep NAO vem daqui: `current` foi lido ANTES da trava.
+      // O valor definitivo sai da releitura feita sob a trava (mais abaixo).
       let swapStep = 0
-      if (current.etapa && current.etapa.startsWith('swap_bloco_')) {
-        const parts = current.etapa.split('_')
-        swapStep = toInt(parts[2])
-      }
 
-      // ---- 0.0.531 — TRAVA EXCLUSIVA DA FASE DE SWAP ----------------------
-      // Incidente 03/12: o swap nao era idempotente. Um cliente que desiste e
-      // reenvia dispara DUAS execucoes; as duas zeram `vendas` e uma apaga o
-      // que a outra inseriu (UNIQUE vendas.id), deixando a base pela metade.
-      // So a execucao dona do token executa o swap; as demais devolvem sem
-      // tocar em nada. Token morto (> 10 min) e' retomado.
+      // ---- 0.0.532 - TRAVA DA FASE DE SWAP --------------------------------
+      // A trava de 0.0.531 (token por requisicao, liberado so no fim) matava a
+      // continuacao legitima do MESMO run: o request seguinte via o token do
+      // anterior e devolvia swap_busy por 10 minutos. Pior: quando a trava
+      // expirava, o request que entrava decidia com base em `current`, LIDO
+      // ANTES da trava - via "bloco 0" e zerava vendas de novo, apagando o que
+      // a execucao anterior tinha inserido. E esse o caminho que reproduz o
+      // incidente de 03/12 (5.000 de 143.061 linhas).
+      //
+      // Desenho novo: mutex CURTO por request (sai no finally, em qualquer
+      // caminho), taken_at renovado a cada posse, roubo por CAS sobre o valor
+      // lido, e o status RELIDO depois da trava - so essa leitura decide zerar
+      // e qual bloco copiar.
       const meuToken = nowIso + '-' + String(Math.random()).slice(2, 10) + '-' + Date.now()
+      const agoraIso = () => new Date().toISOString()
       let souDonoDoSwap = false
+      let motivoBusy = ''
       try {
         $app
           .db()
           .newQuery(
             'INSERT OR IGNORE INTO consolidacao_swap_lock (id, token, taken_at) VALUES (1, {:tk}, {:now})',
           )
-          .bind({ tk: meuToken, now: new Date().toISOString() })
+          .bind({ tk: meuToken, now: agoraIso() })
           .execute()
         const dono = arrayOf(new DynamicModel({ token: '', taken_at: '' }))
         $app
@@ -1200,22 +1213,48 @@ var __consolidarStepHandler = (e) => {
               'FROM consolidacao_swap_lock WHERE id = 1',
           )
           .all(dono)
-        const tokenAtual = dono.length > 0 ? String(dono[0].token || '') : ''
-        if (tokenAtual === meuToken) {
+        const tokenLido = dono.length > 0 ? String(dono[0].token || '') : ''
+        const takenLido = dono.length > 0 ? String(dono[0].taken_at || '') : ''
+        const expirado = Date.now() - (Date.parse(takenLido) || 0) > 10 * 60 * 1000
+        if (tokenLido === meuToken) {
           souDonoDoSwap = true
-        } else {
-          const takenAt = Date.parse(String(dono[0].taken_at || '')) || 0
-          if (Date.now() - takenAt > 10 * 60 * 1000) {
-            $app
-              .db()
-              .newQuery(
-                'UPDATE consolidacao_swap_lock SET token = {:tk}, taken_at = {:now} WHERE id = 1',
-              )
-              .bind({ tk: meuToken, now: new Date().toISOString() })
-              .execute()
+          $app
+            .db()
+            .newQuery(
+              'UPDATE consolidacao_swap_lock SET taken_at = {:now} WHERE id = 1 AND token = {:tk}',
+            )
+            .bind({ tk: meuToken, now: agoraIso() })
+            .execute()
+        } else if (!tokenLido || expirado) {
+          // CAS sobre o valor efetivamente lido: se outro request trocou o token
+          // entre a leitura e este UPDATE, o WHERE nao casa e o roubo nao ocorre.
+          $app
+            .db()
+            .newQuery(
+              'UPDATE consolidacao_swap_lock SET token = {:tk}, taken_at = {:now} ' +
+                'WHERE id = 1 AND COALESCE(token, {:vazio}) = {:lido}',
+            )
+            .bind({ tk: meuToken, now: agoraIso(), vazio: '', lido: tokenLido })
+            .execute()
+          const conf = arrayOf(new DynamicModel({ token: '' }))
+          $app
+            .db()
+            .newQuery(
+              "SELECT COALESCE(token, '') AS token FROM consolidacao_swap_lock WHERE id = 1",
+            )
+            .all(conf)
+          if (conf.length > 0 && String(conf[0].token || '') === meuToken) {
             souDonoDoSwap = true
-            console.log('[consolidar_step] swap: token abandonado assumido')
+            console.log(
+              '[consolidar_step] swap: trava assumida (dono anterior: ' +
+                (tokenLido || 'vazio') +
+                ')',
+            )
+          } else {
+            motivoBusy = 'outra execucao tomou a trava primeiro'
           }
+        } else {
+          motivoBusy = 'outra execucao esta no swap agora'
         }
       } catch (swapLockErr) {
         console.warn('[consolidar_step] swap lock indisponivel: ' + String(swapLockErr))
@@ -1223,46 +1262,73 @@ var __consolidarStepHandler = (e) => {
       }
 
       if (!souDonoDoSwap) {
-        console.log('[consolidar_step] swap em andamento em outra execucao — devolvendo')
+        console.log(
+          '[consolidar_step] swap ocupado (' + motivoBusy + ') - devolvendo sem tocar em vendas',
+        )
         return e.json(200, {
           success: true,
           done: false,
           swap_busy: true,
-          message: 'Swap em andamento em outra execucao. Aguarde.',
+          message: 'Swap em andamento em outra execucao. Aguarde e chame /step novamente.',
           status: getStatus(),
         })
       }
 
-      // ---- RETOMADA SEGURA ------------------------------------------------
-      // So zera `vendas` quando o swap REALMENTE nao comecou. Se a etapa ja
-      // indica bloco copiado, RETOMA de onde parou — nunca zera de novo, que
-      // era o que destruia a base quando o swap era repetido.
-      const jaNoSwap = String(current.etapa || '').indexOf('swap') === 0 && swapStep > 0
-
-      if (swapStep === 0 && !jaNoSwap) {
-        setStatus({
-          etapa: 'swap_iniciando',
-          mensagem: 'Iniciando troca segura da base de vendas...',
-        })
-        // PERF (incidente 03/12): DELETE de tabela inteira em UMA instrução
-        // segurava o lock de escrita por segundos (vendas = maior tabela).
-        // Em blocos de rowid + commit por bloco, o lock fica sempre curto.
-        const t0DelVendas = Date.now()
-        deleteEmBlocos('vendas')
-        console.log(
-          '[consolidar_step] vendas zerada em blocos em ' + (Date.now() - t0DelVendas) + 'ms',
-        )
+      // 0.0.532 - mutex curto: liberado no finally, em QUALQUER caminho (fim,
+      // erro ou yield). Antes so saia no fim do swap inteiro.
+      const liberaTravaSwap = () => {
+        try {
+          $app
+            .db()
+            .newQuery('DELETE FROM consolidacao_swap_lock WHERE id = 1 AND token = {:tk}')
+            .bind({ tk: meuToken })
+            .execute()
+        } catch (liberaErr) {
+          console.warn('[consolidar_step] swap lock release: ' + String(liberaErr))
+        }
       }
 
-      if (swapStep < totalSwapSteps) {
-        const swapOffset = swapStep * SWAP_CHUNK_SIZE
-        const currentSwapStepNum = swapStep + 1
-        const etapaSwap = 'swap_bloco_' + currentSwapStepNum + '_de_' + totalSwapSteps
+      try {
+        // RELEITURA OBRIGATORIA SOB A TRAVA: `current` foi lido antes dela, entao
+        // pode estar velho. Daqui em diante este e o unico swapStep valido.
+        const fresh = getStatus()
+        const etapaFresh = String(fresh.etapa || '')
+        swapStep = etapaFresh.indexOf('swap_bloco_') === 0 ? toInt(etapaFresh.split('_')[2]) : 0
 
-        $app
-          .db()
-          .newQuery(
-            `
+        // ---- RETOMADA SEGURA ------------------------------------------------
+        // So zera `vendas` quando o swap REALMENTE nao comecou. Se a etapa ja
+        // indica bloco copiado, RETOMA de onde parou — nunca zera de novo, que
+        // era o que destruia a base quando o swap era repetido.
+        // 0.0.532 - jaNoSwap vem SO de swapStep, ja recalculado sob a trava.
+        // Antes lia `current.etapa` (lido ANTES da trava): dois requests viam
+        // "swap_iniciando"/bloco 0, ambos zeravam vendas e um apagava o que o
+        // outro inserira. E esse o caminho que deixou 5.000 de 143.061 linhas.
+        const jaNoSwap = swapStep > 0
+
+        if (swapStep === 0 && !jaNoSwap) {
+          setStatus({
+            etapa: 'swap_iniciando',
+            mensagem: 'Iniciando troca segura da base de vendas...',
+          })
+          // PERF (incidente 03/12): DELETE de tabela inteira em UMA instrução
+          // segurava o lock de escrita por segundos (vendas = maior tabela).
+          // Em blocos de rowid + commit por bloco, o lock fica sempre curto.
+          const t0DelVendas = Date.now()
+          deleteEmBlocos('vendas')
+          console.log(
+            '[consolidar_step] vendas zerada em blocos em ' + (Date.now() - t0DelVendas) + 'ms',
+          )
+        }
+
+        if (swapStep < totalSwapSteps) {
+          const swapOffset = swapStep * SWAP_CHUNK_SIZE
+          const currentSwapStepNum = swapStep + 1
+          const etapaSwap = 'swap_bloco_' + currentSwapStepNum + '_de_' + totalSwapSteps
+
+          $app
+            .db()
+            .newQuery(
+              `
           INSERT INTO vendas (
             id, tipo_documento, nf_entrega_futura, numero_sap, numero_nfe,
             data_lancamento, ultima_data_vencimento, docto_origem_destino,
@@ -1299,50 +1365,44 @@ var __consolidarStepHandler = (e) => {
           ORDER BY rowid ASC
           LIMIT {:limit} OFFSET {:offset};
         `,
-          )
-          .bind({
-            inicioJanela: getJanelaDinamica().inicioISO,
-            limit: SWAP_CHUNK_SIZE,
-            offset: swapOffset,
-          })
-          .execute()
-
-        setStatus({
-          etapa: etapaSwap,
-          mensagem:
-            'Transferindo staging para vendas (bloco ' +
-            currentSwapStepNum +
-            ' de ' +
-            totalSwapSteps +
-            ')...',
-        })
-
-        const isLastSwapStep = currentSwapStepNum >= totalSwapSteps
-        if (!isLastSwapStep) {
-          // Yield: dentro da mesma requisição processa no máx. 2 blocos de swap
-          // (ou para antes se a janela de tempo estourar) e devolve o controle
-          // ao painel — a fase de swap não pode monopolizar o banco.
-          const elapsedSw = Date.now() - swReqStart
-          const nextSwapStep = currentSwapStepNum
-          const canContinueSwap =
-            nextSwapStep < totalSwapSteps &&
-            nextSwapStep - swapStep < SWAP_MAX_STEPS_PER_REQUEST &&
-            elapsedSw < STEP_MAX_WINDOW_MS
-          if (canContinueSwap) {
-            setStatus({
-              etapa: 'swap_bloco_' + (nextSwapStep + 1) + '_de_' + totalSwapSteps,
-              mensagem:
-                'Transferindo staging para vendas (bloco ' +
-                (nextSwapStep + 1) +
-                ' de ' +
-                totalSwapSteps +
-                ')...',
+            )
+            .bind({
+              inicioJanela: getJanelaDinamica().inicioISO,
+              limit: SWAP_CHUNK_SIZE,
+              offset: swapOffset,
             })
-            const swOffset2 = nextSwapStep * SWAP_CHUNK_SIZE
-            $app
-              .db()
-              .newQuery(
-                `
+            .execute()
+
+          // 0.0.532 - marca DEPOIS do insert: se o insert falhar, a etapa continua
+          // apontando para ESTE bloco e a retomada o refaz, em vez de pula-lo.
+          setStatus({
+            etapa: etapaSwap,
+            mensagem:
+              'Transferindo staging para vendas (bloco ' +
+              currentSwapStepNum +
+              ' de ' +
+              totalSwapSteps +
+              ')...',
+          })
+
+          const isLastSwapStep = currentSwapStepNum >= totalSwapSteps
+          if (!isLastSwapStep) {
+            // Yield: dentro da mesma requisição processa no máx. 2 blocos de swap
+            // (ou para antes se a janela de tempo estourar) e devolve o controle
+            // ao painel — a fase de swap não pode monopolizar o banco.
+            const elapsedSw = Date.now() - swReqStart
+            const nextSwapStep = currentSwapStepNum
+            const canContinueSwap =
+              nextSwapStep < totalSwapSteps &&
+              nextSwapStep - swapStep < SWAP_MAX_STEPS_PER_REQUEST &&
+              elapsedSw < STEP_MAX_WINDOW_MS
+            if (canContinueSwap) {
+              // 0.0.532 - a etapa NAO e marcada antes do insert (ver abaixo).
+              const swOffset2 = nextSwapStep * SWAP_CHUNK_SIZE
+              $app
+                .db()
+                .newQuery(
+                  `
           INSERT INTO vendas (id, tipo_documento, nf_entrega_futura, numero_sap, numero_nfe,
             data_lancamento, ultima_data_vencimento, docto_origem_destino,
             data_origem_destino, condicao_pagamento, codigo_cliente,
@@ -1377,114 +1437,111 @@ var __consolidarStepHandler = (e) => {
           ORDER BY rowid ASC
           LIMIT {:limit} OFFSET {:offset};
         `,
-              )
-              .bind({
-                inicioJanela: getJanelaDinamica().inicioISO,
-                limit: SWAP_CHUNK_SIZE,
-                offset: swOffset2,
+                )
+                .bind({
+                  inicioJanela: getJanelaDinamica().inicioISO,
+                  limit: SWAP_CHUNK_SIZE,
+                  offset: swOffset2,
+                })
+                .execute()
+              // 0.0.532 - marca DEPOIS do insert (mesmo motivo do bloco anterior).
+              setStatus({
+                etapa: 'swap_bloco_' + (nextSwapStep + 1) + '_de_' + totalSwapSteps,
+                mensagem:
+                  'Transferindo staging para vendas (bloco ' +
+                  (nextSwapStep + 1) +
+                  ' de ' +
+                  totalSwapSteps +
+                  ')...',
               })
-              .execute()
-            setStatus({
-              etapa: 'swap_bloco_' + (nextSwapStep + 1) + '_de_' + totalSwapSteps,
-              mensagem:
-                'Transferindo staging para vendas (bloco ' +
-                (nextSwapStep + 1) +
-                ' de ' +
-                totalSwapSteps +
-                ')...',
-            })
+              console.log(
+                '[consolidar_step] swap blocos ' +
+                  (swapStep + 1) +
+                  '-' +
+                  (nextSwapStep + 1) +
+                  '/' +
+                  totalSwapSteps +
+                  ' em ' +
+                  (Date.now() - swReqStart) +
+                  'ms (yield de 2 blocos)',
+              )
+              return e.json(200, {
+                success: true,
+                done: false,
+                swap_step: nextSwapStep + 1,
+                total_swap_steps: totalSwapSteps,
+                status: getStatus(),
+              })
+            }
+
             console.log(
-              '[consolidar_step] swap blocos ' +
-                (swapStep + 1) +
-                '-' +
-                (nextSwapStep + 1) +
+              '[consolidar_step] swap bloco ' +
+                currentSwapStepNum +
                 '/' +
                 totalSwapSteps +
                 ' em ' +
                 (Date.now() - swReqStart) +
-                'ms (yield de 2 blocos)',
+                'ms (yield: janela de tempo)',
             )
             return e.json(200, {
               success: true,
               done: false,
-              swap_step: nextSwapStep + 1,
+              swap_step: currentSwapStepNum,
               total_swap_steps: totalSwapSteps,
               status: getStatus(),
             })
           }
-
-          console.log(
-            '[consolidar_step] swap bloco ' +
-              currentSwapStepNum +
-              '/' +
-              totalSwapSteps +
-              ' em ' +
-              (Date.now() - swReqStart) +
-              'ms (yield: janela de tempo)',
-          )
-          return e.json(200, {
-            success: true,
-            done: false,
-            swap_step: currentSwapStepNum,
-            total_swap_steps: totalSwapSteps,
-            status: getStatus(),
-          })
         }
-      }
 
-      // Concluiu todos os blocos de swap
-      const t0SwapFim = Date.now()
-      deleteEmBlocos('vendas_staging')
-      console.log('[consolidar_step] staging limpo em ' + (Date.now() - t0SwapFim) + 'ms')
-      // 0.0.531 — libera a trava da fase de swap (so o dono do token libera).
-      try {
-        $app
-          .db()
-          .newQuery('DELETE FROM consolidacao_swap_lock WHERE id = 1 AND token = {:tk}')
-          .bind({ tk: meuToken })
-          .execute()
-      } catch (swapRelErr) {
-        console.warn('[consolidar_step] swap lock release: ' + String(swapRelErr))
-      }
-      // Consolidação concluída: invalida o cache de opções dinâmicas dos filtros
-      // (30 min) e o cache do dashboard (5 min) para refletir os dados novos.
-      try {
-        if (typeof globalThis !== 'undefined' && globalThis.__skipFilterOptionsCache) {
-          globalThis.__skipFilterOptionsCache = new Map()
-          console.log(
-            'consolidar_vendas: __skipFilterOptionsCache invalidado (consolidação concluída)',
-          )
+        // Concluiu todos os blocos de swap
+        const t0SwapFim = Date.now()
+        deleteEmBlocos('vendas_staging')
+        console.log('[consolidar_step] staging limpo em ' + (Date.now() - t0SwapFim) + 'ms')
+        // Consolidação concluída: invalida o cache de opções dinâmicas dos filtros
+        // (30 min) e o cache do dashboard (5 min) para refletir os dados novos.
+        try {
+          if (typeof globalThis !== 'undefined' && globalThis.__skipFilterOptionsCache) {
+            globalThis.__skipFilterOptionsCache = new Map()
+            console.log(
+              'consolidar_vendas: __skipFilterOptionsCache invalidado (consolidação concluída)',
+            )
+          }
+        } catch (cacheErr) {
+          console.warn('consolidar_vendas: falha ao invalidar cache de opções:', cacheErr)
         }
-      } catch (cacheErr) {
-        console.warn('consolidar_vendas: falha ao invalidar cache de opções:', cacheErr)
-      }
-      try {
-        if (typeof globalThis !== 'undefined' && globalThis.__skipDashboardCache) {
-          globalThis.__skipDashboardCache.clear()
-          console.log('consolidar_vendas: __skipDashboardCache invalidado (consolidação concluída)')
+        try {
+          if (typeof globalThis !== 'undefined' && globalThis.__skipDashboardCache) {
+            globalThis.__skipDashboardCache.clear()
+            console.log(
+              'consolidar_vendas: __skipDashboardCache invalidado (consolidação concluída)',
+            )
+          }
+        } catch (dashCacheErr) {
+          console.warn('consolidar_vendas: falha ao invalidar cache do dashboard:', dashCacheErr)
         }
-      } catch (dashCacheErr) {
-        console.warn('consolidar_vendas: falha ao invalidar cache do dashboard:', dashCacheErr)
+
+        setStatus({
+          status: 'completed',
+          etapa: 'concluido',
+          lote_atual: totalBatches,
+          registros_processados: stagingCount,
+          total_registros: stagingCount,
+          mensagem:
+            'Consolidação de vendas concluída com sucesso (' + stagingCount + ' registros).',
+          finished_at: new Date().toISOString(),
+        })
+        // Lock liberado ao final (sucesso). 0.0.510 — CAS início→fim.
+        // GUARDA INLINE: consolidarLockRelease vive neste arquivo.
+        consolidarLockRelease('completed')
+
+        return e.json(200, {
+          success: true,
+          done: true,
+          status: getStatus(),
+        })
+      } finally {
+        liberaTravaSwap()
       }
-
-      setStatus({
-        status: 'completed',
-        etapa: 'concluido',
-        lote_atual: totalBatches,
-        registros_processados: stagingCount,
-        total_registros: stagingCount,
-        mensagem: 'Consolidação de vendas concluída com sucesso (' + stagingCount + ' registros).',
-        finished_at: new Date().toISOString(),
-      })
-      // Lock liberado ao final (sucesso). 0.0.510 — CAS início→fim.
-      // GUARDA INLINE: consolidarLockRelease vive neste arquivo.
-      consolidarLockRelease('completed')
-
-      return e.json(200, {
-        success: true,
-        done: true,
-        status: getStatus(),
-      })
     }
 
     // Processa lote atual
