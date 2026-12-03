@@ -1,31 +1,24 @@
 // 0023: adiciona campo user_agent à coleção audit_logs
 // (recomendação do Maestro — 0.0.509: audit com origem).
-// rollback: nenhum conteúdo é perdido; apenas devolve o schema anterior.
+// Idempotente: só adiciona o campo se ele ainda não existir.
+// rollback: remove o campo (nenhum conteúdo é perdido além dele).
 migrate(
   (app) => {
     const col = app.findCollectionByNameOrId('audit_logs')
-    let fields = col.fields
-    let jaExiste = false
-    for (let i = 0; i < fields.length; i++) {
-      if (fields[i].name === 'user_agent') jaExiste = true
-    }
-    if (jaExiste) return
-    fields.add(
-      new Field({
-        type: 'text',
+    if (col.fields.getByName('user_agent')) return
+    col.fields.add(
+      new TextField({
         name: 'user_agent',
+        required: false,
       }),
     )
-    col.set(fields)
     app.save(col)
   },
   (app) => {
-    const col = app.findCollectionByNameOrId('audit_logs')
-    const fields = col.fields
-    for (let i = fields.length - 1; i >= 0; i--) {
-      if (fields[i].name === 'user_agent') fields.remove(i)
-    }
-    col.set(fields)
-    app.save(col)
+    try {
+      const col = app.findCollectionByNameOrId('audit_logs')
+      col.fields.removeByName('user_agent')
+      app.save(col)
+    } catch (_) {}
   },
 )
