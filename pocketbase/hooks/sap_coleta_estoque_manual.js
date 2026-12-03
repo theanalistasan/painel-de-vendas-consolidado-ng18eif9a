@@ -54,7 +54,9 @@ routerAdd('POST', '/backend/v1/admin/estoque/coletar-sap', (e) => {
   const inicioIso = new Date().toISOString()
 
   const SQL_CODE = 'EST_PAINEL'
-  const TOP_N = 19
+  // O Service Layer devolve no máximo 20 linhas por execução: 20 por página
+  // fecha a base de ~5.596 linhas em ~281 páginas (era TOP 19 -> ~295 idas).
+  const TOP_N = 20
   const MIN_LINHAS = 1000
   const MAX_PAGINAS = 600
 
