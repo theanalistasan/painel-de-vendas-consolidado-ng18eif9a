@@ -241,7 +241,7 @@ routerAdd('POST', '/backend/v1/netsales/cursor', (e) => {
   }
 
   // ── SQL (verificado em PRD) ──
-  const COD_P = 'NSV_CUR_P'
+  const COD_P = 'NSV_CP7'
   const COD_I = 'NSV_CUR_I'
 
   // Imposto POR DOCUMENTO: SUM do INV4 com todos os staType exceto 40/41/42.
@@ -250,7 +250,7 @@ routerAdd('POST', '/backend/v1/netsales/cursor', (e) => {
   // TaxTotal anula e o Liquido vira a mercadoria. A formula do Neo precisa do
   // total de todos os tributos, que so existe no INV4.
   // Uma chamada por documento (DocEntry e unico) — nao multiplica linha.
-  const COD_INV4 = 'NSV_CUR_T'
+  const COD_INV4 = 'NSV_CT7'
   const sqlT =
     'SELECT T4."LineNum" AS "linha", SUM(T4."TaxSum") AS "impostos" ' +
     'FROM "INV4" T4 WHERE T4."DocEntry" = :pd ' +
@@ -296,10 +296,24 @@ routerAdd('POST', '/backend/v1/netsales/cursor', (e) => {
   // (sqlI nao e mais usada)
   const sqlI = ''
 
-  // Garante as duas consultas salvas (codigo fixo: o cursor atravessa chamadas)
+  // Garante a consulta salva. IMPORTANTE: se ela ja existe COM OUTRO SQL, apaga
+  // e recria. So verificar a existencia deixava o SQL antigo em pe e a mudanca
+  // de filtro nunca chegava ao ERP (162 linhas em vez de 68 em 04/12).
   const garantir = (cod, nome, sql) => {
     const at = slGet("/SQLQueries('" + cod + "')", 25)
-    if (at.status === 200) return true
+    if (at.status === 200) {
+      let igual = false
+      try {
+        const j = JSON.parse(at.raw || '{}')
+        const norm = (s) =>
+          String(s || '')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .toLowerCase()
+        igual = norm(j.SqlText) === norm(sql)
+      } catch (_) {}
+      if (igual) return true
+    }
     const c = sl('/SQLQueries', { SqlCode: cod, SqlName: nome, SqlText: sql }, 40)
     return c.status === 201 || c.status === 200 || c.status === 204
   }

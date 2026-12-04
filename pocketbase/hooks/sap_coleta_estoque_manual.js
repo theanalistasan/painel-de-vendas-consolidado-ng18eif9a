@@ -79,6 +79,97 @@ routerAdd('POST', '/backend/v1/admin/estoque/coletar-sap', (e) => {
     ' AND (T1."ItemCode" > :pc OR (T1."ItemCode" = :pc AND T0."WhsCode" > :pw))' +
     ' ORDER BY T1."ItemCode", T0."WhsCode"'
 
+  // ---- TRAVA DE CONCORRENCIA (04/12) ----------------------------------------
+  // O cron do sistema e a chamada manual (inclusive a de um cron externo do
+  // Neo) usam a MESMA consulta salva EST_PAINEL no SAP. Duas rodadas
+  // simultaneas pisam no mesmo SqlText e no mesmo cursor: a que perde a
+  // corrida morre no meio sem gravar e sem log de desfecho. O dry-run NAO
+  // entra na trava, porque nao grava nada e serve justamente para diagnostico
+  // enquanto outra coleta roda.
+  // ---------------------------------------------------------------------------
+  const TRAVA_MINUTOS = 10
+  let travaOk = false
+  const soltarTrava = (desfecho) => {
+    if (!travaOk) return
+    travaOk = false
+    try {
+      $app
+        .db()
+        .newQuery(
+          'UPDATE manutencao_sap SET ativo = 0, mensagem = {:m}, updated_at = {:u} WHERE id = 1',
+        )
+        .bind({ m: String(desfecho).slice(0, 200), u: new Date().toISOString() })
+        .execute()
+    } catch (soltarErr) {
+      console.log(
+        '[atualizar-estoque] aviso: falha ao soltar a trava (manual) — ' +
+          String(soltarErr.message || soltarErr),
+      )
+    }
+  }
+
+  if (!DRY_RUN) {
+    try {
+      const tRows = arrayOf(
+        new DynamicModel({ ativo: 0, mensagem: '', iniciado_em: '', expira_em: '' }),
+      )
+      $app
+        .db()
+        .newQuery('SELECT ativo, mensagem, iniciado_em, expira_em FROM manutencao_sap WHERE id = 1')
+        .all(tRows)
+      const t = tRows.length > 0 ? tRows[0] : null
+      const agora = new Date()
+      let emAndamento = false
+      if (t && Number(t.ativo) === 1 && t.expira_em) {
+        const exp = new Date(String(t.expira_em))
+        emAndamento = !isNaN(exp.getTime()) && exp.getTime() > agora.getTime()
+      }
+      if (emAndamento) {
+        const desde = String(t.iniciado_em || '?')
+        const quem = String(t.mensagem || '').slice(0, 120)
+        console.log(
+          '[atualizar-estoque] IGNORADA (manual): coleta em andamento desde ' +
+            desde +
+            ' (' +
+            quem +
+            ').',
+        )
+        return e.json(409, {
+          ok: false,
+          etapa: 'coleta em andamento',
+          detalhe:
+            'Ja existe uma coleta de estoque rodando desde ' +
+            desde +
+            ' (' +
+            quem +
+            '). Aguarde ela terminar — o marcador expira em ate ' +
+            TRAVA_MINUTOS +
+            ' min.',
+        })
+      }
+      const expiraEm = new Date(agora.getTime() + TRAVA_MINUTOS * 60 * 1000).toISOString()
+      $app
+        .db()
+        .newQuery(
+          'UPDATE manutencao_sap SET ativo = 1, mensagem = {:m}, iniciado_em = {:i}, ' +
+            'expira_em = {:e}, updated_at = {:u} WHERE id = 1',
+        )
+        .bind({
+          m: 'coleta de estoque (manual)',
+          i: inicioIso,
+          e: expiraEm,
+          u: agora.toISOString(),
+        })
+        .execute()
+      travaOk = true
+    } catch (travaErr) {
+      console.log(
+        '[atualizar-estoque] aviso: trava indisponivel (manual) — ' +
+          String(travaErr.message || travaErr),
+      )
+    }
+  }
+
   const falhar = (etapa, msg) => {
     const msgTxt = String(msg).slice(0, 800)
     // LOG OBRIGATORIO: console.log vai para o stream 'hooks' dos logs. Nunca
@@ -92,6 +183,7 @@ routerAdd('POST', '/backend/v1/admin/estoque/coletar-sap', (e) => {
         msgTxt,
     )
     $app.logger().error('sap_coleta_estoque_manual: ' + etapa, 'err', msg)
+    soltarTrava('manual falhou: ' + etapa)
     return e.json(502, { ok: false, etapa: etapa, detalhe: String(msg).slice(0, 500) })
   }
 

@@ -187,6 +187,7 @@ cronAdd(
         'sap_coleta_estoque_falha',
         etapa + ' em ' + inicioIso + '. Base de Estoque NAO alterada. Erro: ' + msgTxt,
       )
+      soltarTrava('ultima coleta falhou: ' + etapa)
       return { ok: false, etapa: etapa, detalhe: String(msg).slice(0, 400) }
     }
 
