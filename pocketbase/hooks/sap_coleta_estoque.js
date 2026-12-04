@@ -24,7 +24,7 @@
 // Nenhum helper, const ou function no topo do arquivo (o deploy rejeita com "Hook scoping error").
 cronAdd(
   'sap_coleta_estoque_real',
-  '45 11,15,19 * * 1-6',
+  '50 11,15,19 * * 1-6',
   () => {
     const startedAt = Date.now()
     const inicioIso = new Date().toISOString()

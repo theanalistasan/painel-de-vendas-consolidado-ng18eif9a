@@ -29,7 +29,7 @@
 // Regra de escopo do Skip (PocketBase JSVM): TODA a logica vive DENTRO do callback.
 // Nenhum helper, const ou function no topo do arquivo (o deploy rejeita com "Hook scoping error").
 
-cronAdd('sap_coleta_tipos_cliente', '50 11 * * 1-6', () => {
+cronAdd('sap_coleta_tipos_cliente', '55 11 * * 1-6', () => {
   const startedAt = Date.now()
   const inicioIso = new Date().toISOString()
 

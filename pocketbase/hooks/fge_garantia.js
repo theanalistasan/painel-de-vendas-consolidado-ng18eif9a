@@ -120,7 +120,13 @@ routerAdd(
 
     // ---- Defesa extra: o Painel tambem esconde os internos -----------------
     // O feed ja traz sem_internos=1, mas se a versao do FGE ignorar o
-    // parametro, o e-mail @rolanddg.com.br nao passa daqui.
+    // parametro, o e-mail interno nao passa daqui.
+    //
+    // 04/12/2026 (decisao do Silvio): o filtro do FGE cobre so
+    // @rolanddg.com.br, e um registro de teste com @roland.com.br estava
+    // passando como se fosse cliente. Aqui escondemos os DOIS dominios
+    // corporativos da Roland, para a lista nascer so com cliente de verdade.
+    const DOMINIOS_INTERNOS = ['@rolanddg.com.br', '@roland.com.br']
     const filtrados = []
     let internos = 0
     for (let i = 0; i < coletados.length; i++) {
@@ -128,7 +134,14 @@ routerAdd(
       const mail = String((it && it.owner_email) || '')
         .trim()
         .toLowerCase()
-      if (mail.endsWith('@rolanddg.com.br')) {
+      let ehInterno = false
+      for (let d = 0; d < DOMINIOS_INTERNOS.length; d++) {
+        if (mail.endsWith(DOMINIOS_INTERNOS[d])) {
+          ehInterno = true
+          break
+        }
+      }
+      if (ehInterno) {
         internos += 1
         continue
       }
