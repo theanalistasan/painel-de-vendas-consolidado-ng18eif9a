@@ -996,6 +996,22 @@ var __consolidarStepHandler = (e) => {
           })
           const t0SwapRename = Date.now()
           let linhasTrocadas = 0
+          // Colunas de `vendas_staging` na ordem do CREATE TABLE. Nomear as
+          // colunas no INSERT e no SELECT é obrigatório: `vendas` tem
+          // `tem_racnew` e `serial_equipamento` em posições diferentes.
+          const COLS_SQL =
+            'id, tipo_documento, nf_entrega_futura, numero_sap, numero_nfe, ' +
+            'data_lancamento, ultima_data_vencimento, docto_origem_destino, ' +
+            'data_origem_destino, condicao_pagamento, codigo_cliente, ' +
+            'nome_cliente, numero_linha, codigo_item, descricao_item, ' +
+            'quantidade, qty_kg_lt, preco_item, desconto_linha, icms, pis, ' +
+            'cofins, ipi, icms_partilha, total_linha, utilizacao, ' +
+            'nome_vendedor, custo_item, nome_filial, conta, estado, cidade, ' +
+            'grupo_cliente, mercado, usuario_emissor_pedido, itms_grp_nam, ' +
+            'numero_documento_netsales, serial_equipamento, preco_unitario, total_nf_sem_frete, ' +
+            'total_nf_novo, valor_liquido, custo_total, classificacao, ' +
+            'vendedor_revenda, grupo_item, vendedor_cliente, origem, ' +
+            'tem_netsales, status_cadastro, tipo_pn, tipo_cliente, data_carga, created, updated'
           $app.runInTransaction((txApp) => {
             const db = txApp.db()
             const rac = arrayOf(new DynamicModel({ c: '' }))
