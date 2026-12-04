@@ -351,9 +351,6 @@ routerAdd('POST', '/backend/v1/netsales/cursor', (e) => {
   if (!garantir(COD_P, 'NetSales Cursor P', sqlP)) {
     return e.json(502, { success: false, etapa: 'consulta_principal' })
   }
-  if (!garantir(COD_I, 'NetSales Cursor I', sqlI)) {
-    return e.json(502, { success: false, etapa: 'consulta_impostos' })
-  }
   if (!garantir(COD_INV4, 'NetSales Cursor T', sqlT)) {
     return e.json(502, { success: false, etapa: 'consulta_tributos' })
   }
