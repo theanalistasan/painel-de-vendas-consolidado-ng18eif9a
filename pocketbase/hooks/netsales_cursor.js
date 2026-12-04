@@ -212,6 +212,18 @@ routerAdd('POST', '/backend/v1/netsales/cursor', (e) => {
   }
 
   const esc = (v) => String(v).replace(/'/g, "''")
+
+  // O SAP devolve DocDate como '2026-12-01' mas as vezes vem '20261201'.
+  // Normaliza para ISO (AAAA-MM-DD) para casar com netsales.docdate.
+  const isoData = (v) => {
+    const s = String(v || '').trim()
+    if (!s) return ''
+    if (s.length >= 10 && s.charAt(4) === '-') return s.slice(0, 10)
+    if (s.length === 8 && /^[0-9]{8}$/.test(s)) {
+      return s.slice(0, 4) + '-' + s.slice(4, 6) + '-' + s.slice(6, 8)
+    }
+    return s.slice(0, 10)
+  }
   const sl = (path, payload, timeout) => {
     try {
       const res = $http.send({
@@ -412,7 +424,7 @@ routerAdd('POST', '/backend/v1/netsales/cursor', (e) => {
               ch: parseInt(it.chave, 10) || 0,
               li: parseInt(it.linha, 10) || 0,
               nu: String(it.numero || ''),
-              dc: String(it.docdate || '').slice(0, 10),
+              dc: isoData(it.docdate),
               cl: String(it.cliente || ''),
               nc: String(it.nome_cliente || ''),
               se: String(it.serial || ''),
