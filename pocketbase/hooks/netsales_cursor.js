@@ -240,6 +240,22 @@ routerAdd('POST', '/backend/v1/netsales/cursor', (e) => {
     }
   }
 
+  // DELETE no Service Layer (usado para recriar consulta quando o SQL muda).
+  // Sem passar pelo sl(), que sempre manda body: DELETE com body da erro.
+  const slDel = (path, timeout) => {
+    try {
+      const res = $http.send({
+        url: SAP_URL + path,
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json', Cookie: 'B1SESSION=' + sid },
+        timeout: timeout || 30,
+      })
+      return { status: Number(res.statusCode) || 0, raw: String(res.raw || '') }
+    } catch (err) {
+      return { status: -1, raw: String(err.message || err) }
+    }
+  }
+
   // ── SQL (verificado em PRD) ──
   const COD_P = 'NSV_CP7'
   const COD_I = 'NSV_CUR_I'
@@ -313,9 +329,24 @@ routerAdd('POST', '/backend/v1/netsales/cursor', (e) => {
         igual = norm(j.SqlText) === norm(sql)
       } catch (_) {}
       if (igual) return true
+      // SQL mudou: precisa sair a antiga ANTES do POST, senao volta -2035
+      // 'entry already exists' — foi o 502 de 04/12 16:15.
+      const d = slDel("/SQLQueries('" + cod + "')", 30)
+      if (!(d.status === 200 || d.status === 204)) {
+        console.error(
+          '[netsales_cursor] delete ' + cod + ' HTTP ' + d.status + ' ' + d.raw.slice(0, 120),
+        )
+        return false
+      }
     }
     const c = sl('/SQLQueries', { SqlCode: cod, SqlName: nome, SqlText: sql }, 40)
-    return c.status === 201 || c.status === 200 || c.status === 204
+    if (!(c.status === 201 || c.status === 200 || c.status === 204)) {
+      console.error(
+        '[netsales_cursor] criar ' + cod + ' HTTP ' + c.status + ' ' + c.raw.slice(0, 200),
+      )
+      return false
+    }
+    return true
   }
   if (!garantir(COD_P, 'NetSales Cursor P', sqlP)) {
     return e.json(502, { success: false, etapa: 'consulta_principal' })
