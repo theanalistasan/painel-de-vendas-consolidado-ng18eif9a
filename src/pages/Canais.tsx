@@ -198,7 +198,8 @@ export default function Canais() {
     } catch {
       // ignora
     }
-    return 'none'
+    // Padrão inicial (primeira visita / sem escolha salva): agrupado por Inside e recolhido
+    return 'inside'
   })
 
   const handleSelectGroupByLevel = useCallback(
