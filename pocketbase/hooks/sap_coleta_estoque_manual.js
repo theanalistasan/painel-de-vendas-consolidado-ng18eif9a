@@ -232,7 +232,74 @@ routerAdd('POST', '/backend/v1/admin/estoque/coletar-sap', (e) => {
       // Service Layer casa ParamList com as OCORRENCIAS, na ordem. Com 2 pares
       // (pc,pw) a pagina com ItemCode de acento/espaco volta 400/704; com 3
       // pares (pc,pc,pw) responde 200. O formato de 2 pares fica na 2a tentativa.
-      const escParam = (v) => String(v).replace(/'/g, "''")
+      // CAUSA RAIZ MEDIDA (04/12, testado direto no SAP): o Service Layer
+      // RECUSA caractere nao-ASCII no ParamList -- devolve 400/704
+      // "Parameter error". Parar na pagina 242 era o ItemCode
+      // "REMESSA EXPOSICAO" (com C-cedilha e til), fixo na base: todo ciclo
+      // morria no mesmo ponto. Enviando o cursor SEM acento a consulta
+      // responde 200 e devolve as MESMAS linhas (o banco compara sem
+      // diferenciar acentuacao) -- validado: pc='REMESSA EXPOSICAO' retornou
+      // o item "REMESSA EXPOSICAO" com C-cedilha.
+      const semAcento = (s) => {
+        const t = String(s)
+        try {
+          if (typeof t.normalize === 'function') {
+            return t.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+          }
+        } catch (_) {}
+        const mapa = {
+          À: 'A',
+          Á: 'A',
+          Â: 'A',
+          Ã: 'A',
+          Ä: 'A',
+          È: 'E',
+          É: 'E',
+          Ê: 'E',
+          Ë: 'E',
+          Ì: 'I',
+          Í: 'I',
+          Î: 'I',
+          Ï: 'I',
+          Ò: 'O',
+          Ó: 'O',
+          Ô: 'O',
+          Õ: 'O',
+          Ö: 'O',
+          Ù: 'U',
+          Ú: 'U',
+          Û: 'U',
+          Ü: 'U',
+          Ç: 'C',
+          Ñ: 'N',
+          à: 'A',
+          á: 'A',
+          â: 'A',
+          ã: 'A',
+          ä: 'A',
+          è: 'E',
+          é: 'E',
+          ê: 'E',
+          ë: 'E',
+          ì: 'I',
+          í: 'I',
+          î: 'I',
+          ï: 'I',
+          ò: 'O',
+          ó: 'O',
+          ô: 'O',
+          õ: 'O',
+          ö: 'O',
+          ù: 'U',
+          ú: 'U',
+          û: 'U',
+          ü: 'U',
+          ç: 'C',
+          ñ: 'N',
+        }
+        return t.replace(/[^\x00-\x7F]/g, (ch) => mapa[ch] || ch)
+      }
+      const escParam = (v) => semAcento(v).replace(/'/g, "''")
       const param = "pc='" + escParam(pc) + "'&pc='" + escParam(pc) + "'&pw='" + escParam(pw) + "'"
       const param2 = "pc='" + escParam(pc) + "'&pw='" + escParam(pw) + "'"
       // RETRY TRANSIENTE: uma unica falha 4xx/5xx na fronteira do keyset nao
