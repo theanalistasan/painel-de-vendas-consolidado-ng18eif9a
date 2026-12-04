@@ -171,9 +171,22 @@ cronAdd('netsales_consolidar_auto', '25 11,15,19 * * 1-6', () => {
 
   // ---- Caso 2: ha trabalho novo? ---------------------------------------
   // "Trabalho novo" = staging carregado DEPOIS da ultima consolidacao terminar.
-  // Comparacao por string ISO funciona porque o formato e fixo (AAAA-MM-DDTHH:MM).
-  const marcoConsolidacao = st.finished_at || st.data_carga || ''
-  const temTrabalhoNovo = !!cargaStaging && (!marcoConsolidacao || cargaStaging > marcoConsolidacao)
+  //
+  // ATENCAO ao FORMATO (erro pego em 04/12/2026): os dois lados gravam datas em
+  // formatos diferentes — a consolidacao usa ISO com 'T' e 'Z'
+  // (2026-12-04T18:48:50.391Z) e o staging do NetSales usa o formato do
+  // PocketBase com ESPACO (2026-12-04 18:45:25.769Z). Comparar as strings cruas
+  // da 'T' > ' ' e bagunca a ordem: a consolidacao pareceria sempre mais nova
+  // (nunca consolidaria de novo) ou sempre mais velha (consolidaria sem parar).
+  // Normalizamos os dois para 'AAAA-MM-DD HH:MM:SS.mmm' antes de comparar.
+  const normData = (s) =>
+    String(s || '')
+      .replace('T', ' ')
+      .replace('Z', '')
+      .trim()
+  const marcoConsolidacao = normData(st.finished_at || st.data_carga || '')
+  const cargaNorm = normData(cargaStaging)
+  const temTrabalhoNovo = !!cargaNorm && (!marcoConsolidacao || cargaNorm > marcoConsolidacao)
 
   if (!temTrabalhoNovo) {
     return {
