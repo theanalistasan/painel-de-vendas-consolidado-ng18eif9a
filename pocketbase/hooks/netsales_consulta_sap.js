@@ -199,6 +199,51 @@ routerAdd('GET', '/backend/v1/netsales/validar', (e) => {
   }
 
   if (modo === 'validar') {
+    // BISSECCAO: o EST_PAINEL e o controle positivo (o Neo verificou em PRD,
+    // roda em producao hoje). Se ELE der 701, o problema e ambiente/credencial.
+    // Se ele passar, o problema esta no meu texto e a escada mostra onde.
+    tentar(
+      '00_controle_EST_PAINEL',
+      'SELECT TOP 20 T1."ItemCode" AS "codigo_item", T1."ItemName" AS "descricao_item", T1."FrgnName" AS "descricao_ingles", T1."MatGrp" AS "codigo_grupo", T1."ItmsGrpCod" AS "codigo_subgrupo", T2."ItmsGrpNam" AS "nome_subgrupo", T1."SWW" AS "item_code", T0."WhsCode" AS "deposito", T0."OnHand" AS "quantidade_estoque", T0."OnOrder" AS "em_transito", T0."IsCommited" AS "pedido_venda", T0."AvgPrice" AS "custo_item", T1."U_ULTIMAVENDA" AS "ultima_venda" FROM "OITM" T1 LEFT JOIN "OITW" T0 ON T1."ItemCode" = T0."ItemCode" LEFT JOIN "OITB" T2 ON T2."ItmsGrpCod" = T1."ItmsGrpCod" WHERE T1."validFor" = \'Y\' AND T0."WhsCode" IN (\'01\',\'20\') AND T1."MatGrp" IN (1,2,4,5,30) AND (T1."ItemCode" > :pc OR (T1."ItemCode" = :pc AND T0."WhsCode" > :pw)) ORDER BY T1."ItemCode", T0."WhsCode"',
+    )
+
+    // Escada: isola qual construcao quebra
+    tentar('01_uma_coluna', 'SELECT TOP 19 T0."DocEntry" AS "DocEntry" FROM "OINV" T0')
+
+    tentar(
+      '02_colunas_renomeadas',
+      'SELECT TOP 19 T0."DocEntry" AS "chave", T0."DocNum" AS "numero", ' +
+        'T0."DocDate" AS "docdate" FROM "OINV" T0',
+    )
+
+    tentar(
+      '03_join_inv1',
+      'SELECT TOP 19 T0."DocEntry" AS "chave", T0L."LineNum" AS "linha" ' +
+        'FROM "INV1" T0L INNER JOIN "OINV" T0 ON T0."DocEntry" = T0L."DocEntry"',
+    )
+
+    tentar(
+      '04_subquery_inv4',
+      'SELECT TOP 19 T0."DocEntry" AS "chave", ' +
+        '(SELECT SUM(T4."TaxSum") FROM "INV4" T4 WHERE T4."DocEntry" = T0L."DocEntry" ' +
+        'AND T4."LineNum" = T0L."LineNum") AS "impostos" ' +
+        'FROM "INV1" T0L INNER JOIN "OINV" T0 ON T0."DocEntry" = T0L."DocEntry"',
+    )
+
+    tentar(
+      '05_where_data',
+      'SELECT TOP 19 T0."DocEntry" AS "chave" FROM "OINV" T0 ' +
+        'WHERE T0."DocDate" >= :de AND T0."DocDate" <= :ate',
+    )
+
+    tentar(
+      '06_keyset',
+      'SELECT TOP 19 T0."DocEntry" AS "chave", T0L."LineNum" AS "linha" ' +
+        'FROM "INV1" T0L INNER JOIN "OINV" T0 ON T0."DocEntry" = T0L."DocEntry" ' +
+        'WHERE (T0."DocEntry" > :pd OR (T0."DocEntry" = :pd AND T0L."LineNum" > :pl)) ' +
+        'ORDER BY T0."DocEntry", T0L."LineNum"',
+    )
+
     tentar('A_sem_NOT_IN', sqlNFb)
     tentar('B_com_NOT_IN', sqlNFa)
     chamar('DELETE', "/SQLQueries('" + CODIGO + "')", null, 30)
