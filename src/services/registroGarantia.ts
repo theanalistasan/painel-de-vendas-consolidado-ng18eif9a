@@ -172,29 +172,20 @@ export function perfilDe(r: RegistroGarantia): 'PF' | 'PJ' {
 }
 
 /**
- * UF como o FGE calcula: usa `address_state`; se vazio ou invalido, deduz pelo
- * primeiro digito do CEP (0-1 SP, 2 RJ, 3 MG, 4 BA, 5 PE, 6 CE, 7 DF, 8 PR, 9 RS).
- * Copiado do admin_data.js — se mudar la, muda aqui.
+ * UF — o que o cliente digitou, sem inventar.
+ *
+ * ATENCAO (correcao de 04/12/2026): a versao anterior deduzia a UF pelo
+ * primeiro digito do CEP (0-1 SP, 2 RJ, 3 MG, ...). O FGE REMOVEU essa regra
+ * do admin_data.js no mesmo dia, porque o mapa de 10 faixas inventava estado
+ * para quem nao informou. Se eu continuasse deduzindo, a mesma garantia
+ * apareceria como SP no Painel e como N/I no FGE — divergencia silenciosa.
+ * Agora as duas telas mostram exatamente o mesmo.
  */
 export function ufDe(r: RegistroGarantia): string {
-  let uf = String(r.address_state || '')
+  const uf = String(r.address_state || '')
     .trim()
     .toUpperCase()
-  if (!uf || uf.length !== 2) {
-    const cep = String(r.address_zip || '').replace(/\D/g, '')
-    const d = cep.charAt(0)
-    if (d === '0' || d === '1') uf = 'SP'
-    else if (d === '2') uf = 'RJ'
-    else if (d === '3') uf = 'MG'
-    else if (d === '4') uf = 'BA'
-    else if (d === '5') uf = 'PE'
-    else if (d === '6') uf = 'CE'
-    else if (d === '7') uf = 'DF'
-    else if (d === '8') uf = 'PR'
-    else if (d === '9') uf = 'RS'
-    else uf = 'N/I'
-  }
-  return uf
+  return uf || 'N/I'
 }
 
 export const modeloDe = (r: RegistroGarantia) =>
