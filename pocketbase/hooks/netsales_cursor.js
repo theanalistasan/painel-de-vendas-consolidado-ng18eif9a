@@ -293,6 +293,10 @@ routerAdd('POST', '/backend/v1/netsales/cursor', (e) => {
     'WHERE T0."DocDate" >= :de AND T0."DocDate" <= :ate ' +
     'AND T0."CANCELED" = \'N\' ' +
     'AND T0L."LineStatus" = \'O\' AND T0L."OpenQty" > 0 AND T0L."Usage" != 13 ' +
+    // Usage = 36 e o codigo de "VENDA DE MERCADORIA" no SAP (medido 04/12:
+    // 136 das 141 linhas). 64 e 70 sao outras operacoes e nao entram no
+    // relatorio oficial. Filtrar por igualdade, nao por diferenca de 13.
+    'AND T0L."Usage" = 36 ' +
     // CFOP de VENDA — filtro fechado pelo Matrix em 03/12/2026.
     // Sem ele entram 186 linhas de remessa por mes (R$ 451.785,99 em nov).
     // Foi o que fez 162 linhas de dezembro virarem 68.
