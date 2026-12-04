@@ -610,6 +610,7 @@ cronAdd(
           'ms.',
       )
       $app.logger().info('sap_coleta_estoque: ok', 'gravados', gravados, 'ms', resumo.duracaoMs)
+      soltarTrava('ultima coleta ok: ' + gravados + ' linhas')
       return resumo
     } catch (fatalErr) {
       try {
@@ -617,6 +618,7 @@ cronAdd(
       } catch (e2) {
         /* ignore */
       }
+      soltarTrava('ultima coleta falhou: ' + String(fatalErr.message || fatalErr).slice(0, 150))
       return falhar('Erro inesperado', String(fatalErr.message || fatalErr))
     }
   },
