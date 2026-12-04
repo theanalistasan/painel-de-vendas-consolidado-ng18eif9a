@@ -427,7 +427,7 @@ routerAdd('POST', '/backend/v1/netsales/cursor', (e) => {
   const ii = lst2.length ? parseInt(lst2[0].i, 10) || 0 : 0
 
   // ── FASE 2: impostos (so depois do principal) ──
-  if (pp === 1 && ii !== 1) {
+  if (false && pp === 1 && ii !== 1) {
     let idD = lst2.length ? parseInt(lst2[0].id, 10) || -1 : -1
     let idL = lst2.length ? parseInt(lst2[0].il, 10) || -1 : -1
     let pagI = 0
@@ -488,6 +488,63 @@ routerAdd('POST', '/backend/v1/netsales/cursor', (e) => {
         )
         .bind({ d: idD, l: idL, a: new Date().toISOString() })
         .execute()
+    }
+  }
+
+  // ── FASE 2 (OData): imposto por documento ──
+  // GET /Invoices(DocEntry) ja traz DocumentLines[].TaxTotal calculado pelo SAP
+  // (medido: 17,58 e 35,43 em notas de dezembro). O keyset por SQL nao servia:
+  // o INV4 nao tem data e o INNER JOIN com OINV multiplica linha e trava o cursor.
+  if (pp === 1 && ii !== 1) {
+    const pend = arrayOf(new DynamicModel({ chave: '' }))
+    $app
+      .db()
+      .newQuery(
+        'SELECT DISTINCT chave FROM netsales_staging_cursor WHERE impostos = 0 ORDER BY chave ASC',
+      )
+      .all(pend)
+
+    for (let i2 = 0; i2 < pend.length; i2++) {
+      if (Date.now() - t0 > LIMITE_MS) break
+      const doc = parseInt(pend[i2].chave, 10) || 0
+      if (!doc) continue
+      const rd = slGet('/Invoices(' + doc + ')', 30)
+      if (rd.status !== 200) continue
+      let lns = []
+      try {
+        lns = JSON.parse(rd.raw || '{}').DocumentLines || []
+      } catch (_) {
+        lns = []
+      }
+      $app.runInTransaction((tx) => {
+        for (let k2 = 0; k2 < lns.length; k2++) {
+          tx.db()
+            .newQuery(
+              'UPDATE netsales_staging_cursor SET impostos = {:im} WHERE chave = {:ch} AND linha = {:li}',
+            )
+            .bind({
+              im: parseFloat(lns[k2].TaxTotal) || 0,
+              ch: doc,
+              li: parseInt(lns[k2].LineNum, 10) || 0,
+            })
+            .execute()
+        }
+        tx.db()
+          .newQuery(
+            'UPDATE netsales_staging_cursor SET impostos = -1 WHERE chave = {:ch} AND impostos = 0',
+          )
+          .bind({ ch: doc })
+          .execute()
+      })
+    }
+
+    const rest = arrayOf(new DynamicModel({ c: '' }))
+    $app
+      .db()
+      .newQuery('SELECT COUNT(DISTINCT chave) AS c FROM netsales_staging_cursor WHERE impostos = 0')
+      .all(rest)
+    if ((rest.length ? parseInt(rest[0].c, 10) || 0 : 0) === 0) {
+      $app.db().newQuery('UPDATE netsales_cursor SET impostos_feitos = 1 WHERE id = 1').execute()
     }
   }
 
