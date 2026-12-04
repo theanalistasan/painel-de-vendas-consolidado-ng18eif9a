@@ -1109,6 +1109,15 @@ export default function Importar() {
     try {
       const data = await getCountsSummary()
       setCounts(data)
+      // 0.0.552 — NetSales_v4 era o ÚNICO que faltava aqui: seu estado só era
+      // preenchido no caminho de ERRO (catch), então com a API respondendo bem
+      // a tela mostrava "Última importação: nunca" com 143.470 linhas na base.
+      if (data.ultimaCargaNetsalesV4) {
+        setUltimaCargaNetsalesV4(data.ultimaCargaNetsalesV4)
+      } else {
+        const directNs = await fetchUltimaCargaNetsalesV4()
+        setUltimaCargaNetsalesV4(directNs)
+      }
       if (data.ultimaCargaProdutos) {
         setUltimaCargaProdutos(data.ultimaCargaProdutos)
       } else {
