@@ -156,7 +156,17 @@ routerAdd('GET', '/backend/v1/netsales/validar', (e) => {
   const CODIGO = 'NSV_MORPH'
   const variantes = []
 
+  // Seletor: o gateway corta em ~60s e a escada inteira estoura 504.
+  // ?so=00 roda so o controle; ?so=01 o primeiro degrau; vazio roda tudo.
+  const so = String(q.so || '')
+  let idxTeste = -1
+
   const tentar = (nome, sql) => {
+    idxTeste++
+    const cod = String(idxTeste).padStart(2, '0')
+    if (so && so !== cod) {
+      return { nome: nome, chars: sql.length, criar: -2, msg: 'pulado', linhas: 0 }
+    }
     const out = { nome: nome, chars: sql.length, criar: 0, msg: '', linhas: 0 }
     chamar('DELETE', "/SQLQueries('" + CODIGO + "')", null, 30)
     const c = chamar(
@@ -198,14 +208,19 @@ routerAdd('GET', '/backend/v1/netsales/validar', (e) => {
     return out
   }
 
+  // Seletor de teste: roda UM por requisicao (o gateway corta em ~60s e a
+  // escada inteira estoura). ?so=00|01|...|A|B ; vazio = roda todos.
+  const quer = (cod) => !so || so === cod
+
   if (modo === 'validar') {
     // BISSECCAO: o EST_PAINEL e o controle positivo (o Neo verificou em PRD,
     // roda em producao hoje). Se ELE der 701, o problema e ambiente/credencial.
     // Se ele passar, o problema esta no meu texto e a escada mostra onde.
-    tentar(
-      '00_controle_EST_PAINEL',
-      'SELECT TOP 20 T1."ItemCode" AS "codigo_item", T1."ItemName" AS "descricao_item", T1."FrgnName" AS "descricao_ingles", T1."MatGrp" AS "codigo_grupo", T1."ItmsGrpCod" AS "codigo_subgrupo", T2."ItmsGrpNam" AS "nome_subgrupo", T1."SWW" AS "item_code", T0."WhsCode" AS "deposito", T0."OnHand" AS "quantidade_estoque", T0."OnOrder" AS "em_transito", T0."IsCommited" AS "pedido_venda", T0."AvgPrice" AS "custo_item", T1."U_ULTIMAVENDA" AS "ultima_venda" FROM "OITM" T1 LEFT JOIN "OITW" T0 ON T1."ItemCode" = T0."ItemCode" LEFT JOIN "OITB" T2 ON T2."ItmsGrpCod" = T1."ItmsGrpCod" WHERE T1."validFor" = \'Y\' AND T0."WhsCode" IN (\'01\',\'20\') AND T1."MatGrp" IN (1,2,4,5,30) AND (T1."ItemCode" > :pc OR (T1."ItemCode" = :pc AND T0."WhsCode" > :pw)) ORDER BY T1."ItemCode", T0."WhsCode"',
-    )
+    if (quer('00'))
+      tentar(
+        '00_controle_EST_PAINEL',
+        'SELECT TOP 20 T1."ItemCode" AS "codigo_item", T1."ItemName" AS "descricao_item", T1."FrgnName" AS "descricao_ingles", T1."MatGrp" AS "codigo_grupo", T1."ItmsGrpCod" AS "codigo_subgrupo", T2."ItmsGrpNam" AS "nome_subgrupo", T1."SWW" AS "item_code", T0."WhsCode" AS "deposito", T0."OnHand" AS "quantidade_estoque", T0."OnOrder" AS "em_transito", T0."IsCommited" AS "pedido_venda", T0."AvgPrice" AS "custo_item", T1."U_ULTIMAVENDA" AS "ultima_venda" FROM "OITM" T1 LEFT JOIN "OITW" T0 ON T1."ItemCode" = T0."ItemCode" LEFT JOIN "OITB" T2 ON T2."ItmsGrpCod" = T1."ItmsGrpCod" WHERE T1."validFor" = \'Y\' AND T0."WhsCode" IN (\'01\',\'20\') AND T1."MatGrp" IN (1,2,4,5,30) AND (T1."ItemCode" > :pc OR (T1."ItemCode" = :pc AND T0."WhsCode" > :pw)) ORDER BY T1."ItemCode", T0."WhsCode"',
+      )
 
     // Escada: isola qual construcao quebra
     tentar('01_uma_coluna', 'SELECT TOP 19 T0."DocEntry" AS "DocEntry" FROM "OINV" T0')
