@@ -143,14 +143,18 @@ export default function RelatorioEstoqueReal({
     [filtradas, hierarquia, rotuloDeposito],
   )
 
-  // Estado inicial da expansão: aberto até o NÍVEL 2, grupos fechados. Abrir
-  // tudo entrega milhares de linhas; fechar tudo entrega 2 linhas de depósito.
+  // Estado inicial da expansão: SOMENTE o primeiro depósito da lista aberto,
+  // UM nível (suas categorias visíveis, cada categoria recolhida; demais
+  // depósitos recolhidos). Abrir tudo entrega milhares de linhas; fechar tudo
+  // entrega só a lista de depósitos.
   const expandiu = useRef(false)
   useEffect(() => {
     if (expandiu.current || usouExpansao || !dados) return
-    const ids = todosOsIds(raiz).filter((id) => id.split('/').filter(Boolean).length <= 2)
-    setAbertos(new Set(ids))
+    const primeiro = raiz.filhos[0]
+    if (!primeiro) return
     expandiu.current = true
+    if (primeiro.filhos.length === 0) return
+    setAbertos(new Set([primeiro.id]))
   }, [dados, raiz, usouExpansao])
 
   // Busca ativa abre o caminho até cada item encontrado, ignorando o colapso.

@@ -333,17 +333,14 @@ export default function EstoqueFaltante() {
       }
 
       // Item 6 do plano: quando o modo é agrupado, o backend devolve `grupos`
-      // (1 linha por código de item ou por cliente) e `items` vem vazio.
+      // (1 linha por código de item ou por cliente). O `items` (visão plana
+      // canal+item) agora também vem preenchido e alimenta a TABELA PRINCIPAL —
+      // antes ela ficava zerada ("Mostrando 0 de 11 registro(s)") no modo
+      // agrupado porque só `grupos` era renderizado.
+      setGruposLista(res.grupos || [])
       if (res.grupos && res.grupos.length > 0) {
-        setGruposLista(res.grupos)
-        setItems([])
-        setTotalItems(res.totalItems || res.grupos.length)
         setTotalPages(1)
-        setTotalValor(res.totalValor || 0)
-        setTotalQtd(res.totalQtd || 0)
-        return
       }
-      setGruposLista([])
 
       const isTipoClienteActive = Boolean(filters.tipoCliente && filters.tipoCliente.length > 0)
       const computedTotalItems =
@@ -1353,85 +1350,6 @@ export default function EstoqueFaltante() {
             </div>
           </div>
 
-          {/* Item 6 do plano: resumo agrupado por Código de Item ou por Cliente */}
-          {grupoPor !== '' && gruposLista.length > 0 && (
-            <Card className="rounded-xl border border-slate-200 bg-white overflow-hidden shadow-xs">
-              <CardHeader className="p-4 border-b border-slate-100 bg-slate-50/50">
-                <CardTitle className="text-base font-bold text-slate-800 flex items-center gap-2">
-                  <Layers className="w-5 h-5 text-[#0B6E99]" />
-                  <span>
-                    {grupoPor === 'item'
-                      ? 'Itens Faltantes agrupados por Código de Item'
-                      : 'Itens Faltantes agrupados por Cliente'}
-                  </span>
-                  <Badge
-                    variant="secondary"
-                    className="font-semibold text-xs bg-cyan-100 text-[#0B6E99]"
-                  >
-                    {formatNumber(gruposLista.length)} linha(s)
-                  </Badge>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={handleExportGruposCSV}
-                    className="ml-auto h-7 px-2.5 text-[11px] bg-white border-slate-200 text-slate-700 hover:bg-slate-50 font-bold gap-1 shadow-2xs"
-                    title="Exportar este relatório agrupado para CSV"
-                  >
-                    <Download className="w-3 h-3 text-[#0B6E99]" />
-                    Exportar CSV
-                  </Button>
-                </CardTitle>
-                <CardDescription className="text-xs text-slate-500 mt-0.5">
-                  Soma de Valor em Aberto: {formatCurrency(totalValor)} • {formatNumber(totalQtd)}{' '}
-                  un. pendentes
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="p-0">
-                <div className="max-h-[520px] overflow-auto">
-                  <table className="w-full text-xs">
-                    <thead className="bg-slate-100 sticky top-0">
-                      <tr className="text-slate-600">
-                        <th className="p-2.5 text-left">
-                          {grupoPor === 'item' ? 'Código do Item' : 'Cliente'}
-                        </th>
-                        <th className="p-2.5 text-left">
-                          {grupoPor === 'item' ? 'Descrição' : 'Nome'}
-                        </th>
-                        <th className="p-2.5 text-right">Valor em Aberto</th>
-                        <th className="p-2.5 text-right">Qtd Aberta</th>
-                        <th className="p-2.5 text-right">Pedidos</th>
-                        <th className="p-2.5 text-right">
-                          {grupoPor === 'item' ? 'Clientes' : 'Itens'}
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {gruposLista.map((g) => (
-                        <tr key={g.id} className="hover:bg-slate-50/80">
-                          <td className="p-2.5 font-bold text-slate-800">{g.chave}</td>
-                          <td className="p-2.5 text-slate-600 truncate max-w-[18rem]">
-                            {g.descricao}
-                          </td>
-                          <td className="p-2.5 text-right font-bold text-slate-900">
-                            {formatCurrency(g.valor_em_aberto)}
-                          </td>
-                          <td className="p-2.5 text-right text-slate-700">
-                            {formatNumber(g.qtd_aberto)}
-                          </td>
-                          <td className="p-2.5 text-right text-slate-700">{g.pedidos_qtd}</td>
-                          <td className="p-2.5 text-right text-slate-700">
-                            {grupoPor === 'item' ? g.clientes_qtd : g.itens_qtd}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </CardContent>
-            </Card>
-          )}
-
           {/* Tabela de Relatório: Itens Faltantes */}
           <Card className="rounded-xl border border-slate-200 bg-white overflow-hidden shadow-xs">
             <CardHeader className="p-4 sm:p-5 border-b border-slate-100 bg-slate-50/50">
@@ -1816,6 +1734,86 @@ export default function EstoqueFaltante() {
               </div>
             </CardContent>
           </Card>
+
+          {/* Resumo agrupado — ABAIXO da tabela principal (pedido do usuário:
+              opções do relatório primeiro, resumo depois). */}
+          {gruposLista.length > 0 && (
+            <Card className="rounded-xl border border-slate-200 bg-white overflow-hidden shadow-xs">
+              <CardHeader className="p-4 border-b border-slate-100 bg-slate-50/50">
+                <CardTitle className="text-base font-bold text-slate-800 flex items-center gap-2">
+                  <Layers className="w-5 h-5 text-[#0B6E99]" />
+                  <span>
+                    {grupoPor === 'item'
+                      ? 'Itens Faltantes agrupados por Código de Item'
+                      : 'Itens Faltantes agrupados por Cliente'}
+                  </span>
+                  <Badge
+                    variant="secondary"
+                    className="font-semibold text-xs bg-cyan-100 text-[#0B6E99]"
+                  >
+                    {formatNumber(gruposLista.length)} linha(s)
+                  </Badge>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={handleExportGruposCSV}
+                    className="ml-auto h-7 px-2.5 text-[11px] bg-white border-slate-200 text-slate-700 hover:bg-slate-50 font-bold gap-1 shadow-2xs"
+                    title="Exportar este relatório agrupado para CSV"
+                  >
+                    <Download className="w-3 h-3 text-[#0B6E99]" />
+                    Exportar CSV
+                  </Button>
+                </CardTitle>
+                <CardDescription className="text-xs text-slate-500 mt-0.5">
+                  Soma de Valor em Aberto: {formatCurrency(totalValor)} • {formatNumber(totalQtd)}{' '}
+                  un. pendentes
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="p-0">
+                <div className="max-h-[520px] overflow-auto">
+                  <table className="w-full text-xs">
+                    <thead className="bg-slate-100 sticky top-0">
+                      <tr className="text-slate-600">
+                        <th className="p-2.5 text-left">
+                          {grupoPor === 'item' ? 'Código do Item' : 'Cliente'}
+                        </th>
+                        <th className="p-2.5 text-left">
+                          {grupoPor === 'item' ? 'Descrição' : 'Nome'}
+                        </th>
+                        <th className="p-2.5 text-right">Valor em Aberto</th>
+                        <th className="p-2.5 text-right">Qtd Aberta</th>
+                        <th className="p-2.5 text-right">Pedidos</th>
+                        <th className="p-2.5 text-right">
+                          {grupoPor === 'item' ? 'Clientes' : 'Itens'}
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {gruposLista.map((g) => (
+                        <tr key={g.id} className="hover:bg-slate-50/80">
+                          <td className="p-2.5 font-bold text-slate-800">{g.chave}</td>
+                          <td className="p-2.5 text-slate-600 truncate max-w-[18rem]">
+                            {g.descricao}
+                          </td>
+                          <td className="p-2.5 text-right font-bold text-slate-900">
+                            {formatCurrency(g.valor_em_aberto)}
+                          </td>
+                          <td className="p-2.5 text-right text-slate-700">
+                            {formatNumber(g.qtd_aberto)}
+                          </td>
+                          <td className="p-2.5 text-right text-slate-700">{g.pedidos_qtd}</td>
+                          <td className="p-2.5 text-right text-slate-700">
+                            {grupoPor === 'item' ? g.clientes_qtd : g.itens_qtd}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </CardContent>
+            </Card>
+          )}
         </TabsContent>
 
         {/* ------------------------------------------------------------- */}

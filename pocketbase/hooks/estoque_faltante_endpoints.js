@@ -358,6 +358,10 @@ routerAdd(
     // - grupoPorCliente: 1 linha por CLIENTE, com a soma do Valor em Aberto.
     const grupoPor = String(body.grupoPor || body.viewMode || '').trim()
 
+    // No modo agrupado o endpoint também devolve `items` (visão plana canal+item):
+    // a tabela principal do relatório renderiza `items` — antes ela vinha vazia
+    // no modo agrupado e a tela mostrava "Mostrando 0 de N registro(s)".
+    let gruposAgregados = null
     if (grupoPor === 'item' || grupoPor === 'cliente') {
       const porItem = grupoPor === 'item'
       const gRows = arrayOf(
@@ -427,25 +431,7 @@ routerAdd(
         })
       }
 
-      let somaValor = 0
-      let somaQtd = 0
-      for (let i = 0; i < gList.length; i++) {
-        somaValor += gList[i].valor_em_aberto
-        somaQtd += gList[i].qtd_aberto
-      }
-
-      return e.json(200, {
-        items: [],
-        grupos: gList,
-        isGrouped: true,
-        groupedBy: grupoPor,
-        page: 1,
-        perPage: gList.length,
-        totalItems: gList.length,
-        totalPages: 1,
-        totalValor: somaValor,
-        totalQtd: somaQtd,
-      })
+      gruposAgregados = gList
     }
 
     // Consulta agregada por canal + item:
@@ -644,6 +630,9 @@ routerAdd(
 
     return e.json(200, {
       items,
+      grupos: gruposAgregados || [],
+      isGrouped: !!gruposAgregados,
+      groupedBy: gruposAgregados ? grupoPor : undefined,
       page,
       perPage,
       totalItems,
