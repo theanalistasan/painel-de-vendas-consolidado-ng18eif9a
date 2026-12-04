@@ -614,6 +614,100 @@ routerAdd('POST', '/backend/v1/admin/estoque/coletar-sap', (e) => {
     $app.logger().warn('sap_coleta_estoque_manual: audit_logs', 'err', String(logErr))
   }
 
+  // 8) HISTORICO DA COLETA — validacao incremental (mesma regra do cron).
+  // Sem isto, "a rodada trouxe o mesmo de antes?" so' se responde abrindo a
+  // base e comparando na mao. A variacao de linhas e' o sinal que a guarda
+  // MIN_LINHAS nao pega: uma pagina perdida devolve 200 linhas a menos e passa.
+  const somaSaldo = Math.round(registros.reduce((s, r) => s + r.estoque_liquido, 0) * 100) / 100
+  const semSaldo = registros.filter((r) => r.estoque_liquido === null).length
+  const depositosPresentes = {}
+  for (let i = 0; i < registros.length; i++) depositosPresentes[registros[i].deposito] = 1
+
+  let variacaoLinhas = 0
+  let variacaoSaldo = 0
+  let obsHistorico = 'Primeira rodada registrada'
+  try {
+    const prev = arrayOf(
+      new DynamicModel({ linhas: 0, soma_saldo: 0, inserido_em: '', origem: '' }),
+    )
+    $app
+      .db()
+      .newQuery(
+        'SELECT linhas, soma_saldo, inserido_em, origem FROM estoque_coleta_historico ' +
+          "WHERE resultado = 'ok' ORDER BY inserido_em DESC LIMIT 1",
+      )
+      .all(prev)
+    if (prev.length > 0) {
+      variacaoLinhas = gravados - Number(prev[0].linhas || 0)
+      variacaoSaldo = Math.round((somaSaldo - Number(prev[0].soma_saldo || 0)) * 100) / 100
+      const pct =
+        Number(prev[0].linhas) > 0
+          ? Math.round((variacaoLinhas / Number(prev[0].linhas)) * 1000) / 10
+          : 0
+      obsHistorico =
+        'vs. ' +
+        String(prev[0].origem || '?') +
+        ' de ' +
+        String(prev[0].inserido_em || '?')
+          .slice(0, 16)
+          .replace('T', ' ') +
+        ': ' +
+        (variacaoLinhas >= 0 ? '+' : '') +
+        variacaoLinhas +
+        ' linhas (' +
+        (pct >= 0 ? '+' : '') +
+        pct +
+        '%), saldo ' +
+        (variacaoSaldo >= 0 ? '+' : '') +
+        variacaoSaldo
+    }
+  } catch (histErr) {
+    console.log(
+      '[atualizar-estoque] aviso: nao consegui ler o historico (manual) — ' +
+        String(histErr.message || histErr),
+    )
+  }
+
+  try {
+    $app
+      .db()
+      .newQuery(
+        'INSERT INTO estoque_coleta_historico (id, origem, resultado, linhas, itens, depositos, ' +
+          'soma_estoque, soma_transito, soma_confirmado, soma_saldo, sem_saldo, paginas, duracao_ms, ' +
+          'variacao_linhas, variacao_saldo, observacao, data_carga, inserido_em) ' +
+          'VALUES ({:id}, {:origem}, {:resultado}, {:linhas}, {:itens}, {:dep}, ' +
+          '{:se}, {:st}, {:sc}, {:ss}, {:sem}, {:pag}, {:dur}, ' +
+          '{:vl}, {:vs}, {:obs}, {:dc}, {:ie})',
+      )
+      .bind({
+        id: 'manual-' + inicioIso,
+        origem: 'manual',
+        resultado: 'ok',
+        linhas: gravados,
+        itens: itens,
+        dep: Object.keys(depositosPresentes).length,
+        se: Math.round(registros.reduce((s, r) => s + r.quantidade_estoque, 0) * 100) / 100,
+        st: Math.round(registros.reduce((s, r) => s + r.em_transito, 0) * 100) / 100,
+        sc: Math.round(registros.reduce((s, r) => s + r.pedido_venda, 0) * 100) / 100,
+        ss: somaSaldo,
+        sem: semSaldo,
+        pag: pagina,
+        dur: Date.now() - startedAt,
+        vl: variacaoLinhas,
+        vs: variacaoSaldo,
+        obs: obsHistorico,
+        dc: agoraIso,
+        ie: inicioIso,
+      })
+      .execute()
+    console.log('[atualizar-estoque] HISTORICO (manual): ' + obsHistorico)
+  } catch (insErr) {
+    console.log(
+      '[atualizar-estoque] aviso: falha ao gravar o historico (manual) — ' +
+        String(insErr.message || insErr),
+    )
+  }
+
   soltarTrava('ultima coleta ok (manual): ' + gravados + ' linhas')
 
   return e.json(200, {

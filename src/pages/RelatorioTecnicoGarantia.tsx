@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import {
   Loader2,
   RefreshCw,
@@ -25,10 +25,10 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { useToast } from '@/hooks/use-toast'
-import { exportToCSV } from '@/lib/formatters'
 import {
   fetchRegistrosGarantia,
   csvRelatorioTecnico,
+  baixarCSV,
   protocoloDe,
   dataBr,
   telefoneBr,
@@ -201,7 +201,7 @@ export default function RelatorioTecnicoGarantia() {
 
   const exportar = () => {
     if (!filtrados.length) return
-    exportToCSV(
+    baixarCSV(
       `registro-garantia-tecnico-${new Date().toISOString().slice(0, 10)}`,
       csvRelatorioTecnico(filtrados),
     )
@@ -582,7 +582,7 @@ function KpiCard({
 }: {
   titulo: string
   valor: number | string
-  icone: React.ReactNode
+  icone: ReactNode
   destaque?: boolean
 }) {
   return (
@@ -624,7 +624,7 @@ function CardRanking({
 }: {
   titulo: string
   itens: Array<{ nome: string; qtd: number }>
-  icone: React.ReactNode
+  icone: ReactNode
 }) {
   return (
     <Card>

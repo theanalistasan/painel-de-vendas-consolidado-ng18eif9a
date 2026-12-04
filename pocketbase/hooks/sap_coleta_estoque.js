@@ -5,7 +5,7 @@
 //   America/Sao_Paulo (UTC-3): 08:45, 12:45 e 16:45, segunda a sábado.
 //
 // REGRA PERMANENTE (Silvio): NENHUM job roda entre 20h e 08h BRT (23h–11h UTC)
-// de segunda a SÁBADO. Estes horários já são conformes (11:45/15:45/19:45 UTC =
+// de segunda a segunda a SÁBADO. Estes horários já são conformes (11:45/15:45/19:45 UTC =
 // 08h45/12h45/16h45 BRT); os dias foram estendidos para seg-sab (1-6) para casar
 // com a regra. Todo novo job deve declarar schedule dentro de 11h–22h59 UTC, 1-6.
 //
@@ -34,13 +34,12 @@ cronAdd(
     // TRAVA DE CONCORRENCIA (04/12).
     //
     // A coleta leva de 54 s a 90 s e a rodada manual pode ser disparada a
-    // qualquer momento (inclusive por cron externo). Quando duas rodadas se
-    // sobrepoem, as duas mexem na MESMA consulta salva EST_PAINEL no SAP
-    // (PATCH do SqlText) e no MESMO cursor; a que perde a corrida morre no
-    // meio sem gravar NADA — e sem log de desfecho, porque o processo e'
-    // interrompido, nao porque caiu numa exception. Foi o que aconteceu em
-    // 04/12: 15:45 UTC subiu com 'INICIO' + 'INICIO da coleta' e nunca
-    // escreveu OK nem FALHA.
+    // qualquer momento. Quando duas rodadas se sobrepoem, as duas mexem na
+    // MESMA consulta salva EST_PAINEL no SAP (PATCH do SqlText) e no MESMO
+    // cursor; a que perde a corrida morre no meio sem gravar NADA — e sem
+    // log de desfecho, porque o processo e' interrompido, nao porque caiu
+    // numa exception. Foi o que aconteceu em 04/12: 15:45 UTC subiu com
+    // 'INICIO' + 'INICIO da coleta' e nunca escreveu OK nem FALHA.
     //
     // A trava usa a tabela estoque_coleta_lock (id=1), criada pela migration
     // 1742900220. NAO usa manutencao_sap de proposito: aquela tabela alimenta
@@ -201,57 +200,39 @@ cronAdd(
       return falhar('Credenciais', 'Segredos SAP_B1_USER / SAP_B1_PASSWORD nao configurados.')
     }
 
-    // 1) LOGIN — a sessao (B1SESSION) vive 30 min; a coleta inteira leva ~90 s.
     let sid = ''
-    let cookies = {}
-    const slCall = (method, path, body, timeoutSec) => {
-      const headers = { Accept: 'application/json', 'Content-Type': 'application/json' }
-      let cookieHeader = ''
-      const nomes = Object.keys(cookies)
-      if (nomes.length > 0) {
-        cookieHeader = nomes.map((n) => n + '=' + cookies[n]).join('; ')
-        headers.Cookie = cookieHeader
-      }
-      const opts = {
-        method: method,
-        headers: headers,
-        timeout: timeoutSec || 60,
-      }
-      if (body) opts.body = JSON.stringify(body)
-      const r = $http.send(Object.assign({ url: SAP_URL + path }, opts))
-      // O SessionId vem no CORPO do /Login; o Set-Cookie devolve 301.
+
+    // Chamada generica ao Service Layer. A sessao SEMPRE vai como Cookie: B1SESSION=<SessionId>.
+    const slCall = (method, path, body, timeout) => {
+      const headers = { 'Content-Type': 'application/json' }
+      if (sid) headers.Cookie = 'B1SESSION=' + sid
+      const opts = { url: SAP_URL + path, method: method, headers: headers, timeout: timeout || 90 }
+      if (body !== undefined && body !== null) opts.body = JSON.stringify(body)
+      const res = $http.send(opts)
+      let json = null
       try {
-        const setC = r.headers && r.headers['Set-Cookie']
-        if (setC) {
-          const lista = Array.isArray(setC) ? setC : [setC]
-          for (let i = 0; i < lista.length; i++) {
-            const par = String(lista[i]).split(';')[0]
-            const eq = par.indexOf('=')
-            if (eq > 0) cookies[par.slice(0, eq).trim()] = par.slice(eq + 1).trim()
-          }
-        }
-      } catch (_) {}
-      return {
-        status: r.statusCode,
-        json: r.json,
-        raw: r.body ? String(r.body) : '',
+        json = res.json
+      } catch (pErr) {
+        json = null
       }
+      return { status: res.statusCode, json: json, raw: String(res.raw || '') }
     }
 
+    // 1) LOGIN — falha aqui aborta sem tocar a base
     try {
-      const loginRes = slCall(
-        'POST',
-        '/Login',
-        { CompanyDB: SAP_DB, UserName: SAP_USER, Password: SAP_PASS },
-        60,
-      )
-      if (loginRes.status !== 200) {
+      const loginRes = $http.send({
+        url: SAP_URL + '/Login',
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ CompanyDB: SAP_DB, UserName: SAP_USER, Password: SAP_PASS }),
+        timeout: 60,
+      })
+      if (loginRes.statusCode !== 200) {
         throw new Error(
-          'HTTP ' + loginRes.status + ' — ' + String(loginRes.raw || '').slice(0, 300),
+          'HTTP ' + loginRes.statusCode + ' — ' + String(loginRes.raw || '').slice(0, 300),
         )
       }
       sid = loginRes.json && loginRes.json.SessionId ? String(loginRes.json.SessionId) : ''
-      if (sid) cookies.B1SESSION = sid
       if (!sid) throw new Error('resposta sem SessionId no corpo')
     } catch (loginErr) {
       return falhar('Login', String(loginErr.message || loginErr))
@@ -327,31 +308,28 @@ cronAdd(
         return falhar('Preparo da consulta ' + SQL_CODE, String(qErr.message || qErr))
       }
 
-      // 3) NOME DO GRUPO DE MATERIAL: OMGP e' bloqueada no SQL do SL, o nome vem por GET.
+      // 3) NOME DO GRUPO DE MATERIAL — OMGP e' bloqueada no SQL, vem da entidade REST.
       const grupos = {}
       try {
-        let urlGrupos = '/MaterialGroups?$select=Code,Name'
         let gskip = 0
-        for (let tentativa = 0; tentativa < 20; tentativa++) {
-          const r = slCall('GET', urlGrupos, null, 60)
-          if (r.status !== 200) {
-            throw new Error('HTTP ' + r.status + ' — ' + String(r.raw || '').slice(0, 200))
+        for (let gp = 0; gp < 30; gp++) {
+          const g = slCall('GET', '/MaterialGroups?$skip=' + gskip, null, 60)
+          if (g.status !== 200) throw new Error('HTTP ' + g.status + ' — ' + g.raw.slice(0, 200))
+          const vals = (g.json && g.json.value) || []
+          if (!vals.length) break
+          for (let i = 0; i < vals.length; i++) {
+            grupos[String(vals[i].MaterialGroupCode || '').trim()] = String(
+              vals[i].Description || '',
+            )
           }
-          const lista = (r.json && r.json.value) || []
-          for (let i = 0; i < lista.length; i++) {
-            const cod = String(lista[i].Code == null ? '' : lista[i].Code).trim()
-            if (cod) grupos[cod] = String(lista[i].Name || '').trim()
-          }
-          if (lista.length < 20) break
-          gskip += lista.length
-          urlGrupos = '/MaterialGroups?$select=Code,Name&$skip=' + gskip
+          gskip += vals.length
         }
         if (!Object.keys(grupos).length) throw new Error('MaterialGroups devolveu vazio')
       } catch (gErr) {
         return falhar('GET /MaterialGroups', String(gErr.message || gErr))
       }
 
-      // 4) PAGINACAO POR KEYSET — 20 linhas por chamada, ~280 paginas na base atual (~90 s)
+      // 4) PAGINACAO POR KEYSET — 19 linhas por chamada, 280 paginas na base atual (~150 s)
       const rows = []
       let pagina = 0
       let pc = ''
@@ -361,8 +339,11 @@ cronAdd(
         for (pagina = 1; pagina <= MAX_PAGINAS; pagina++) {
           // EST_PAINEL referencia :pc DUAS vezes no SQL (> e =) e :pw uma vez:
           // o Service Layer casa ParamList com as OCORRENCIAS dos placeholders,
-          // na ordem.
-          //
+          // na ordem. Com 2 pares (pc,pw) a pagina cujo ItemCode tem acento/espaco
+          // (ex.: "REMESSA EXPOSICAO") volta 400/704 "Parameter error" — medido em
+          // 03/12 na pagina 242. Com 3 pares (pc,pc,pw) a mesma pagina responde
+          // 200. Mantemos o formato de 2 pares como segunda tentativa (paginas
+          // simples sempre funcionaram assim).
           // CAUSA RAIZ MEDIDA (04/12, testado direto no SAP): o Service Layer
           // RECUSA caractere nao-ASCII no ParamList -- devolve 400/704
           // "Parameter error". Parar aqui na pagina 242 era o ItemCode
@@ -370,7 +351,8 @@ cronAdd(
           // morria no mesmo ponto. Enviando o cursor SEM acento a consulta
           // responde 200 e devolve as MESMAS linhas (o MySQL compara sem
           // diferenciar acentuacao) -- validado: pc='REMESSA EXPOSICAO' retornou
-          // os itens "REMESSA EXPOSICAO" com C-cedilha.
+          // os itens "REMESSA EXPOSICAO" com C-cedilha. Nao era a contagem de
+          // ocorrencias do placeholder, como se suspeitou antes.
           const semAcento = (s) => {
             const t = String(s)
             try {
@@ -588,10 +570,9 @@ cronAdd(
       // A gravacao acima e' substituicao total: sem este registro, "a rodada
       // trouxe o mesmo de antes?" so' se responde olhando a base e comparando
       // na mao. Aqui a rodada grava seus agregados e a VARIACAO contra a ultima
-      // rodada boa, com uma observacao legivel. Uma variacao de linhas grande
-      // (para cima ou para baixo) e' o sinal que a guarda MIN_LINHAS nao pega:
-      // uma pagina perdida no keyset devolve 200 linhas a menos, passa da
-      // guarda e so' aparece aqui.
+      // rodada boa. Uma variacao de linhas grande e' o sinal que a guarda
+      // MIN_LINHAS nao pega: uma pagina perdida no keyset devolve 200 linhas a
+      // menos, passa da guarda e so' aparece aqui.
       const somaSaldo = Math.round(registros.reduce((s, r) => s + r.estoque_liquido, 0) * 100) / 100
       const semSaldo = registros.filter((r) => r.estoque_liquido === null).length
       const depositosPresentes = {}

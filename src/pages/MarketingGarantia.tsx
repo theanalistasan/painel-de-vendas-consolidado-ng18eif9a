@@ -25,10 +25,10 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { useToast } from '@/hooks/use-toast'
-import { exportToCSV } from '@/lib/formatters'
 import {
   fetchRegistrosGarantia,
   csvMarketing,
+  baixarCSV,
   dataBr,
   telefoneBr,
   ufDe,
@@ -145,7 +145,7 @@ export default function MarketingGarantia() {
 
   const exportar = () => {
     if (!filtrados.length) return
-    exportToCSV(
+    baixarCSV(
       `registro-garantia-marketing-${new Date().toISOString().slice(0, 10)}`,
       csvMarketing(filtrados),
     )

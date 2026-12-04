@@ -271,6 +271,27 @@ const csvCell = (v: unknown) => {
 
 const csvLinha = (valores: unknown[]) => valores.map(csvCell).join(';')
 
+/**
+ * Baixa um CSV ja montado, com BOM UTF-8 (o Excel pt-BR abre em colunas) e
+ * separador ';'. Usado pelas duas telas de Registro de Garantia.
+ *
+ * Nao usa o exportToCSV de lib/formatters: aquele recebe objetos + colunas e
+ * reformata numeros/datas; aqui o CSV ja sai pronto das funcoes abaixo, com as
+ * colunas na ordem exata do FGE.
+ */
+export function baixarCSV(nomeArquivo: string, conteudo: string) {
+  const csv = '\uFEFF' + conteudo
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.setAttribute('href', url)
+  link.setAttribute('download', nomeArquivo.endsWith('.csv') ? nomeArquivo : `${nomeArquivo}.csv`)
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
+  URL.revokeObjectURL(url)
+}
+
 /** CSV do Relatorio Tecnico — 18 colunas, uma por celula da tabela + rastreio. */
 export function csvRelatorioTecnico(itens: RegistroGarantia[]): string {
   const cabecalho = [
