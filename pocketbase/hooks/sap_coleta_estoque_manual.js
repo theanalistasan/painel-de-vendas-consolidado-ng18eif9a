@@ -96,7 +96,7 @@ routerAdd('POST', '/backend/v1/admin/estoque/coletar-sap', (e) => {
       $app
         .db()
         .newQuery(
-          'UPDATE manutencao_sap SET ativo = 0, mensagem = {:m}, updated_at = {:u} WHERE id = 1',
+          'UPDATE estoque_coleta_lock SET ativo = 0, mensagem = {:m}, updated_at = {:u} WHERE id = 1',
         )
         .bind({ m: String(desfecho).slice(0, 200), u: new Date().toISOString() })
         .execute()
@@ -115,7 +115,9 @@ routerAdd('POST', '/backend/v1/admin/estoque/coletar-sap', (e) => {
       )
       $app
         .db()
-        .newQuery('SELECT ativo, mensagem, iniciado_em, expira_em FROM manutencao_sap WHERE id = 1')
+        .newQuery(
+          'SELECT ativo, mensagem, iniciado_em, expira_em FROM estoque_coleta_lock WHERE id = 1',
+        )
         .all(tRows)
       const t = tRows.length > 0 ? tRows[0] : null
       const agora = new Date()
@@ -151,7 +153,7 @@ routerAdd('POST', '/backend/v1/admin/estoque/coletar-sap', (e) => {
       $app
         .db()
         .newQuery(
-          'UPDATE manutencao_sap SET ativo = 1, mensagem = {:m}, iniciado_em = {:i}, ' +
+          'UPDATE estoque_coleta_lock SET ativo = 1, mensagem = {:m}, iniciado_em = {:i}, ' +
             'expira_em = {:e}, updated_at = {:u} WHERE id = 1',
         )
         .bind({
