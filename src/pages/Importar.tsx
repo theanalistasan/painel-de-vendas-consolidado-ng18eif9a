@@ -28,7 +28,6 @@ import {
   ConsolidacaoEmAndamentoError,
 } from '@/services/sales'
 import { importPedidosAbertosApi, fetchUltimaCargaPedidosAbertos } from '@/services/pedidosAbertos'
-import { importEstoqueSapApi, fetchUltimaCargaEstoqueSap } from '@/services/estoqueFaltante'
 import { importTiposClienteApi, fetchUltimaCargaTiposCliente } from '@/services/tiposCliente'
 import { logAudit } from '@/services/audit'
 import { parseCSV, parseXLSX, formatNumber, formatDateTime } from '@/lib/formatters'
@@ -77,13 +76,7 @@ interface BatchResult {
   totalBatches: number
 }
 
-type BaseKey =
-  | 'produtos'
-  | 'netsales_v4'
-  | 'canais_clientes'
-  | 'pedidos_abertos'
-  | 'estoque_sap'
-  | 'tipos_cliente'
+type BaseKey = 'produtos' | 'netsales_v4' | 'canais_clientes' | 'pedidos_abertos' | 'tipos_cliente'
 
 interface CardImportProps {
   title: string
@@ -1032,11 +1025,9 @@ export default function Importar() {
     vendas: number
     canais_clientes: number
     pedidos_abertos: number
-    estoque_sap: number
     tipos_cliente?: number
     ultimaCarga: string | null
     ultimaCargaPedidosAbertos?: string | null
-    ultimaCargaEstoqueSap?: string | null
     ultimaCargaTiposCliente?: string | null
   }>({
     produtos: 0,
@@ -1044,17 +1035,14 @@ export default function Importar() {
     vendas: 0,
     canais_clientes: 0,
     pedidos_abertos: 0,
-    estoque_sap: 0,
     tipos_cliente: 0,
     ultimaCarga: null,
     ultimaCargaPedidosAbertos: null,
-    ultimaCargaEstoqueSap: null,
     ultimaCargaTiposCliente: null,
   })
   const [ultimaCargaNetsalesV4, setUltimaCargaNetsalesV4] = useState<string | null>(null)
   const [ultimaCargaProdutos, setUltimaCargaProdutos] = useState<string | null>(null)
   const [ultimaCargaPedidosAbertos, setUltimaCargaPedidosAbertos] = useState<string | null>(null)
-  const [ultimaCargaEstoqueSap, setUltimaCargaEstoqueSap] = useState<string | null>(null)
   const [ultimaCargaTiposCliente, setUltimaCargaTiposCliente] = useState<string | null>(null)
   const [consolidating, setConsolidating] = useState(false)
   const [rebuildingSummaries, setRebuildingSummaries] = useState(false)
@@ -1100,7 +1088,6 @@ export default function Importar() {
     netsales_v4?: ImportResult
     canais_clientes?: ImportResult
     pedidos_abertos?: ImportResult
-    estoque_sap?: ImportResult
     tipos_cliente?: ImportResult
   }>({})
   const { toast } = useToast()
@@ -1131,12 +1118,6 @@ export default function Importar() {
         const directDate = await fetchUltimaCargaPedidosAbertos()
         setUltimaCargaPedidosAbertos(directDate)
       }
-      if (data.ultimaCargaEstoqueSap) {
-        setUltimaCargaEstoqueSap(data.ultimaCargaEstoqueSap)
-      } else {
-        const directEstoqueDate = await fetchUltimaCargaEstoqueSap()
-        setUltimaCargaEstoqueSap(directEstoqueDate)
-      }
       if (data.ultimaCargaTiposCliente) {
         setUltimaCargaTiposCliente(data.ultimaCargaTiposCliente)
       } else {
@@ -1149,8 +1130,6 @@ export default function Importar() {
       fetchUltimaCargaProdutos().then((d) => setUltimaCargaProdutos(d))
       const directDate = await fetchUltimaCargaPedidosAbertos()
       setUltimaCargaPedidosAbertos(directDate)
-      const directEstoqueDate = await fetchUltimaCargaEstoqueSap()
-      setUltimaCargaEstoqueSap(directEstoqueDate)
       const directTcDate = await fetchUltimaCargaTiposCliente()
       setUltimaCargaTiposCliente(directTcDate)
     }
@@ -1560,18 +1539,6 @@ export default function Importar() {
         'pedidos_abertos_import',
         `Importação SAP: ${result.importados ?? 0} novos, ${result.atualizados ?? 0} atualizados, ${result.ignorados ?? 0} ignorados`,
       )
-    } else if (base === 'estoque_sap') {
-      if (result.data_carga) {
-        setUltimaCargaEstoqueSap(result.data_carga)
-      } else {
-        fetchUltimaCargaEstoqueSap().then((d) => {
-          if (d) setUltimaCargaEstoqueSap(d)
-        })
-      }
-      logAudit(
-        'estoque_sap_import',
-        `Estoque Real (SAP): ${result.importados ?? 0} novos, ${result.atualizados ?? 0} atualizados, ${result.mesclados ?? 0} mesclados, ${result.ignorados ?? 0} ignorados`,
-      )
     } else if (base === 'tipos_cliente') {
       if (result.data_carga) {
         setUltimaCargaTiposCliente(result.data_carga)
@@ -1592,7 +1559,6 @@ export default function Importar() {
     { base: 'netsales_v4', label: 'NetSales_v4', color: 'text-teal-700' },
     { base: 'canais_clientes', label: 'Canais x Clientes', color: 'text-sky-700' },
     { base: 'pedidos_abertos', label: 'Pedidos em Aberto', color: 'text-amber-700' },
-    { base: 'estoque_sap', label: 'Posição Estoque (SAP)', color: 'text-emerald-700' },
     { base: 'tipos_cliente', label: 'Tipo de Cliente (SAP)', color: 'text-purple-700' },
   ]
   const hasAnyImportResult = Object.values(importResults).some((r) => r)
@@ -1787,14 +1753,6 @@ export default function Importar() {
               </span>
               <span className="text-lg font-bold text-amber-200 tabular-nums">
                 {formatNumber(counts.pedidos_abertos ?? 0)}
-              </span>
-            </div>
-            <div className="bg-slate-800/60 p-3 rounded-lg border border-slate-700/50">
-              <span className="text-[11px] text-emerald-300 block font-medium">
-                Posição Estoque (SAP)
-              </span>
-              <span className="text-lg font-bold text-emerald-200 tabular-nums">
-                {formatNumber(counts.estoque_sap ?? 0)}
               </span>
             </div>
             <div className="bg-slate-800/60 p-3 rounded-lg border border-slate-700/50">
@@ -2509,83 +2467,6 @@ export default function Importar() {
           onImported={(r) => handleImported('pedidos_abertos', r)}
         />
 
-
-          customGuide={
-            <div className="rounded-lg bg-slate-50 border border-slate-200/80 p-2.5 text-[11px] text-slate-600 space-y-1.5 shadow-2xs">
-              <div className="flex items-center gap-1.5 font-semibold text-slate-800 text-[11px]">
-                <Info className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                <span>Caminho do relatório no SAP:</span>
-              </div>
-              <ol className="text-[10px] leading-relaxed text-slate-600 space-y-0.5 list-none">
-                <li className="flex items-center gap-1 flex-wrap">
-                  <span className="font-semibold text-slate-700">SAP</span>
-                  <span className="text-slate-400 font-mono text-[9px]">&gt;</span>
-                  <span className="font-semibold text-slate-700">Ferramentas</span>
-                  <span className="text-slate-400 font-mono text-[9px]">&gt;</span>
-                  <span className="font-semibold text-slate-700">Consultas</span>
-                  <span className="text-slate-400 font-mono text-[9px]">&gt;</span>
-                  <span className="font-semibold text-slate-700">Gerenciador de Consultas</span>
-                  <span className="text-slate-400 font-mono text-[9px]">&gt;</span>
-                  <span className="font-semibold text-slate-700">Comercial</span>
-                  <span className="text-slate-400 font-mono text-[9px]">&gt;</span>
-                  <span className="font-bold text-emerald-700">Estoque Real</span>
-                </li>
-                <li className="flex items-center gap-1">
-                  <span>Botão direito no # da tabela</span>
-                  <span className="text-slate-400 font-mono text-[9px]">&gt;</span>
-                  <span className="font-semibold text-slate-700">Copiar Tabela</span>
-                </li>
-                <li className="flex items-center gap-1">
-                  <span className="text-slate-400 font-mono text-[9px]">&gt;</span>
-                  <span className="font-semibold text-slate-700">Colar no Excel</span>
-                </li>
-                <li className="flex items-center gap-1">
-                  <span className="text-slate-400 font-mono text-[9px]">&gt;</span>
-                  <span>
-                    Salve em um local e realize a importação do arquivo:{' '}
-                    <strong className="text-slate-700">Estoque Real (SAP)</strong>
-                  </span>
-                </li>
-              </ol>
-              <div className="pt-1 border-t border-slate-200/60 font-mono text-[9px] text-slate-500 break-words leading-tight select-all">
-                SAP &gt; Ferramentas &gt; Consultas &gt; Gerenciador de Consultas &gt; Comercial
-                &gt; Estoque Real
-                <br />
-                Botão direito no # da tabela &gt; Copiar Tabela &gt; Colar no Excel &gt; Salve em um
-                local e realize a importação do arquivo: Estoque Real (SAP)
-              </div>
-            </div>
-          }
-          expectedColumns={[
-            'Código do Item',
-            'Descrição Português',
-            'Descrição Inglês',
-            'Código do Grupo',
-            'Nome do Grupo',
-            'Código do Subgrupo',
-            'Nome do Subgrupo',
-            'Item Code',
-            'Depósito',
-            'Em Estoque',
-            'Em Trânsito',
-            'Pedido Venda',
-            'Estoque Líquido',
-            'Custo do Item',
-            'Última Venda',
-          ]}
-          onImport={(rows, batchMeta) =>
-            importEstoqueSapApi(rows, {
-              clearBefore: !batchMeta?.isSubsequentBatch,
-              replace: true,
-              batchIndex: batchMeta?.batchIndex ?? 0,
-              totalBatches: batchMeta?.totalBatches ?? 1,
-              isSubsequentBatch: batchMeta?.isSubsequentBatch ?? false,
-            })
-          }
-          baseCount={counts.estoque_sap ?? 0}
-          onImported={(r) => handleImported('estoque_sap', r)}
-        />
-
         {/* Card 7: Tipo de Cliente (SAP) */}
         <BaseImportCard
           title="Tipo de Cliente (SAP)"
@@ -2685,9 +2566,7 @@ export default function Importar() {
                         ? (counts.canais_clientes ?? 0)
                         : base === 'pedidos_abertos'
                           ? (counts.pedidos_abertos ?? 0)
-                          : base === 'estoque_sap'
-                            ? (counts.estoque_sap ?? 0)
-                            : (counts.tipos_cliente ?? 0)
+                          : (counts.tipos_cliente ?? 0)
                 return (
                   <div
                     key={base}
