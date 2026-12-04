@@ -22,10 +22,6 @@
 //
 // Regra de escopo do Skip (PocketBase JSVM): TODA a logica vive DENTRO do callback.
 // Nenhum helper, const ou function no topo do arquivo (o deploy rejeita com "Hook scoping error").
-
-// A logica da coleta vive em uma funcao publicada no globalThis no LOAD do
-// arquivo (regra de escopo do JSVM: callbacks de cron/routerAdd NAO enxergam
-// variaveis do proprio arquivo). O cron e o endpoint manual chamam por aqui.
 cronAdd(
   'sap_coleta_estoque_real',
   '45 11,15,19 * * 1-6',
@@ -38,21 +34,42 @@ cronAdd(
     // TRAVA DE CONCORRENCIA (04/12).
     //
     // A coleta leva de 54 s a 90 s e a rodada manual pode ser disparada a
-    // qualquer momento. Quando duas rodadas se sobrepoem, as duas mexem na
-    // MESMA consulta salva EST_PAINEL no SAP (PATCH do SqlText) e no MESMO
-    // cursor; a que perde a corrida morre no meio sem gravar NADA — e sem
-    // log de desfecho, porque o processo e' interrompido, nao porque caiu
-    // numa exception. Foi o que aconteceu em 04/12: 15:45 UTC subiu com
-    // 'INICIO' + 'INICIO da coleta' e nunca escreveu OK nem FALHA.
+    // qualquer momento (inclusive por cron externo). Quando duas rodadas se
+    // sobrepoem, as duas mexem na MESMA consulta salva EST_PAINEL no SAP
+    // (PATCH do SqlText) e no MESMO cursor; a que perde a corrida morre no
+    // meio sem gravar NADA — e sem log de desfecho, porque o processo e'
+    // interrompido, nao porque caiu numa exception. Foi o que aconteceu em
+    // 04/12: 15:45 UTC subiu com 'INICIO' + 'INICIO da coleta' e nunca
+    // escreveu OK nem FALHA.
     //
-    // A trava usa a tabela manutencao_sap (id=1), que ja existe desde a
-    // migration 1742900200 e e' um unico registro: a primeira rodada grava
-    // o marcador; qualquer outra que encontre o marcador vivo desiste na
-    // hora, com log. O marcador EXPIRA (10 min) para que uma rodada morta
-    // no meio nao bloqueie as seguintes para sempre.
+    // A trava usa a tabela estoque_coleta_lock (id=1), criada pela migration
+    // 1742900220. NAO usa manutencao_sap de proposito: aquela tabela alimenta
+    // GET /backend/v1/manutencao/status, que troca o painel pela tela de aviso
+    // para TODO mundo — usa-la aqui faria a coleta bloquear o painel 3x ao dia.
+    // O marcador EXPIRA (10 min) para que uma rodada morta no meio nao bloqueie
+    // as seguintes para sempre.
     // ------------------------------------------------------------------
     const TRAVA_MINUTOS = 10
     let travaOk = false
+    const soltarTrava = (desfecho) => {
+      if (!travaOk) return
+      travaOk = false
+      try {
+        $app
+          .db()
+          .newQuery(
+            'UPDATE estoque_coleta_lock SET ativo = 0, mensagem = {:m}, updated_at = {:u} WHERE id = 1',
+          )
+          .bind({ m: String(desfecho).slice(0, 200), u: new Date().toISOString() })
+          .execute()
+      } catch (soltarErr) {
+        console.log(
+          '[atualizar-estoque] aviso: falha ao soltar a trava — ' +
+            String(soltarErr.message || soltarErr),
+        )
+      }
+    }
+
     try {
       const tRows = arrayOf(
         new DynamicModel({ ativo: 0, mensagem: '', iniciado_em: '', expira_em: '' }),
@@ -105,26 +122,6 @@ cronAdd(
         '[atualizar-estoque] aviso: trava de concorrencia indisponivel — ' +
           String(travaErr.message || travaErr),
       )
-    }
-
-    // Solta a trava em QUALQUER desfecho. Registrado uma vez e chamado nos
-    // returns; se o processo morrer no meio, o marcador expira sozinho.
-    const soltarTrava = (desfecho) => {
-      if (!travaOk) return
-      try {
-        $app
-          .db()
-          .newQuery(
-            'UPDATE estoque_coleta_lock SET ativo = 0, mensagem = {:m}, updated_at = {:u} WHERE id = 1',
-          )
-          .bind({ m: String(desfecho).slice(0, 200), u: new Date().toISOString() })
-          .execute()
-      } catch (soltarErr) {
-        console.log(
-          '[atualizar-estoque] aviso: falha ao soltar a trava — ' +
-            String(soltarErr.message || soltarErr),
-        )
-      }
     }
 
     const SQL_CODE = 'EST_PAINEL'
@@ -204,39 +201,57 @@ cronAdd(
       return falhar('Credenciais', 'Segredos SAP_B1_USER / SAP_B1_PASSWORD nao configurados.')
     }
 
+    // 1) LOGIN — a sessao (B1SESSION) vive 30 min; a coleta inteira leva ~90 s.
     let sid = ''
-
-    // Chamada generica ao Service Layer. A sessao SEMPRE vai como Cookie: B1SESSION=<SessionId>.
-    const slCall = (method, path, body, timeout) => {
-      const headers = { 'Content-Type': 'application/json' }
-      if (sid) headers.Cookie = 'B1SESSION=' + sid
-      const opts = { url: SAP_URL + path, method: method, headers: headers, timeout: timeout || 90 }
-      if (body !== undefined && body !== null) opts.body = JSON.stringify(body)
-      const res = $http.send(opts)
-      let json = null
-      try {
-        json = res.json
-      } catch (pErr) {
-        json = null
+    let cookies = {}
+    const slCall = (method, path, body, timeoutSec) => {
+      const headers = { Accept: 'application/json', 'Content-Type': 'application/json' }
+      let cookieHeader = ''
+      const nomes = Object.keys(cookies)
+      if (nomes.length > 0) {
+        cookieHeader = nomes.map((n) => n + '=' + cookies[n]).join('; ')
+        headers.Cookie = cookieHeader
       }
-      return { status: res.statusCode, json: json, raw: String(res.raw || '') }
+      const opts = {
+        method: method,
+        headers: headers,
+        timeout: timeoutSec || 60,
+      }
+      if (body) opts.body = JSON.stringify(body)
+      const r = $http.send(Object.assign({ url: SAP_URL + path }, opts))
+      // O SessionId vem no CORPO do /Login; o Set-Cookie devolve 301.
+      try {
+        const setC = r.headers && r.headers['Set-Cookie']
+        if (setC) {
+          const lista = Array.isArray(setC) ? setC : [setC]
+          for (let i = 0; i < lista.length; i++) {
+            const par = String(lista[i]).split(';')[0]
+            const eq = par.indexOf('=')
+            if (eq > 0) cookies[par.slice(0, eq).trim()] = par.slice(eq + 1).trim()
+          }
+        }
+      } catch (_) {}
+      return {
+        status: r.statusCode,
+        json: r.json,
+        raw: r.body ? String(r.body) : '',
+      }
     }
 
-    // 1) LOGIN — falha aqui aborta sem tocar a base
     try {
-      const loginRes = $http.send({
-        url: SAP_URL + '/Login',
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ CompanyDB: SAP_DB, UserName: SAP_USER, Password: SAP_PASS }),
-        timeout: 60,
-      })
-      if (loginRes.statusCode !== 200) {
+      const loginRes = slCall(
+        'POST',
+        '/Login',
+        { CompanyDB: SAP_DB, UserName: SAP_USER, Password: SAP_PASS },
+        60,
+      )
+      if (loginRes.status !== 200) {
         throw new Error(
-          'HTTP ' + loginRes.statusCode + ' — ' + String(loginRes.raw || '').slice(0, 300),
+          'HTTP ' + loginRes.status + ' — ' + String(loginRes.raw || '').slice(0, 300),
         )
       }
       sid = loginRes.json && loginRes.json.SessionId ? String(loginRes.json.SessionId) : ''
+      if (sid) cookies.B1SESSION = sid
       if (!sid) throw new Error('resposta sem SessionId no corpo')
     } catch (loginErr) {
       return falhar('Login', String(loginErr.message || loginErr))
@@ -295,12 +310,12 @@ cronAdd(
             )
             if (p2.status !== 200 && p2.status !== 204) {
               throw new Error(
-                'criacao HTTP ' +
+                'POST HTTP ' +
                   c.status +
-                  ' (' +
-                  c.raw.slice(0, 200) +
-                  ') / PATCH HTTP ' +
-                  p2.status,
+                  ' / PATCH HTTP ' +
+                  p2.status +
+                  ' — ' +
+                  c.raw.slice(0, 200),
               )
             }
             estadoConsulta = 'atualizada'
@@ -312,28 +327,31 @@ cronAdd(
         return falhar('Preparo da consulta ' + SQL_CODE, String(qErr.message || qErr))
       }
 
-      // 3) NOME DO GRUPO DE MATERIAL — OMGP e' bloqueada no SQL, vem da entidade REST.
+      // 3) NOME DO GRUPO DE MATERIAL: OMGP e' bloqueada no SQL do SL, o nome vem por GET.
       const grupos = {}
       try {
+        let urlGrupos = '/MaterialGroups?$select=Code,Name'
         let gskip = 0
-        for (let gp = 0; gp < 30; gp++) {
-          const g = slCall('GET', '/MaterialGroups?$skip=' + gskip, null, 60)
-          if (g.status !== 200) throw new Error('HTTP ' + g.status + ' — ' + g.raw.slice(0, 200))
-          const vals = (g.json && g.json.value) || []
-          if (!vals.length) break
-          for (let i = 0; i < vals.length; i++) {
-            grupos[String(vals[i].MaterialGroupCode || '').trim()] = String(
-              vals[i].Description || '',
-            )
+        for (let tentativa = 0; tentativa < 20; tentativa++) {
+          const r = slCall('GET', urlGrupos, null, 60)
+          if (r.status !== 200) {
+            throw new Error('HTTP ' + r.status + ' — ' + String(r.raw || '').slice(0, 200))
           }
-          gskip += vals.length
+          const lista = (r.json && r.json.value) || []
+          for (let i = 0; i < lista.length; i++) {
+            const cod = String(lista[i].Code == null ? '' : lista[i].Code).trim()
+            if (cod) grupos[cod] = String(lista[i].Name || '').trim()
+          }
+          if (lista.length < 20) break
+          gskip += lista.length
+          urlGrupos = '/MaterialGroups?$select=Code,Name&$skip=' + gskip
         }
         if (!Object.keys(grupos).length) throw new Error('MaterialGroups devolveu vazio')
       } catch (gErr) {
         return falhar('GET /MaterialGroups', String(gErr.message || gErr))
       }
 
-      // 4) PAGINACAO POR KEYSET — 19 linhas por chamada, 280 paginas na base atual (~150 s)
+      // 4) PAGINACAO POR KEYSET — 20 linhas por chamada, ~280 paginas na base atual (~90 s)
       const rows = []
       let pagina = 0
       let pc = ''
@@ -343,11 +361,8 @@ cronAdd(
         for (pagina = 1; pagina <= MAX_PAGINAS; pagina++) {
           // EST_PAINEL referencia :pc DUAS vezes no SQL (> e =) e :pw uma vez:
           // o Service Layer casa ParamList com as OCORRENCIAS dos placeholders,
-          // na ordem. Com 2 pares (pc,pw) a pagina cujo ItemCode tem acento/espaco
-          // (ex.: "REMESSA EXPOSICAO") volta 400/704 "Parameter error" — medido em
-          // 03/12 na pagina 242. Com 3 pares (pc,pc,pw) a mesma pagina responde
-          // 200. Mantemos o formato de 2 pares como segunda tentativa (paginas
-          // simples sempre funcionaram assim).
+          // na ordem.
+          //
           // CAUSA RAIZ MEDIDA (04/12, testado direto no SAP): o Service Layer
           // RECUSA caractere nao-ASCII no ParamList -- devolve 400/704
           // "Parameter error". Parar aqui na pagina 242 era o ItemCode
@@ -355,8 +370,7 @@ cronAdd(
           // morria no mesmo ponto. Enviando o cursor SEM acento a consulta
           // responde 200 e devolve as MESMAS linhas (o MySQL compara sem
           // diferenciar acentuacao) -- validado: pc='REMESSA EXPOSICAO' retornou
-          // os itens "REMESSA EXPOSICAO" com C-cedilha. Nao era a contagem de
-          // ocorrencias do placeholder, como se suspeitou antes.
+          // os itens "REMESSA EXPOSICAO" com C-cedilha.
           const semAcento = (s) => {
             const t = String(s)
             try {
@@ -569,6 +583,105 @@ cronAdd(
 
       logout()
 
+      // 8) HISTORICO DA COLETA — validacao incremental.
+      //
+      // A gravacao acima e' substituicao total: sem este registro, "a rodada
+      // trouxe o mesmo de antes?" so' se responde olhando a base e comparando
+      // na mao. Aqui a rodada grava seus agregados e a VARIACAO contra a ultima
+      // rodada boa, com uma observacao legivel. Uma variacao de linhas grande
+      // (para cima ou para baixo) e' o sinal que a guarda MIN_LINHAS nao pega:
+      // uma pagina perdida no keyset devolve 200 linhas a menos, passa da
+      // guarda e so' aparece aqui.
+      const somaSaldo = Math.round(registros.reduce((s, r) => s + r.estoque_liquido, 0) * 100) / 100
+      const semSaldo = registros.filter((r) => r.estoque_liquido === null).length
+      const depositosPresentes = {}
+      for (let i = 0; i < registros.length; i++) depositosPresentes[registros[i].deposito] = 1
+
+      let variacaoLinhas = 0
+      let variacaoSaldo = 0
+      let obsHistorico = 'Primeira rodada registrada'
+      try {
+        const prev = arrayOf(
+          new DynamicModel({ linhas: 0, soma_saldo: 0, inserido_em: '', origem: '' }),
+        )
+        $app
+          .db()
+          .newQuery(
+            'SELECT linhas, soma_saldo, inserido_em, origem FROM estoque_coleta_historico ' +
+              "WHERE resultado = 'ok' ORDER BY inserido_em DESC LIMIT 1",
+          )
+          .all(prev)
+        if (prev.length > 0) {
+          variacaoLinhas = gravados - Number(prev[0].linhas || 0)
+          variacaoSaldo = Math.round((somaSaldo - Number(prev[0].soma_saldo || 0)) * 100) / 100
+          const pct =
+            Number(prev[0].linhas) > 0
+              ? Math.round((variacaoLinhas / Number(prev[0].linhas)) * 1000) / 10
+              : 0
+          obsHistorico =
+            'vs. ' +
+            String(prev[0].origem || '?') +
+            ' de ' +
+            String(prev[0].inserido_em || '?')
+              .slice(0, 16)
+              .replace('T', ' ') +
+            ': ' +
+            (variacaoLinhas >= 0 ? '+' : '') +
+            variacaoLinhas +
+            ' linhas (' +
+            (pct >= 0 ? '+' : '') +
+            pct +
+            '%), saldo ' +
+            (variacaoSaldo >= 0 ? '+' : '') +
+            variacaoSaldo
+        }
+      } catch (histErr) {
+        console.log(
+          '[atualizar-estoque] aviso: nao consegui ler o historico — ' +
+            String(histErr.message || histErr),
+        )
+      }
+
+      try {
+        $app
+          .db()
+          .newQuery(
+            'INSERT INTO estoque_coleta_historico (id, origem, resultado, linhas, itens, depositos, ' +
+              'soma_estoque, soma_transito, soma_confirmado, soma_saldo, sem_saldo, paginas, duracao_ms, ' +
+              'variacao_linhas, variacao_saldo, observacao, data_carga, inserido_em) ' +
+              'VALUES ({:id}, {:origem}, {:resultado}, {:linhas}, {:itens}, {:dep}, ' +
+              '{:se}, {:st}, {:sc}, {:ss}, {:sem}, {:pag}, {:dur}, ' +
+              '{:vl}, {:vs}, {:obs}, {:dc}, {:ie})',
+          )
+          .bind({
+            id: 'cron-' + inicioIso,
+            origem: 'cron',
+            resultado: 'ok',
+            linhas: gravados,
+            itens: itens,
+            dep: Object.keys(depositosPresentes).length,
+            se: Math.round(registros.reduce((s, r) => s + r.quantidade_estoque, 0) * 100) / 100,
+            st: Math.round(registros.reduce((s, r) => s + r.em_transito, 0) * 100) / 100,
+            sc: Math.round(registros.reduce((s, r) => s + r.pedido_venda, 0) * 100) / 100,
+            ss: somaSaldo,
+            sem: semSaldo,
+            pag: pagina,
+            dur: Date.now() - startedAt,
+            vl: variacaoLinhas,
+            vs: variacaoSaldo,
+            obs: obsHistorico,
+            dc: agoraIso,
+            ie: inicioIso,
+          })
+          .execute()
+        console.log('[atualizar-estoque] HISTORICO: ' + obsHistorico)
+      } catch (insErr) {
+        console.log(
+          '[atualizar-estoque] aviso: falha ao gravar o historico — ' +
+            String(insErr.message || insErr),
+        )
+      }
+
       const resumo = {
         ok: true,
         linhasSap: rows.length,
@@ -610,7 +723,8 @@ cronAdd(
           pagina +
           ' paginas) em ' +
           resumo.duracaoMs +
-          'ms.',
+          'ms. ' +
+          obsHistorico,
       )
       $app.logger().info('sap_coleta_estoque: ok', 'gravados', gravados, 'ms', resumo.duracaoMs)
       soltarTrava('ultima coleta ok: ' + gravados + ' linhas')

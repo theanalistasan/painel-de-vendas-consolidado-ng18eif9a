@@ -22,6 +22,9 @@ import {
   AlertTriangle,
   SlidersHorizontal,
   Boxes,
+  ShieldCheck,
+  Wrench,
+  Megaphone,
 } from 'lucide-react'
 import { useAuth } from '@/context/AuthContext'
 import { Button } from '@/components/ui/button'
@@ -47,6 +50,7 @@ export default function Layout() {
   const [ultimaCarga, setUltimaCarga] = useState<string | null>(null)
   const [dashboardOpen, setDashboardOpen] = useState(true)
   const [gestaoOpen, setGestaoOpen] = useState(false)
+  const [garantiaOpen, setGarantiaOpen] = useState(true)
   const location = useLocation()
   const navigate = useNavigate()
 
@@ -64,6 +68,12 @@ export default function Layout() {
     location.pathname === '/vendas'
 
   const isJpClassActive = location.pathname === '/jp-class'
+
+  // Registro de Garantia — área criada em 04/12/2026 a pedido do Silvio.
+  // Espelho do FGE (55122), sem cadeado próprio: usa o login do Painel.
+  const isGarantiaTecnicoActive = location.pathname === '/registro-garantia/tecnico'
+  const isGarantiaMarketingActive = location.pathname === '/registro-garantia/marketing'
+  const isGarantiaActive = isGarantiaTecnicoActive || isGarantiaMarketingActive
 
   const isGeralActive =
     location.pathname === '/' ||
@@ -95,6 +105,13 @@ export default function Layout() {
       setGestaoOpen(true)
     }
   }, [isGestaoActive])
+
+  // Registro de Garantia: manter o grupo aberto quando estiver dentro dele
+  useEffect(() => {
+    if (isGarantiaActive) {
+      setGarantiaOpen(true)
+    }
+  }, [isGarantiaActive])
 
   const toggleDesktopSidebar = () => {
     setSidebarCollapsed((prev) => {
@@ -196,6 +213,10 @@ export default function Layout() {
         return 'Estoque Faltante & MRP (SAP)'
       case '/estoque-real':
         return 'Estoque Real (SAP)'
+      case '/registro-garantia/tecnico':
+        return 'Registro de Garantia — Relatório Técnico'
+      case '/registro-garantia/marketing':
+        return 'Registro de Garantia — Marketing (Leads)'
       case '/canais':
         return 'Manutenção de Canais'
       case '/importar':
@@ -384,6 +405,85 @@ export default function Layout() {
                     >
                       <Network className="w-3.5 h-3.5 shrink-0" />
                       <span className="truncate">Manutenção de Canais</span>
+                    </NavLink>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Registro de Garantia — abaixo de Dashboard (pedido do Silvio, 04/12/2026).
+              Espelho da area restrita do FGE (55122): leitura AO VIVO, sem copia.
+              Sem cadeado: quem esta logado no Painel de Vendas ja acessa. */}
+          <div className="space-y-1">
+            {sidebarCollapsed ? (
+              <NavLink
+                to="/registro-garantia/tecnico"
+                title="Registro de Garantia (Relatorio Tecnico & Marketing)"
+                className={cn(
+                  'flex items-center justify-center w-10 h-10 mx-auto rounded-full text-sm font-medium transition-all duration-200',
+                  isGarantiaActive
+                    ? 'bg-[#0B6E99] text-white shadow-sm font-bold'
+                    : 'text-slate-400 hover:text-white hover:bg-slate-800/80',
+                )}
+              >
+                <ShieldCheck className="w-4 h-4 shrink-0" />
+              </NavLink>
+            ) : (
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setGarantiaOpen((prev) => !prev)}
+                  className={cn(
+                    'w-full flex items-center justify-between rounded-full text-sm font-medium transition-all duration-200 px-3.5 py-2.5',
+                    isGarantiaActive
+                      ? 'bg-slate-800/90 text-white font-bold'
+                      : 'text-slate-400 hover:text-white hover:bg-slate-800/80',
+                  )}
+                >
+                  <div className="flex items-center gap-3">
+                    <ShieldCheck
+                      className={cn(
+                        'w-4 h-4 shrink-0',
+                        isGarantiaActive ? 'text-[#0B6E99]' : 'text-slate-400',
+                      )}
+                    />
+                    <span className="truncate">Registro de Garantia</span>
+                  </div>
+                  <ChevronDown
+                    className={cn(
+                      'w-4 h-4 transition-transform duration-200 text-slate-400',
+                      garantiaOpen ? 'rotate-180' : '',
+                    )}
+                  />
+                </button>
+
+                {garantiaOpen && (
+                  <div className="mt-1 ml-4 pl-3 border-l border-slate-800 space-y-1">
+                    <NavLink
+                      to="/registro-garantia/tecnico"
+                      className={cn(
+                        'flex items-center gap-2.5 px-3 py-2 rounded-full text-xs font-medium transition-all duration-150',
+                        isGarantiaTecnicoActive
+                          ? 'bg-[#0B6E99] text-white font-bold shadow-xs'
+                          : 'text-slate-400 hover:text-white hover:bg-slate-800/60',
+                      )}
+                    >
+                      <Wrench className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">Relatorio Tecnico</span>
+                    </NavLink>
+
+                    <NavLink
+                      to="/registro-garantia/marketing"
+                      className={cn(
+                        'flex items-center gap-2.5 px-3 py-2 rounded-full text-xs font-medium transition-all duration-150',
+                        isGarantiaMarketingActive
+                          ? 'bg-[#0B6E99] text-white font-bold shadow-xs'
+                          : 'text-slate-400 hover:text-white hover:bg-slate-800/60',
+                      )}
+                    >
+                      <Megaphone className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">Marketing (Leads)</span>
                     </NavLink>
                   </div>
                 )}
@@ -719,6 +819,68 @@ export default function Layout() {
                     >
                       <Network className="w-3.5 h-3.5 shrink-0" />
                       <span>Manutenção de Canais</span>
+                    </NavLink>
+                  </div>
+                )}
+              </div>
+
+              {/* Registro de Garantia Mobile — abaixo de Dashboard (pedido do Silvio, 04/12/2026) */}
+              <div className="space-y-1">
+                <button
+                  type="button"
+                  onClick={() => setGarantiaOpen((prev) => !prev)}
+                  className={cn(
+                    'w-full flex items-center justify-between px-3.5 py-2.5 rounded-full text-sm font-medium transition-all',
+                    isGarantiaActive
+                      ? 'bg-slate-800 text-white font-bold'
+                      : 'text-slate-400 hover:text-white hover:bg-slate-800',
+                  )}
+                >
+                  <div className="flex items-center gap-3">
+                    <ShieldCheck
+                      className={cn(
+                        'w-4 h-4',
+                        isGarantiaActive ? 'text-[#0B6E99]' : 'text-slate-400',
+                      )}
+                    />
+                    <span>Registro de Garantia</span>
+                  </div>
+                  <ChevronDown
+                    className={cn(
+                      'w-4 h-4 transition-transform duration-200 text-slate-400',
+                      garantiaOpen ? 'rotate-180' : '',
+                    )}
+                  />
+                </button>
+
+                {garantiaOpen && (
+                  <div className="ml-4 pl-3 border-l border-slate-800 space-y-1">
+                    <NavLink
+                      to="/registro-garantia/tecnico"
+                      onClick={() => setMobileMenuOpen(false)}
+                      className={cn(
+                        'flex items-center gap-2.5 px-3 py-2 rounded-full text-xs font-medium transition-all',
+                        isGarantiaTecnicoActive
+                          ? 'bg-[#0B6E99] text-white font-bold'
+                          : 'text-slate-400 hover:text-white hover:bg-slate-800',
+                      )}
+                    >
+                      <Wrench className="w-3.5 h-3.5 shrink-0" />
+                      <span>Relatorio Tecnico</span>
+                    </NavLink>
+
+                    <NavLink
+                      to="/registro-garantia/marketing"
+                      onClick={() => setMobileMenuOpen(false)}
+                      className={cn(
+                        'flex items-center gap-2.5 px-3 py-2 rounded-full text-xs font-medium transition-all',
+                        isGarantiaMarketingActive
+                          ? 'bg-[#0B6E99] text-white font-bold'
+                          : 'text-slate-400 hover:text-white hover:bg-slate-800',
+                      )}
+                    >
+                      <Megaphone className="w-3.5 h-3.5 shrink-0" />
+                      <span>Marketing (Leads)</span>
                     </NavLink>
                   </div>
                 )}

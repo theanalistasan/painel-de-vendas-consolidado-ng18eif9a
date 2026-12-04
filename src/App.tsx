@@ -13,6 +13,8 @@ import JpClassPage from './pages/JpClassPage'
 import PedidosAbertos from './pages/PedidosAbertos'
 import EstoqueFaltante from './pages/EstoqueFaltante'
 import EstoqueReal from './pages/EstoqueReal'
+import RelatorioTecnicoGarantia from './pages/RelatorioTecnicoGarantia'
+import MarketingGarantia from './pages/MarketingGarantia'
 import Canais from './pages/Canais'
 import Importar from './pages/Importar'
 import Admin from './pages/Admin'
@@ -73,6 +75,10 @@ const App = () => (
               <Route path="/pedidos-abertos" element={<PedidosAbertos />} />
               <Route path="/estoque-faltante" element={<EstoqueFaltante />} />
               <Route path="/estoque-real" element={<EstoqueReal />} />
+              {/* Registro de Garantia — leitura AO VIVO do FGE (55122). Sem cadeado:
+                  o acesso e o mesmo login do Painel de Vendas (Silvio, 04/12). */}
+              <Route path="/registro-garantia/tecnico" element={<RelatorioTecnicoGarantia />} />
+              <Route path="/registro-garantia/marketing" element={<MarketingGarantia />} />
               {/* Módulo de Manutenção de Canais aberto a todos os perfis autenticados */}
               <Route path="/canais" element={<Canais />} />
               {/* Rotas protegidas por senha de administrador (AdminGuard) */}
