@@ -64,37 +64,72 @@ globalThis.__statsCountsHandler = (e) => {
     } catch (_) {}
   }
 
-  // Última data de carga das vendas consolidadas (busca rápida indexada ou resumo)
+  // SEÇÃO DE LEITURAS DE DATA — 0.0.540
+  // Antes, "netsales_v4" era uma COLEÇÃO que não existe neste projeto: a base
+  // única de vendas é a coleção `netsales`. O conteúdo era `null`/"" e a tela
+  // mostrava "NUNCA" e 0 registros com 143.470 linhas carregadas.
+  //
+  // Contagem: `countRecords('netsales_v4')` estourava e caía no catch, sempre 0.
+  // Agora o nome real é usado, com fallback para o legado se algum dia existir.
+  let netsalesV4Count = 0
+  try {
+    netsalesV4Count = $app.countRecords('netsales')
+  } catch (_) {
+    try {
+      netsalesV4Count = $app.countRecords('netsales_v4')
+    } catch (__) {
+      netsalesV4Count = 0
+    }
+  }
+  counts.netsales_v4 = netsalesV4Count
+
+  // Última consolidação: NÃO é `updated` do resumo (carimbo da última
+  // reconstrução de resumos, não da consolidação) nem ordem por id (id é
+  // aleatório). A fonte da verdade é `finished_at` da tabela de status, e
+  // `data_carga` como reserva quando a rodada não terminou.
   let ultimaCarga = ''
   try {
-    const latest = arrayOf(new DynamicModel({ updated: '' }))
+    const st = arrayOf(new DynamicModel({ finished_at: '', data_carga: '', status: '' }))
     $app
       .db()
       .newQuery(
-        "SELECT updated FROM resumo_vendas_mensal WHERE updated IS NOT NULL AND updated != '' ORDER BY id DESC LIMIT 1",
+        "SELECT COALESCE(finished_at, '') AS finished_at, " +
+          "COALESCE(data_carga, '') AS data_carga, " +
+          "COALESCE(status, '') AS status FROM vendas_consolidacao_status WHERE id = 1",
       )
-      .all(latest)
-    if (latest.length > 0 && latest[0].updated) {
-      ultimaCarga = latest[0].updated
-    } else {
-      $app
-        .db()
-        .newQuery(
-          "SELECT updated FROM vendas WHERE updated IS NOT NULL AND updated != '' ORDER BY id DESC LIMIT 1",
-        )
-        .all(latest)
-      if (latest.length > 0) ultimaCarga = latest[0].updated || ''
+      .all(st)
+    if (st.length > 0) {
+      const fin = String(st[0].finished_at || '')
+      const ini = String(st[0].data_carga || '')
+      ultimaCarga = fin || ini
     }
   } catch (_) {}
 
-  // Última data_carga da coleção netsales_v4 (base única de vendas)
+  // Reserva: se a tabela de status não existir/estiver vazia, usa o maior
+  // `data_carga` de vendas (indexado), nunca `updated` nem ordem por id.
+  if (!ultimaCarga) {
+    try {
+      const vd = arrayOf(new DynamicModel({ data_carga: '' }))
+      $app
+        .db()
+        .newQuery(
+          "SELECT data_carga FROM vendas WHERE data_carga IS NOT NULL AND data_carga != '' " +
+            'ORDER BY data_carga DESC LIMIT 1',
+        )
+        .all(vd)
+      if (vd.length > 0) ultimaCarga = vd[0].data_carga || ''
+    } catch (_) {}
+  }
+
+  // Última importação da base única: mesma troca de nome (netsales_v4 -> netsales).
   let ultimaCargaNetsalesV4 = ''
   try {
     const nsRows = arrayOf(new DynamicModel({ data_carga: '' }))
     $app
       .db()
       .newQuery(
-        "SELECT data_carga FROM netsales_v4 WHERE data_carga IS NOT NULL AND data_carga != '' ORDER BY data_carga DESC LIMIT 1",
+        "SELECT data_carga FROM netsales WHERE data_carga IS NOT NULL AND data_carga != '' " +
+          'ORDER BY data_carga DESC LIMIT 1',
       )
       .all(nsRows)
     if (nsRows.length > 0 && nsRows[0].data_carga) {
