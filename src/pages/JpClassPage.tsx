@@ -316,24 +316,17 @@ export default function JpClassPage() {
     abortControllerRef.current = controller
 
     // Item 3 do plano: o JP-Class é INDEPENDENTE dos Filtros Globais (Setup).
-    // Nenhum campo de activeFilters é enviado ao backend — só o período local
-    // (Ano/Mês aplicados) e a faixa de datas do calendário de semanas.
-    const periodosAplicados = aplicadoRef.current
-    const mesesAplicados = periodosAplicados.meses
-      .map((m) => parseInt(m, 10))
-      .filter((m) => m >= 1 && m <= 12)
-
-    // Payload servidor: PRIORIDADE dos filtros locais de período (multi-select)
-    // sobre os globais — sem interseção global+local.
+    // Nenhum campo de activeFilters é enviado ao backend.
+    //
+    // CORREÇÃO 04/12/2026 — O MÊS/ANO NÃO VÃO MAIS NO PAYLOAD.
+    // O intervalo de datas do calendário (dataDe/dataAte) já define o recorte,
+    // inclusive quando a semana transborda para o mês seguinte (ex.: Semana 5 de
+    // nov = 30/11 a 06/12). Enviar `mes` junto fazia o backend aplicar um SEGUNDO
+    // filtro, em AND com o intervalo: com mes=11 só sobrava 30/11 e os dias de
+    // dezembro sumiam. Medido no endpoint: 102 linhas / R$ 688.553,19 em vez de
+    // 277 linhas / R$ 1.315.554,40. Era o "não está considerando dezembro".
+    // Com só o intervalo, o endpoint devolve exatamente os dias das semanas.
     const periodoPayload: Record<string, unknown> = {}
-    if (periodosAplicados.anos.length > 0) {
-      periodoPayload.ano = [...periodosAplicados.anos]
-    }
-    if (mesesAplicados.length > 0) {
-      // Backend (vendas_export.js) casa por LIKE '%-MM-%' na data_lancamento —
-      // múltiplos meses já são suportados como string[] (OR).
-      periodoPayload.mes = mesesAplicados.map(String)
-    }
 
     setLoading(true)
     setError(null)
