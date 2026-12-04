@@ -73,7 +73,12 @@ routerAdd('POST', '/backend/v1/admin/pipeline/rodar', (e) => {
 
   const startedAt = Date.now()
   const inicioIso = new Date().toISOString()
-  const BASE = 'http://127.0.0.1:8090/backend/v1'
+  // ENDERECO DAS CHAMADAS INTERNAS — medido em 04/12/2026: '127.0.0.1:8090'
+  // NAO responde a partir deste hook ('dial tcp 127.0.0.1:8090: i/o timeout' em
+  // 30s, todas as etapas falhando). O endereco que funciona e o interno da
+  // propria instancia (o mesmo que o backend usa para si). Fica dentro da rede
+  // da plataforma, sem passar pela internet.
+  const BASE = 'https://painel-de-vendas-consolidado-41ef1.shrd03.internal.goskip.dev/backend/v1'
   const CHAVE = chaveServico
 
   // Teto de tempo do proprio job. O cron do Skip segura a instancia por ate
