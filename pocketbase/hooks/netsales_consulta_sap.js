@@ -116,8 +116,12 @@ routerAdd('GET', '/backend/v1/netsales/validar', (e) => {
 
   const pad2 = (n) => (n < 10 ? '0' + n : String(n))
   const ultimoDia = new Date(ano, mes, 0).getDate()
-  const de = ano + '-' + pad2(mes) + '-01'
-  const ate = ano + '-' + pad2(mes) + '-' + pad2(ultimoDia)
+  // Permite janela explicita (?de=&ate=) para nao estourar o gateway de ~60s.
+  // Sem elas, usa o mes inteiro.
+  const de = String(q.de || ano + '-' + pad2(mes) + '-01')
+  const ate = String(q.ate || ano + '-' + pad2(mes) + '-' + pad2(new Date(ano, mes, 0).getDate()))
+  // Teto de paginas por requisicao (o gateway corta em ~60s).
+  const maxPag = Math.min(400, Math.max(1, parseInt(q.maxPaginas || '400', 10) || 400))
 
   // ── SQL PRINCIPAL (ramo NF) ────────────────────────────────────────────────
   // Sem subquery escalar (701), sem CASE, sem SUBSTRING, sem IFNULL em conta,
@@ -268,7 +272,7 @@ routerAdd('GET', '/backend/v1/netsales/validar', (e) => {
   let paginas = 0
   let erro = ''
 
-  for (let p = 1; p <= 400; p++) {
+  for (let p = 1; p <= maxPag; p++) {
     const param =
       "de='" +
       esc(de) +
@@ -348,7 +352,7 @@ routerAdd('GET', '/backend/v1/netsales/validar', (e) => {
   let plI = -1
   let vaziasI = 0
   let paginasI = 0
-  for (let p = 1; p <= 400; p++) {
+  for (let p = 1; p <= maxPag; p++) {
     const param = "pd='" + esc(pdI) + "'&pd='" + esc(pdI) + "'&pl='" + esc(plI) + "'"
     const r = sl('POST', "/SQLQueries('" + COD_IMP + "')/List", { ParamList: param }, 120)
     paginasI = p
