@@ -259,6 +259,30 @@ routerAdd('GET', '/backend/v1/netsales/validar', (e) => {
         'ORDER BY T0."DocEntry", T0L."LineNum"',
     )
 
+    // C: SQL principal SEM a coluna de impostos (a subquery escalar e 701 aqui)
+    tentar('C_sem_imposto', 'SELECT TOP 19 ' + COLUNAS_NF + JOINS_NF + WHERE_NF)
+
+    // D: impostos em consulta separada, agregado por (DocEntry, LineNum)
+    tentar(
+      'D_impostos_groupby',
+      'SELECT TOP 19 T4."DocEntry" AS "chave", T4."LineNum" AS "linha", ' +
+        'SUM(T4."TaxSum") AS "impostos" FROM "INV4" T4 ' +
+        'WHERE T4."staType" NOT IN (40,41,42) ' +
+        'AND (T4."DocEntry" > :pd OR (T4."DocEntry" = :pd AND T4."LineNum" > :pl)) ' +
+        'GROUP BY T4."DocEntry", T4."LineNum" ' +
+        'ORDER BY T4."DocEntry", T4."LineNum"',
+    )
+
+    // E: impostos com JOIN + GROUP BY (sem NOT IN, filtro em JS)
+    tentar(
+      'E_impostos_groupby_cru',
+      'SELECT TOP 19 T4."DocEntry" AS "chave", T4."LineNum" AS "linha", ' +
+        'T4."staType" AS "statype", SUM(T4."TaxSum") AS "impostos" FROM "INV4" T4 ' +
+        'WHERE (T4."DocEntry" > :pd OR (T4."DocEntry" = :pd AND T4."LineNum" > :pl)) ' +
+        'GROUP BY T4."DocEntry", T4."LineNum", T4."staType" ' +
+        'ORDER BY T4."DocEntry", T4."LineNum"',
+    )
+
     tentar('A_sem_NOT_IN', sqlNFb)
     tentar('B_com_NOT_IN', sqlNFa)
     chamar('DELETE', "/SQLQueries('" + CODIGO + "')", null, 30)
