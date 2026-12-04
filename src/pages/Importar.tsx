@@ -2239,7 +2239,7 @@ export default function Importar() {
         </CardContent>
       </Card>
 
-      {/* 6 Import Cards */}
+      {/* Cards de importação ativos: Produtos, NetSales_v4, Pedidos em Aberto e Tipo de Cliente. O card de Estoque Real (SAP) saiu: estoque_sap continua sendo alimentada pela coleta automática da Tabela Estoque Real. */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-3 gap-6">
         {/* Card 1: Produtos */}
         <BaseImportCard
