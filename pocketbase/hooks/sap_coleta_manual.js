@@ -43,6 +43,53 @@ routerAdd('POST', '/backend/v1/admin/pedidos-abertos/coletar-sap', (e) => {
   const startedAt = Date.now()
   const inicioIso = new Date().toISOString()
 
+  // 0.0.554 — MARCADOR PÚBLICO DE MANUTENÇÃO.
+  // A coleta é síncrona (quem dispara espera na mesma requisição), então não
+  // havia como a tela de login saber que o SAP estava sendo lido. Marcamos aqui
+  // e limpamos em TODO caminho de saída (sucesso, dryRun e erro). A validade de
+  // 20 min é a rede de segurança: se o processo morrer sem limpar, a tela de
+  // aviso expira sozinha em vez de prender todo mundo fora do sistema.
+  const manutencaoIniciadaEm = new Date().toISOString()
+  try {
+    $app
+      .db()
+      .newQuery(
+        'INSERT OR IGNORE INTO manutencao_sap (id, ativo, mensagem, iniciado_em, expira_em, updated_at) ' +
+          "VALUES (1, 0, '', '', '', '')",
+      )
+      .execute()
+    $app
+      .db()
+      .newQuery(
+        'UPDATE manutencao_sap SET ativo = 1, mensagem = :msg, iniciado_em = :ini, ' +
+          'expira_em = :exp, updated_at = :now WHERE id = 1',
+      )
+      .bind({
+        msg: 'Sincronizando o painel com o SAP.',
+        ini: manutencaoIniciadaEm,
+        exp: new Date(Date.now() + 20 * 60 * 1000).toISOString(),
+        now: manutencaoIniciadaEm,
+      })
+      .execute()
+  } catch (manErr) {
+    $app.logger().warn('sap_coleta_manual: marcador de manutencao falhou', 'err', String(manErr))
+  }
+
+  const encerrarManutencao = () => {
+    try {
+      $app
+        .db()
+        .newQuery(
+          'UPDATE manutencao_sap SET ativo = 0, mensagem = :v, iniciado_em = :v, ' +
+            'expira_em = :v, updated_at = :now WHERE id = 1',
+        )
+        .bind({ v: '', now: new Date().toISOString() })
+        .execute()
+    } catch (manErr) {
+      $app.logger().warn('sap_coleta_manual: encerrar manutencao falhou', 'err', String(manErr))
+    }
+  }
+
   const logAction = (action, details) => {
     try {
       const aCol = $app.findCollectionByNameOrId('audit_logs')
@@ -94,6 +141,7 @@ routerAdd('POST', '/backend/v1/admin/pedidos-abertos/coletar-sap', (e) => {
       'sap_coleta_falha',
       tipo + ' em ' + inicioIso + '. Base de Pedidos em Aberto NAO foi alterada. Erro: ' + msg,
     )
+    encerrarManutencao()
     return e.json(502, { ok: false, erro: tipo, detalhe: msg })
   }
 
@@ -187,6 +235,7 @@ routerAdd('POST', '/backend/v1/admin/pedidos-abertos/coletar-sap', (e) => {
       'sap_coleta_falha',
       'SAP retornou 0 linha em ' + inicioIso + '. Base NAO alterada (guarda anti-base-vazia).',
     )
+    encerrarManutencao()
     return e.json(409, { ok: false, erro: 'vazio', detalhe: 'SAP retornou 0 linhas' })
   }
 
@@ -544,6 +593,7 @@ routerAdd('POST', '/backend/v1/admin/pedidos-abertos/coletar-sap', (e) => {
         'ms',
         resumo.duracaoMs,
       )
+    encerrarManutencao()
     return e.json(200, Object.assign({ dryRun: true, amostra: registros.slice(0, 3) }, resumo))
   }
 
@@ -638,5 +688,6 @@ routerAdd('POST', '/backend/v1/admin/pedidos-abertos/coletar-sap', (e) => {
       semEstoqueDep +
       '.',
   )
+  encerrarManutencao()
   return e.json(200, resumo)
 })

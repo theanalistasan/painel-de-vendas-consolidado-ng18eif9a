@@ -1,4 +1,5 @@
 /* Main App Component - Handles routing (using react-router-dom), query client and other providers - use this file to add all routes */
+import React from 'react'
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { Toaster } from '@/components/ui/toaster'
 import { Toaster as Sonner } from '@/components/ui/sonner'
@@ -20,69 +21,100 @@ import Auditoria from './pages/Auditoria'
 import Login from './pages/Login'
 import NotFound from './pages/NotFound'
 import Layout from './components/Layout'
+import MaintenanceScreen, { useManutencao } from '@/components/MaintenanceScreen'
+
+/**
+ * 0.0.554 — Portão de manutenção.
+ *
+ * Enquanto o backend reportar sincronização com o SAP ou consolidação de vendas
+ * em andamento, a aplicação fica COBERTA pela tela de aviso (inclusive a rota
+ * /login). Quando o processo termina, a tela sai sozinha e o painel de login
+ * volta — o usuário não precisa recarregar nem fazer nada.
+ *
+ * IMPORTANTE — a tela é uma SOBREPOSIÇÃO, nunca um replace do conteúdo: quem
+ * dispara a consolilação é o componente Importar, que conduz os 72 lotes e a
+ * fase de swap em sequência. Se a tela substituísse a árvore, ela desmontaria
+ * esse componente no meio do processo e a consolidação pararia pela metade —
+ * exatamente o incidente que custou 138 mil linhas em 03/12. Sobrepondo, o
+ * processo continua rodando por baixo e a tela só cobre a visão.
+ *
+ * A verificação é pública e roda também sem sessão: o aviso precisa aparecer
+ * para quem está no login quando a atualização começa.
+ */
+const MaintenanceGate = ({ children }: { children: React.ReactNode }) => {
+  const { estado, ativo } = useManutencao()
+  return (
+    <>
+      {children}
+      {ativo && <MaintenanceScreen estado={estado} />}
+    </>
+  )
+}
 
 const App = () => (
   <BrowserRouter>
-    <AuthProvider>
-      <TooltipProvider>
-        <Toaster />
-        <Sonner />
-        <Routes>
-          <Route path="/login" element={<Login />} />
+    <MaintenanceGate>
+      <AuthProvider>
+        <TooltipProvider>
+          <Toaster />
+          <Sonner />
+          <Routes>
+            <Route path="/login" element={<Login />} />
 
-          {/* Authenticated Routes with Layout */}
-          <Route element={<Layout />}>
-            <Route path="/" element={<DashboardGeral />} />
-            <Route path="/dashboard/geral" element={<DashboardGeral />} />
-            <Route path="/dashboard/canais" element={<DashboardCanais />} />
-            <Route path="/dashboard/filtros" element={<FiltrosGlobais />} />
-            <Route path="/jp-class" element={<JpClassPage />} />
-            {/* O relatório de Vendas foi incorporado na Visão Geral; /vendas redireciona mantendo compatibilidade */}
-            <Route path="/vendas" element={<Navigate to="/dashboard/geral" replace />} />
-            <Route path="/pedidos-abertos" element={<PedidosAbertos />} />
-            <Route path="/estoque-faltante" element={<EstoqueFaltante />} />
-            <Route path="/estoque-real" element={<EstoqueReal />} />
-            {/* Módulo de Manutenção de Canais aberto a todos os perfis autenticados */}
-            <Route path="/canais" element={<Canais />} />
-            {/* Rotas protegidas por senha de administrador (AdminGuard) */}
-            <Route
-              path="/importar"
-              element={
-                <GuardedRoute page="importar">
-                  <Importar />
-                </GuardedRoute>
-              }
-            />
-            <Route
-              path="/admin"
-              element={
-                <GuardedRoute page="admin">
-                  <Admin />
-                </GuardedRoute>
-              }
-            />
-            <Route
-              path="/usuarios"
-              element={
-                <GuardedRoute page="usuarios">
-                  <Usuarios />
-                </GuardedRoute>
-              }
-            />
-            <Route
-              path="/auditoria"
-              element={
-                <GuardedRoute page="auditoria">
-                  <Auditoria />
-                </GuardedRoute>
-              }
-            />
-          </Route>
+            {/* Authenticated Routes with Layout */}
+            <Route element={<Layout />}>
+              <Route path="/" element={<DashboardGeral />} />
+              <Route path="/dashboard/geral" element={<DashboardGeral />} />
+              <Route path="/dashboard/canais" element={<DashboardCanais />} />
+              <Route path="/dashboard/filtros" element={<FiltrosGlobais />} />
+              <Route path="/jp-class" element={<JpClassPage />} />
+              {/* O relatório de Vendas foi incorporado na Visão Geral; /vendas redireciona mantendo compatibilidade */}
+              <Route path="/vendas" element={<Navigate to="/dashboard/geral" replace />} />
+              <Route path="/pedidos-abertos" element={<PedidosAbertos />} />
+              <Route path="/estoque-faltante" element={<EstoqueFaltante />} />
+              <Route path="/estoque-real" element={<EstoqueReal />} />
+              {/* Módulo de Manutenção de Canais aberto a todos os perfis autenticados */}
+              <Route path="/canais" element={<Canais />} />
+              {/* Rotas protegidas por senha de administrador (AdminGuard) */}
+              <Route
+                path="/importar"
+                element={
+                  <GuardedRoute page="importar">
+                    <Importar />
+                  </GuardedRoute>
+                }
+              />
+              <Route
+                path="/admin"
+                element={
+                  <GuardedRoute page="admin">
+                    <Admin />
+                  </GuardedRoute>
+                }
+              />
+              <Route
+                path="/usuarios"
+                element={
+                  <GuardedRoute page="usuarios">
+                    <Usuarios />
+                  </GuardedRoute>
+                }
+              />
+              <Route
+                path="/auditoria"
+                element={
+                  <GuardedRoute page="auditoria">
+                    <Auditoria />
+                  </GuardedRoute>
+                }
+              />
+            </Route>
 
-          <Route path="*" element={<NotFound />} />
-        </Routes>
-      </TooltipProvider>
-    </AuthProvider>
+            <Route path="*" element={<NotFound />} />
+          </Routes>
+        </TooltipProvider>
+      </AuthProvider>
+    </MaintenanceGate>
   </BrowserRouter>
 )
 
