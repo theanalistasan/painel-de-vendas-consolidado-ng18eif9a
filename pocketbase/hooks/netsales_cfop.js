@@ -70,11 +70,29 @@ routerAdd('GET', '/backend/v1/netsales/cfop', (e) => {
     })
   }
 
+  const notasStg = arrayOf(new DynamicModel({ ch: '', n: '', merc: '' }))
+  $app
+    .db()
+    .newQuery(
+      'SELECT chave AS ch, COUNT(*) AS n, COALESCE(SUM(mercadoria),0) AS merc ' +
+        'FROM netsales_staging_cursor GROUP BY chave ORDER BY chave',
+    )
+    .all(notasStg)
+  const notasStaging = []
+  for (let i = 0; i < notasStg.length; i++) {
+    notasStaging.push({
+      chave: parseInt(notasStg[i].ch, 10) || 0,
+      linhas: parseInt(notasStg[i].n, 10) || 0,
+      mercadoria: Math.round((parseFloat(notasStg[i].merc) || 0) * 100) / 100,
+    })
+  }
+
   return e.json(200, {
     success: true,
     staging_linhas: cfops.reduce((a, b) => a + b.linhas, 0),
     netsales_linhas: totalNs,
     cfops: cfops,
     amostra_nao_no_netsales: amostraSobra,
+    notas_staging: notasStaging,
   })
 })
