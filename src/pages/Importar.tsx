@@ -1036,6 +1036,7 @@ export default function Importar() {
     tipos_cliente?: number
     ultimaCarga: string | null
     ultimaCargaPedidosAbertos?: string | null
+    ultimaCargaEstoqueSap?: string | null
     ultimaCargaTiposCliente?: string | null
   }>({
     produtos: 0,
@@ -1134,6 +1135,12 @@ export default function Importar() {
       } else {
         const directTcDate = await fetchUltimaCargaTiposCliente()
         setUltimaCargaTiposCliente(directTcDate)
+      }
+      // Estoque Real (SAP): o backend Já devolvia este campo em /stats/counts,
+      // mas o front nunca o lia — o card abria com "Última importação: nunca"
+      // mesmo com a base carregada. Corrigido em 04/12/2026 junto com a coleta.
+      if (data.ultimaCargaEstoqueSap) {
+        setUltimaCargaEstoqueSap(data.ultimaCargaEstoqueSap)
       }
     } catch (err) {
       console.error('Erro ao buscar contagens:', err)
