@@ -528,6 +528,7 @@ routerAdd('POST', '/backend/v1/admin/estoque/coletar-sap', (e) => {
 
   if (LIMITE_PAGINAS) {
     logout()
+    soltarTrava('coleta parcial recusada (limitePaginas sem dryRun)')
     return e.json(400, {
       ok: false,
       etapa: 'Coleta parcial',
@@ -610,6 +611,8 @@ routerAdd('POST', '/backend/v1/admin/estoque/coletar-sap', (e) => {
   } catch (logErr) {
     $app.logger().warn('sap_coleta_estoque_manual: audit_logs', 'err', String(logErr))
   }
+
+  soltarTrava('ultima coleta ok (manual): ' + gravados + ' linhas')
 
   return e.json(200, {
     ok: true,
