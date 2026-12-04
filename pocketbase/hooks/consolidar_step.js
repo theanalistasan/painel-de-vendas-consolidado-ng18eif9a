@@ -502,6 +502,76 @@ var __consolidarStepHandler = (e) => {
 
         deleteEmBlocos('vendas_staging')
 
+        // 04/12/2026 — RECONSTRUIR OS RESUMOS AO CONCLUIR A CONSOLIDACAO.
+        //
+        // O que acontecia: a Visao Geral e a Visao de Canais nao leem os KPIs de
+        // valor direto de `vendas` — sem busca/dia elas leem a tabela de resumo
+        // (`resumo_vendas_mensal`). A consolidacao trocava `vendas` e NAO mexia
+        // no resumo, que so era reconstruido pelo cron `reconcile_sales_summaries`
+        // das 22:00 UTC. Resultado medido hoje: consolidacao das 19:59, resumo
+        // reconstruido as 11:39 do mesmo dia -> o NET de 2026 aparecia 381.122,87
+        // MENOR na tela do que a soma real em `vendas` (que e o que o JP-Class
+        // usa). Era exatamente a divergencia que o Silvio viu.
+        //
+        // Agora o resumo do ano corrente e reconstruido aqui, no fim do swap,
+        // com a MESMA regra do resumo (exclui SERVICOS, janela >= 2015).
+        try {
+          const anoAtual = new Date().getFullYear()
+          $app
+            .db()
+            .newQuery('DELETE FROM resumo_vendas_mensal WHERE ano = {:ano}')
+            .bind({ ano: anoAtual })
+            .execute()
+          $app
+            .db()
+            .newQuery(
+              'INSERT INTO resumo_vendas_mensal (' +
+                'ano_mes, ano, mes, tem_netsales, grupo_item, estado, ' +
+                'nome_vendedor, vendedor_cliente, codigo_cliente, nome_cliente, ' +
+                'tipo_documento, utilizacao, total_linha, valor_liquido, ' +
+                'quantidade, total_devolucao, qtd_documentos, qtd_itens, created, updated) ' +
+                'SELECT substr(data_lancamento,1,7), ' +
+                'CAST(substr(data_lancamento,1,4) AS INTEGER), ' +
+                'CAST(substr(data_lancamento,6,2) AS INTEGER), ' +
+                '(CASE WHEN tem_netsales = 1 THEN 1 ELSE 0 END), ' +
+                "COALESCE(NULLIF(grupo_item,''),'Sem informação'), " +
+                "COALESCE(NULLIF(estado,''),'Sem informação'), " +
+                "COALESCE(NULLIF(nome_vendedor,''),'Sem informação'), " +
+                "COALESCE(NULLIF(vendedor_cliente,''),'Sem informação'), " +
+                "COALESCE(NULLIF(codigo_cliente,''),''), " +
+                "COALESCE(NULLIF(nome_cliente,''),'Sem informação'), " +
+                "COALESCE(NULLIF(tipo_documento,''),'Sem informação'), " +
+                "COALESCE(NULLIF(utilizacao,''),'Sem informação'), " +
+                'COALESCE(SUM(total_linha),0), COALESCE(SUM(valor_liquido),0), ' +
+                'COALESCE(SUM(quantidade),0), ' +
+                "COALESCE(SUM(CASE WHEN tipo_documento IN ('Dev. Entrega','Dev. NF','DEVNF') THEN total_linha ELSE 0 END),0), " +
+                'COUNT(DISTINCT numero_nfe), COUNT(*), {:now}, {:now} ' +
+                'FROM vendas ' +
+                "WHERE data_lancamento IS NOT NULL AND data_lancamento != '' " +
+                'AND CAST(substr(data_lancamento,1,4) AS INTEGER) = {:ano} ' +
+                "AND UPPER(TRIM(COALESCE(codigo_item,''))) != 'SERVICOS' " +
+                'GROUP BY substr(data_lancamento,1,7), ' +
+                'CAST(substr(data_lancamento,1,4) AS INTEGER), ' +
+                'CAST(substr(data_lancamento,6,2) AS INTEGER), ' +
+                '(CASE WHEN tem_netsales = 1 THEN 1 ELSE 0 END), ' +
+                "COALESCE(NULLIF(grupo_item,''),'Sem informação'), " +
+                "COALESCE(NULLIF(estado,''),'Sem informação'), " +
+                "COALESCE(NULLIF(nome_vendedor,''),'Sem informação'), " +
+                "COALESCE(NULLIF(vendedor_cliente,''),'Sem informação'), " +
+                "COALESCE(NULLIF(codigo_cliente,''),''), " +
+                "COALESCE(NULLIF(nome_cliente,''),'Sem informação'), " +
+                "COALESCE(NULLIF(tipo_documento,''),'Sem informação'), " +
+                "COALESCE(NULLIF(utilizacao,''),'Sem informação')",
+            )
+            .bind({ now: new Date().toISOString(), ano: anoAtual })
+            .execute()
+          console.log('[consolidar_step] resumo do ano ' + anoAtual + ' reconstruido')
+        } catch (resumoErr) {
+          // Nao derruba a consolidacao: o dado de `vendas` ja esta correto e o
+          // cron das 22:00 reconstroi o resumo de qualquer forma.
+          console.warn('[consolidar_step] resumo pos-consolidacao: ' + String(resumoErr))
+        }
+
         try {
           if (typeof globalThis !== 'undefined' && globalThis.__skipFilterOptionsCache) {
             globalThis.__skipFilterOptionsCache = new Map()
