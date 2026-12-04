@@ -199,11 +199,20 @@ cronAdd('sap_pipeline_diario', '15 11 * * 1-6', () => {
   }
 
   // A ordem importa: consolidacao sozinha no inicio, a etapa mais pesada no fim.
+  //
+  // TIMEOUTS (medidos em 04/12/2026 — nao apertar sem medir de novo):
+  //   Pedidos       32s  -> 300s de folga
+  //   Estoque       62s  -> 300s
+  //   Tipos Cliente 114s -> 300S!! (com 110s esta etapa falhava SEMPRE: medido
+  //   no primeiro teste do pipeline, 114s > 110s de timeout. Era o defeito mais
+  //   caro, porque e' a base que alimenta o filtro de Tipo de Cliente.)
+  // O teto real e o TETO_MS acima; o timeout por chamada so precisa ser maior
+  // que a etapa mais lenta vista.
   cronometrar('netsales', etapaNetsales)
   cronometrar('consolidacao', etapaConsolidacao)
-  cronometrar('estoque', () => etapaRota('/admin/estoque/coletar-sap', 110))
-  cronometrar('pedidos', () => etapaRota('/admin/pedidos-abertos/coletar-sap', 110))
-  cronometrar('tipos_cliente', () => etapaRota('/admin/tipos-cliente/coletar-sap', 110))
+  cronometrar('estoque', () => etapaRota('/admin/estoque/coletar-sap', 300))
+  cronometrar('pedidos', () => etapaRota('/admin/pedidos-abertos/coletar-sap', 300))
+  cronometrar('tipos_cliente', () => etapaRota('/admin/tipos-cliente/coletar-sap', 300))
 
   const total = Date.now() - startedAt
   const falhas = etapas.filter((x) => !x.ok).length
