@@ -1,11 +1,8 @@
-// Endpoint: POST /backend/v1/vendas/reconstruir-resumos
+// POST /backend/v1/vendas/reconstruir-resumos
 //
-// Reconstroi as tres tabelas de resumo pre-calculado a partir de `vendas`.
+// Reconstroi as tres tabelas de resumo a partir de `vendas`.
 //
-// 0.0.561 — SCHEMA CORRIGIDO. A restauracao anterior recriou este endpoint com
-// colunas que nao existem (`data_carga` em resumo_vendas_mensal, `estado` em
-// resumo_clientes_ativos) e os INSERTs falhavam DEPOIS do DELETE, deixando o
-// dashboard em zero. O schema real (migration 1742600002, fonte unica):
+// SCHEMA CORRETO (migration 1742600002 — fonte unica):
 //   resumo_vendas_mensal    -> ano_mes, ano, mes, tem_netsales, grupo_item,
 //                              estado, nome_vendedor, vendedor_cliente,
 //                              codigo_cliente, nome_cliente, tipo_documento,
@@ -27,17 +24,11 @@ routerAdd('POST', '/backend/v1/vendas/reconstruir-resumos', (e) => {
     }
     return null
   }
-  const requireRoleRoute = (e, role) => {
-    requireAuthRoute(e)
-    const userRole = String(e.auth.get('role') || '')
-    if (role === 'admin') {
-      if (userRole !== 'admin' && userRole !== 'servico') {
-        throw new ApiError(403, 'Somente administradores podem executar esta operação.')
-      }
-    }
-    return null
+  requireAuthRoute(e)
+  const userRole = String(e.auth.get('role') || '')
+  if (userRole !== 'admin' && userRole !== 'servico') {
+    throw new ApiError(403, 'Somente administradores podem reconstruir resumos.')
   }
-  requireRoleRoute(e, 'admin')
 
   let body = {}
   try {
@@ -59,67 +50,41 @@ routerAdd('POST', '/backend/v1/vendas/reconstruir-resumos', (e) => {
     $app
       .db()
       .newQuery(
-        `
-        CREATE TABLE IF NOT EXISTS resumo_vendas_mensal (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          ano_mes TEXT NOT NULL DEFAULT '',
-          ano INTEGER NOT NULL DEFAULT 0,
-          mes INTEGER NOT NULL DEFAULT 0,
-          tem_netsales INTEGER NOT NULL DEFAULT 0,
-          grupo_item TEXT NOT NULL DEFAULT '',
-          estado TEXT NOT NULL DEFAULT '',
-          nome_vendedor TEXT NOT NULL DEFAULT '',
-          vendedor_cliente TEXT NOT NULL DEFAULT '',
-          codigo_cliente TEXT NOT NULL DEFAULT '',
-          nome_cliente TEXT NOT NULL DEFAULT '',
-          tipo_documento TEXT NOT NULL DEFAULT '',
-          utilizacao TEXT NOT NULL DEFAULT '',
-          total_linha REAL NOT NULL DEFAULT 0.0,
-          valor_liquido REAL NOT NULL DEFAULT 0.0,
-          quantidade REAL NOT NULL DEFAULT 0.0,
-          total_devolucao REAL NOT NULL DEFAULT 0.0,
-          qtd_documentos INTEGER NOT NULL DEFAULT 0,
-          qtd_itens INTEGER NOT NULL DEFAULT 0,
-          created TEXT NOT NULL DEFAULT '',
-          updated TEXT NOT NULL DEFAULT ''
-        )`,
+        'CREATE TABLE IF NOT EXISTS resumo_vendas_mensal (' +
+          'id INTEGER PRIMARY KEY AUTOINCREMENT, ano_mes TEXT NOT NULL DEFAULT \'\', ' +
+          'ano INTEGER NOT NULL DEFAULT 0, mes INTEGER NOT NULL DEFAULT 0, ' +
+          'tem_netsales INTEGER NOT NULL DEFAULT 0, grupo_item TEXT NOT NULL DEFAULT \'\', ' +
+          'estado TEXT NOT NULL DEFAULT \'\', nome_vendedor TEXT NOT NULL DEFAULT \'\', ' +
+          'vendedor_cliente TEXT NOT NULL DEFAULT \'\', codigo_cliente TEXT NOT NULL DEFAULT \'\', ' +
+          'nome_cliente TEXT NOT NULL DEFAULT \'\', tipo_documento TEXT NOT NULL DEFAULT \'\', ' +
+          'utilizacao TEXT NOT NULL DEFAULT \'\', total_linha REAL NOT NULL DEFAULT 0.0, ' +
+          'valor_liquido REAL NOT NULL DEFAULT 0.0, quantidade REAL NOT NULL DEFAULT 0.0, ' +
+          'total_devolucao REAL NOT NULL DEFAULT 0.0, ' +
+          'qtd_documentos INTEGER NOT NULL DEFAULT 0, qtd_itens INTEGER NOT NULL DEFAULT 0, ' +
+          'created TEXT NOT NULL DEFAULT \'\', updated TEXT NOT NULL DEFAULT \'\')',
       )
       .execute()
     $app
       .db()
       .newQuery(
-        `
-        CREATE TABLE IF NOT EXISTS resumo_clientes_ativos (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          ano_mes TEXT NOT NULL DEFAULT '',
-          ano INTEGER NOT NULL DEFAULT 0,
-          mes INTEGER NOT NULL DEFAULT 0,
-          tem_netsales INTEGER NOT NULL DEFAULT 0,
-          grupo_categoria TEXT NOT NULL DEFAULT '',
-          codigo_cliente TEXT NOT NULL DEFAULT '',
-          created TEXT NOT NULL DEFAULT '',
-          updated TEXT NOT NULL DEFAULT ''
-        )`,
+        'CREATE TABLE IF NOT EXISTS resumo_clientes_ativos (' +
+          'id INTEGER PRIMARY KEY AUTOINCREMENT, ano_mes TEXT NOT NULL DEFAULT \'\', ' +
+          'ano INTEGER NOT NULL DEFAULT 0, mes INTEGER NOT NULL DEFAULT 0, ' +
+          'tem_netsales INTEGER NOT NULL DEFAULT 0, grupo_categoria TEXT NOT NULL DEFAULT \'\', ' +
+          'codigo_cliente TEXT NOT NULL DEFAULT \'\', ' +
+          'created TEXT NOT NULL DEFAULT \'\', updated TEXT NOT NULL DEFAULT \'\')',
       )
       .execute()
     $app
       .db()
       .newQuery(
-        `
-        CREATE TABLE IF NOT EXISTS resumo_vendas_uf_regiao (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          ano INTEGER NOT NULL DEFAULT 0,
-          mes INTEGER NOT NULL DEFAULT 0,
-          ano_mes TEXT NOT NULL DEFAULT '',
-          uf TEXT NOT NULL DEFAULT '',
-          regiao TEXT NOT NULL DEFAULT '',
-          tem_netsales INTEGER NOT NULL DEFAULT 0,
-          total_linha REAL NOT NULL DEFAULT 0.0,
-          qtd_documentos INTEGER NOT NULL DEFAULT 0,
-          qtd_itens INTEGER NOT NULL DEFAULT 0,
-          created TEXT NOT NULL DEFAULT '',
-          updated TEXT NOT NULL DEFAULT ''
-        )`,
+        'CREATE TABLE IF NOT EXISTS resumo_vendas_uf_regiao (' +
+          'id INTEGER PRIMARY KEY AUTOINCREMENT, ano INTEGER NOT NULL DEFAULT 0, ' +
+          'mes INTEGER NOT NULL DEFAULT 0, ano_mes TEXT NOT NULL DEFAULT \'\', ' +
+          'uf TEXT NOT NULL DEFAULT \'\', regiao TEXT NOT NULL DEFAULT \'\', ' +
+          'tem_netsales INTEGER NOT NULL DEFAULT 0, total_linha REAL NOT NULL DEFAULT 0.0, ' +
+          'qtd_documentos INTEGER NOT NULL DEFAULT 0, qtd_itens INTEGER NOT NULL DEFAULT 0, ' +
+          'created TEXT NOT NULL DEFAULT \'\', updated TEXT NOT NULL DEFAULT \'\')',
       )
       .execute()
   }
@@ -133,13 +98,12 @@ routerAdd('POST', '/backend/v1/vendas/reconstruir-resumos', (e) => {
     $app
       .db()
       .newQuery(
-        `
+        \`
         INSERT INTO resumo_vendas_mensal (
-          ano_mes, ano, mes, tem_netsales, grupo_item, estado,
-          nome_vendedor, vendedor_cliente, codigo_cliente, nome_cliente,
-          tipo_documento, utilizacao, total_linha, valor_liquido,
-          quantidade, total_devolucao, qtd_documentos, qtd_itens,
-          created, updated
+          ano_mes, ano, mes, tem_netsales, grupo_item, estado, nome_vendedor,
+          vendedor_cliente, codigo_cliente, nome_cliente, tipo_documento,
+          utilizacao, total_linha, valor_liquido, quantidade, total_devolucao,
+          qtd_documentos, qtd_itens, created, updated
         )
         SELECT
           substr(data_lancamento, 1, 7),
@@ -162,7 +126,8 @@ routerAdd('POST', '/backend/v1/vendas/reconstruir-resumos', (e) => {
           COUNT(*),
           {:now}, {:now}
         FROM vendas
-        WHERE data_lancamento IS NOT NULL AND data_lancamento != '' AND data_lancamento >= '2015-01-01'
+        WHERE data_lancamento IS NOT NULL AND data_lancamento != ''
+          AND data_lancamento >= '2015-01-01'
           AND CAST(substr(data_lancamento, 1, 4) AS INTEGER) = {:ano}
           AND UPPER(TRIM(COALESCE(codigo_item, ''))) != 'SERVICOS'
         GROUP BY
@@ -177,7 +142,7 @@ routerAdd('POST', '/backend/v1/vendas/reconstruir-resumos', (e) => {
           COALESCE(NULLIF(codigo_cliente, ''), ''),
           COALESCE(NULLIF(nome_cliente, ''), 'Sem informação'),
           COALESCE(NULLIF(tipo_documento, ''), 'Sem informação'),
-          COALESCE(NULLIF(utilizacao, ''), 'Sem informação')`,
+          COALESCE(NULLIF(utilizacao, ''), 'Sem informação')\`,
       )
       .bind({ now: nowIso, ano: ano })
       .execute()
@@ -188,7 +153,7 @@ routerAdd('POST', '/backend/v1/vendas/reconstruir-resumos', (e) => {
     $app
       .db()
       .newQuery(
-        `
+        \`
         INSERT INTO resumo_clientes_ativos (
           ano_mes, ano, mes, tem_netsales, grupo_categoria, codigo_cliente, created, updated
         )
@@ -197,13 +162,14 @@ routerAdd('POST', '/backend/v1/vendas/reconstruir-resumos', (e) => {
           CAST(substr(data_lancamento, 1, 4) AS INTEGER),
           CAST(substr(data_lancamento, 6, 2) AS INTEGER),
           (CASE WHEN tem_netsales = 1 THEN 1 ELSE 0 END),
-          ` +
+          \` +
           GRUPO_CAT +
-          `,
+          \`,
           codigo_cliente,
           {:now}, {:now}
         FROM vendas
-        WHERE data_lancamento IS NOT NULL AND data_lancamento != '' AND data_lancamento >= '2015-01-01'
+        WHERE data_lancamento IS NOT NULL AND data_lancamento != ''
+          AND data_lancamento >= '2015-01-01'
           AND codigo_cliente IS NOT NULL AND codigo_cliente != ''
           AND UPPER(TRIM(grupo_item)) IN ('EQUIPAMENTOS','PEÇAS','PECAS','TINTAS','ACESSÓRIOS','ACESSORIOS')
           AND UPPER(TRIM(COALESCE(codigo_item, ''))) != 'SERVICOS'
@@ -212,10 +178,10 @@ routerAdd('POST', '/backend/v1/vendas/reconstruir-resumos', (e) => {
           CAST(substr(data_lancamento, 1, 4) AS INTEGER),
           CAST(substr(data_lancamento, 6, 2) AS INTEGER),
           (CASE WHEN tem_netsales = 1 THEN 1 ELSE 0 END),
-          ` +
+          \` +
           GRUPO_CAT +
-          `,
-          codigo_cliente`,
+          \`,
+          codigo_cliente\`,
       )
       .bind({ now: nowIso })
       .execute()
@@ -226,7 +192,7 @@ routerAdd('POST', '/backend/v1/vendas/reconstruir-resumos', (e) => {
     $app
       .db()
       .newQuery(
-        `
+        \`
         INSERT INTO resumo_vendas_uf_regiao (
           ano, mes, ano_mes, uf, regiao, tem_netsales, total_linha,
           qtd_documentos, qtd_itens, created, updated
@@ -250,29 +216,35 @@ routerAdd('POST', '/backend/v1/vendas/reconstruir-resumos', (e) => {
           COUNT(*),
           {:now}, {:now}
         FROM vendas
-        WHERE data_lancamento IS NOT NULL AND data_lancamento != '' AND data_lancamento >= '2015-01-01'
+        WHERE data_lancamento IS NOT NULL AND data_lancamento != ''
+          AND data_lancamento >= '2015-01-01'
           AND UPPER(TRIM(COALESCE(codigo_item, ''))) != 'SERVICOS'
         GROUP BY
           CAST(substr(data_lancamento, 1, 4) AS INTEGER),
           CAST(substr(data_lancamento, 6, 2) AS INTEGER),
           substr(data_lancamento, 1, 7),
           COALESCE(NULLIF(estado, ''), 'Sem informação'),
-          (CASE WHEN tem_netsales = 1 THEN 1 ELSE 0 END)`,
+          (CASE WHEN tem_netsales = 1 THEN 1 ELSE 0 END)\`,
       )
       .bind({ now: nowIso })
       .execute()
   }
 
   const listAnos = () => {
-    const rows = arrayOf(new DynamicModel({ ano: '' }))
+    const anos = arrayOf(new DynamicModel({ ano: '' }))
     $app
       .db()
       .newQuery(
-        'SELECT DISTINCT CAST(substr(data_lancamento, 1, 4) AS INTEGER) AS ano FROM vendas ' +
+        "SELECT DISTINCT CAST(substr(data_lancamento, 1, 4) AS INTEGER) AS ano FROM vendas " +
           "WHERE data_lancamento IS NOT NULL AND data_lancamento >= '2015-01-01' ORDER BY ano ASC",
       )
-      .all(rows)
-    return rows.map((r) => parseInt(r.ano, 10)).filter((a) => a && a >= 2015)
+      .all(anos)
+    const out = []
+    for (let i = 0; i < anos.length; i++) {
+      const a = parseInt(anos[i].ano, 10)
+      if (a && a >= 2015) out.push(a)
+    }
+    return out
   }
 
   try {
@@ -301,15 +273,16 @@ routerAdd('POST', '/backend/v1/vendas/reconstruir-resumos', (e) => {
     if (step === 'vendas_mensal_ano') {
       stage = 'vendas_mensal_ano'
       ensureTables()
-      const ano = parseInt(body.ano, 10)
-      if (!ano) {
+      const anos = listAnos()
+      const ref = parseInt(body.ano, 10)
+      if (!ref || anos.indexOf(ref) < 0) {
         return e.json(400, { success: false, error: 'ano obrigatorio em vendas_mensal_ano' })
       }
-      runMensalAno(ano)
+      runMensalAno(ref)
       return e.json(200, {
         success: true,
         step: 'vendas_mensal_ano',
-        ano: ano,
+        ano: ref,
         durationMs: Date.now() - startTime,
       })
     }
