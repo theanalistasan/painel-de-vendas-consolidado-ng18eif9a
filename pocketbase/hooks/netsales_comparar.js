@@ -15,7 +15,7 @@ routerAdd('GET', '/backend/v1/netsales/comparar', (e) => {
 
   const q = e.requestInfo().query || {}
   const corte = String(q.corte || '2026-12-03')
-  const inicio = '2026-12-01'
+  const inicio = String(q.inicio || '2026-12-01')
   const r2 = (v) => Math.round((parseFloat(v) || 0) * 100) / 100
 
   // ── STAGING ──

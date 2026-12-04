@@ -2509,20 +2509,7 @@ export default function Importar() {
           onImported={(r) => handleImported('pedidos_abertos', r)}
         />
 
-        {/* Card 6: Posição de Estoque / Estoque Real (SAP) */}
-        <BaseImportCard
-          title="Posição de Estoque (SAP) — Estoque Real"
-          subtitle="Saldo físico atual, em trânsito e pedidos por item (substituição completa da base)"
-          badgeLabel="Substituição Total"
-          badgeColor="bg-emerald-600"
-          lastImportDate={ultimaCargaEstoqueSap}
-          confirmDialog={{
-            title: 'Substituir base de Posição de Estoque (SAP)?',
-            description:
-              'A importação de Posição de Estoque (Estoque Real) apaga todos os registros atualmente cadastrados na base antes de inserir a nova posição do SAP.\n\nEssa ação garante que itens que deixaram de ter saldo ou foram descontinuados não permaneçam no cálculo de reposição do MRP.',
-            confirmLabel: 'Sim, substituir base',
-            cancelLabel: 'Cancelar',
-          }}
+
           customGuide={
             <div className="rounded-lg bg-slate-50 border border-slate-200/80 p-2.5 text-[11px] text-slate-600 space-y-1.5 shadow-2xs">
               <div className="flex items-center gap-1.5 font-semibold text-slate-800 text-[11px]">
