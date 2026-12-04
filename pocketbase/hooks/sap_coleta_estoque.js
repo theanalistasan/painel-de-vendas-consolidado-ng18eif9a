@@ -34,6 +34,97 @@ cronAdd(
     const inicioIso = new Date().toISOString()
     console.log('[atualizar-estoque] INICIO ' + inicioIso + ' (cron sap_coleta_estoque_real)')
 
+    // ------------------------------------------------------------------
+    // TRAVA DE CONCORRENCIA (04/12).
+    //
+    // A coleta leva de 54 s a 90 s e a rodada manual pode ser disparada a
+    // qualquer momento. Quando duas rodadas se sobrepoem, as duas mexem na
+    // MESMA consulta salva EST_PAINEL no SAP (PATCH do SqlText) e no MESMO
+    // cursor; a que perde a corrida morre no meio sem gravar NADA — e sem
+    // log de desfecho, porque o processo e' interrompido, nao porque caiu
+    // numa exception. Foi o que aconteceu em 04/12: 15:45 UTC subiu com
+    // 'INICIO' + 'INICIO da coleta' e nunca escreveu OK nem FALHA.
+    //
+    // A trava usa a tabela manutencao_sap (id=1), que ja existe desde a
+    // migration 1742900200 e e' um unico registro: a primeira rodada grava
+    // o marcador; qualquer outra que encontre o marcador vivo desiste na
+    // hora, com log. O marcador EXPIRA (10 min) para que uma rodada morta
+    // no meio nao bloqueie as seguintes para sempre.
+    // ------------------------------------------------------------------
+    const TRAVA_MINUTOS = 10
+    let travaOk = false
+    try {
+      const tRows = arrayOf(
+        new DynamicModel({ ativo: 0, mensagem: '', iniciado_em: '', expira_em: '' }),
+      )
+      $app
+        .db()
+        .newQuery('SELECT ativo, mensagem, iniciado_em, expira_em FROM manutencao_sap WHERE id = 1')
+        .all(tRows)
+      const t = tRows.length > 0 ? tRows[0] : null
+      const agora = new Date()
+      let expirou = true
+      if (t && Number(t.ativo) === 1 && t.expira_em) {
+        const exp = new Date(String(t.expira_em))
+        expirou = isNaN(exp.getTime()) ? true : exp.getTime() <= agora.getTime()
+      }
+      if (t && Number(t.ativo) === 1 && !expirou) {
+        console.log(
+          '[atualizar-estoque] IGNORADA: ja existe coleta em andamento desde ' +
+            String(t.iniciado_em || '?') +
+            ' (' +
+            String(t.mensagem || '').slice(0, 120) +
+            '). Marcador expira em ' +
+            String(t.expira_em || '?') +
+            '.',
+        )
+        $app.logger().warn('sap_coleta_estoque: rodada ignorada, coleta anterior em andamento')
+        return { ok: false, ignorada: true, motivo: 'coleta em andamento' }
+      }
+      const expiraEm = new Date(agora.getTime() + TRAVA_MINUTOS * 60 * 1000).toISOString()
+      $app
+        .db()
+        .newQuery(
+          'UPDATE manutencao_sap SET ativo = 1, mensagem = {:m}, iniciado_em = {:i}, ' +
+            'expira_em = {:e}, updated_at = {:u} WHERE id = 1',
+        )
+        .bind({
+          m: 'coleta de estoque (cron)',
+          i: inicioIso,
+          e: expiraEm,
+          u: agora.toISOString(),
+        })
+        .execute()
+      travaOk = true
+    } catch (travaErr) {
+      // Se a trava falhar, NAO bloqueia a coleta: perder a trava e' menos grave
+      // que perder a carga do dia. O log registra para investigar depois.
+      console.log(
+        '[atualizar-estoque] aviso: trava de concorrencia indisponivel — ' +
+          String(travaErr.message || travaErr),
+      )
+    }
+
+    // Solta a trava em QUALQUER desfecho. Registrado uma vez e chamado nos
+    // returns; se o processo morrer no meio, o marcador expira sozinho.
+    const soltarTrava = (desfecho) => {
+      if (!travaOk) return
+      try {
+        $app
+          .db()
+          .newQuery(
+            'UPDATE manutencao_sap SET ativo = 0, mensagem = {:m}, updated_at = {:u} WHERE id = 1',
+          )
+          .bind({ m: String(desfecho).slice(0, 200), u: new Date().toISOString() })
+          .execute()
+      } catch (soltarErr) {
+        console.log(
+          '[atualizar-estoque] aviso: falha ao soltar a trava — ' +
+            String(soltarErr.message || soltarErr),
+        )
+      }
+    }
+
     const SQL_CODE = 'EST_PAINEL'
     // O Service Layer devolve no máximo 20 linhas por execução: 20 por página
     // fecha a base de ~5.596 linhas em ~281 páginas (era TOP 19 -> ~295 idas).

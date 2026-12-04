@@ -277,6 +277,11 @@ routerAdd('POST', '/backend/v1/netsales/cursor', (e) => {
     'WHERE T0."DocDate" >= :de AND T0."DocDate" <= :ate ' +
     'AND T0."CANCELED" = \'N\' ' +
     'AND T0L."LineStatus" = \'O\' AND T0L."OpenQty" > 0 AND T0L."Usage" != 13 ' +
+    // CFOP de VENDA — filtro fechado pelo Matrix em 03/12/2026.
+    // Sem ele entram 186 linhas de remessa por mes (R$ 451.785,99 em nov).
+    // Foi o que fez 162 linhas de dezembro virarem 68.
+    "AND T0L.\"CFOPCode\" IN ('5102','5117','5119','5403','5922','5923','5933'," +
+    "'6102','6108','6117','6403','6922','6923','5000','6933','7102','7933') " +
     'AND (T0."DocEntry" > :pd OR (T0."DocEntry" = :pd AND T0L."LineNum" > :pl)) ' +
     'ORDER BY T0."DocEntry", T0L."LineNum"'
 
