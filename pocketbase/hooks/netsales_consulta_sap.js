@@ -33,6 +33,10 @@ routerAdd('GET', '/backend/v1/netsales/validar', (e) => {
     const esperada = $secrets.get('SAP_SYNC_KEY') || ''
     const recebida = e.request.header.get('X-Sap-Sync-Key') || ''
     if (esperada && recebida === esperada) autorizado = true
+    const chaveVal = $secrets.get('NSV_VALIDACAO_KEY') || ''
+    if (!autorizado && chaveVal && (e.request.header.get('X-Nsv-Key') || '') === chaveVal) {
+      autorizado = true
+    }
   }
   if (!autorizado) {
     throw new ApiError(401, 'Autenticação obrigatória.')
