@@ -1,5 +1,5 @@
-// diagnostico temporario — remove depois
-routerAdd('GET', '/backend/v1/_diag/vm', (e) => {
+// diagnostico temporario do runtime — remove depois
+routerAdd('GET', '/backend/v1/diag/vm', (e) => {
   const nomes = [
     'onRecordCreateRequest',
     'onRecordUpdateRequest',
@@ -8,7 +8,6 @@ routerAdd('GET', '/backend/v1/_diag/vm', (e) => {
     'onRecordUpdate',
     'onRecordDelete',
     'onRecordValidate',
-    'onRecordBeforeCreateRequest',
     'onRecordAuthRequest',
     'onRecordAuthWithPasswordRequest',
     'routerAdd',
