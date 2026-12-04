@@ -130,14 +130,13 @@ routerAdd('GET', '/backend/v1/netsales/validar', (e) => {
     'LEFT JOIN "INV12" T80 ON T80."DocEntry" = T0."DocEntry" ' +
     'LEFT JOIN "OSLP" T70 ON T70."SlpCode" = T0."SlpCode" ' +
     'LEFT JOIN "OCNT" T90 ON T90."AbsId" = T80."CountyS" ' +
-    'WHERE T0."DocDate" >= {:dts} AND T0."DocDate" <= {:dte} ' +
+    'WHERE T0."DocDate" >= :dts AND T0."DocDate" <= :dte ' +
     'AND T0."CANCELED" = \'N\' AND T0."isIns" != \'Y\' AND T0."Model" IN (39, 46) ' +
     'AND T0L."LineStatus" = \'O\' AND T0L."OpenQty" > 0 AND T0L."Usage" != 13 ' +
     'AND T0L."CFOPCode" IN (' +
     CFOP_VENDA +
-    ') AND (T0."DocEntry" > {:pdoc} OR (T0."DocEntry" = {:pdoc} AND T0L."LineNum" > {:plin})) ' +
+    ') AND (T0."DocEntry" > :pdoc OR (T0."DocEntry" = :pdoc AND T0L."LineNum" > :plin)) ' +
     'ORDER BY T0."DocEntry", T0L."LineNum"'
-
   const SQL_DEVNF =
     'SELECT TOP 19 ' +
     'R0."DocNum" AS "DocNum", R0."DocEntry" AS "DocEntry", R0L."LineNum" AS "LineNum", ' +
@@ -160,10 +159,10 @@ routerAdd('GET', '/backend/v1/netsales/validar', (e) => {
     'LEFT JOIN "RIN12" T80 ON T80."DocEntry" = R0."DocEntry" ' +
     'LEFT JOIN "OSLP" T70 ON T70."SlpCode" = R0."SlpCode" ' +
     'LEFT JOIN "OCNT" T90 ON T90."AbsId" = T80."CountyS" ' +
-    'WHERE R0."DocDate" >= {:dts} AND R0."DocDate" <= {:dte} ' +
+    'WHERE R0."DocDate" >= :dts AND R0."DocDate" <= :dte ' +
     'AND R0L."CFOPCode" IN (' +
     CFOP_DEV +
-    ') AND (R0."DocEntry" > {:pdoc} OR (R0."DocEntry" = {:pdoc} AND R0L."LineNum" > {:plin})) ' +
+    ') AND (R0."DocEntry" > :pdoc OR (R0."DocEntry" = :pdoc AND R0L."LineNum" > :plin)) ' +
     'ORDER BY R0."DocEntry", R0L."LineNum"'
 
   // 6) CRIA/ATUALIZA a consulta salva uma vez, depois so troca o SqlText
