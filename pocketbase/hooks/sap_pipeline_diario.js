@@ -209,6 +209,7 @@ routerAdd('POST', '/backend/v1/admin/pipeline/rodar', (e) => {
       if (s.status !== 200) {
         return { ok: false, etapa: 'lotes', http: s.status, erro: s.erro || null }
       }
+
       const st = (s.json && s.json.status) || {}
       if (s.json && s.json.done) {
         return {
@@ -218,7 +219,12 @@ routerAdd('POST', '/backend/v1/admin/pipeline/rodar', (e) => {
           timeouts: timeoutsTotal,
         }
       }
-      if (st.status === 'completed') {
+      if (st.status === 'completed' || st.status === 'idle') {
+        // CONCLUIDA (inclusive quando o status ja foi zerado por outro processo).
+        // Achei em 04/12: o /step finaliza a consolidacao e zera vendas_staging;
+        // o passo SEGUINTE lia done=false e caia na guarda 'vendas_staging esta
+        // vazia' -> status virava error com finished_at preenchido, e o pipeline
+        // marcava a etapa como FALHA mesmo com as 72/72 concluidas.
         return {
           ok: true,
           lotes: lotes,
