@@ -1828,13 +1828,14 @@ export default function EstoqueFaltante() {
                 <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
                 <div>
                   <h4 className="font-bold text-sm text-amber-950">
-                    Posição de Estoque (SAP) ainda não foi importada
+                    Posição de Estoque (SAP) ainda não foi carregada
                   </h4>
                   <p className="mt-0.5 text-amber-800">
                     Os itens mais vendidos nos últimos 6 meses estão listados abaixo com base na
                     base Vendas consolidada. Para calcular a cobertura em meses e os alertas de
-                    reposição automáticos, importe a planilha de saldo físico pelo card{' '}
-                    <strong>Posição de Estoque (SAP)</strong> na tela Importar Dados.
+                    reposição automáticos, a base de saldo físico precisa estar carregada. Ela é
+                    alimentada automaticamente pela coleta do SAP (a cada 3 horas); se a coleta
+                    ainda não rodou, dispare-a em Importar Dados.
                   </p>
                 </div>
               </div>
