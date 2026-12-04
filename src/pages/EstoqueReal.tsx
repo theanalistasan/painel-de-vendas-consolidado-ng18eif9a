@@ -293,13 +293,15 @@ export default function EstoqueReal() {
       }
       if (cancelled) return
 
-      // 3) Relatório de valor imobilizado — pede só o que a tela mostra
-      // (valorTopN linhas, no máximo 200). A lista completa só é buscada na
-      // exportação: trazer 2.793 itens eram 550 KB de JSON a cada filtro.
+      // 3) Relatório de valor imobilizado — a hierarquia (Grupo → Subgrupo →
+      // Descrição → itens) agrupa a LISTA COMPLETA no cliente, para que os
+      // totais de cada nível batam com o recorte inteiro. O backend limita a
+      // 6000 por segurança (o recorte real fica abaixo disso); trazer só o
+      // top N quebraria a soma por nível.
       try {
         const vi = await fetchValorImobilizado({
           filters: filtros,
-          limite: valorTopN === 0 ? 200 : valorTopN,
+          limite: 0,
           signal: ctrl.signal,
         })
         if (!cancelled) {
@@ -320,7 +322,7 @@ export default function EstoqueReal() {
       cancelled = true
       ctrl.abort()
     }
-  }, [filtros, valorTopN])
+  }, [filtros])
 
   const depositosVisiveis = useMemo<DepositoInfo[]>(() => {
     if (!matriz?.depositos?.length) return opcoes.depositos
@@ -386,71 +388,10 @@ export default function EstoqueReal() {
     URL.revokeObjectURL(url)
   }, [matriz, depositosVisiveis, toast])
 
-  // -------- relatório: ordenação, corte e exportação --------
-  const ordenarValor = (campo: ValorImobilizadoCampo) => {
-    if (valorOrdem === campo) {
-      setValorDir((d) => (d === 'asc' ? 'desc' : 'asc'))
-    } else {
-      setValorOrdem(campo)
-      // Texto começa em A→Z; número começa do maior, que é o que interessa.
-      const textuais: ValorImobilizadoCampo[] = [
-        'codigo_item',
-        'descricao_item',
-        'nome_grupo',
-        'nome_subgrupo',
-      ]
-      setValorDir(textuais.indexOf(campo) >= 0 ? 'asc' : 'desc')
-    }
-  }
-
-  const valorOrdenado = useMemo(() => {
-    const arr = valorItens.slice()
-    const txt = (v: unknown) => String(v ?? '').toUpperCase()
-    const num = (v: unknown) => Number(v) || 0
-    const textuais: ValorImobilizadoCampo[] = [
-      'codigo_item',
-      'descricao_item',
-      'nome_grupo',
-      'nome_subgrupo',
-    ]
-    const ehTexto = textuais.indexOf(valorOrdem) >= 0
-    arr.sort((a, b) => {
-      let cmp = 0
-      if (ehTexto) {
-        cmp = txt(a[valorOrdem]).localeCompare(txt(b[valorOrdem]), 'pt-BR')
-      } else {
-        cmp = num(a[valorOrdem]) - num(b[valorOrdem])
-      }
-      if (cmp === 0) cmp = txt(a.codigo_item).localeCompare(txt(b.codigo_item), 'pt-BR')
-      return valorDir === 'asc' ? cmp : -cmp
-    })
-    return arr
-  }, [valorItens, valorOrdem, valorDir])
-
-  const valorExibido = useMemo(
-    () => (valorTopN === 0 ? valorOrdenado : valorOrdenado.slice(0, valorTopN)),
-    [valorOrdenado, valorTopN],
-  )
-
-  // Totais do recorte INTEIRO (vêm do servidor). Somar só as linhas visíveis
-  // daria um total falso quando a tela mostra 20 de 2.793.
-  const totaisValor = useMemo(
-    () => ({
-      qtd: valorTotais.qtd,
-      valor: valorTotais.valor,
-    }),
-    [valorTotais],
-  )
-
-  const IconeOrdemValor = ({ campo }: { campo: ValorImobilizadoCampo }) => {
-    if (valorOrdem !== campo) return <ArrowUpDown className="w-3 h-3 opacity-40" />
-    return valorDir === 'asc' ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />
-  }
-
+  // -------- relatório: ordenação e exportação --------
   const exportarValor = useCallback(async () => {
-    // Exporta o recorte INTEIRO, não só o que está na tela: o corte de
-    // 20/50/100 é conveniência de leitura, não limite do relatório. Como a tela
-    // agora recebe apenas a lista curta, o completo é buscado aqui.
+    // Exporta o recorte INTEIRO (a tela já recebe a lista completa para montar
+    // a hierarquia).
     if (valorTotal === 0) {
       toast({ title: 'Nada para exportar', description: 'Ajuste os filtros e tente de novo.' })
       return

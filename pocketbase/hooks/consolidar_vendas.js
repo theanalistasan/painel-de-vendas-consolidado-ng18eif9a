@@ -1166,6 +1166,7 @@ var __consolidarStepHandler = (e) => {
       'LEFT JOIN tipos_cliente tc ' +
       '  ON UPPER(TRIM(tc.codigo_pn)) = UPPER(TRIM(n.codigo_cliente))'
 
+    const selectStartMs = Date.now()
     try {
       const calculatedRows = arrayOf(
         new DynamicModel({
