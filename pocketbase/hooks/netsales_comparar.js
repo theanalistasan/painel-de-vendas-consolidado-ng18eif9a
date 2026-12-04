@@ -1,5 +1,7 @@
-// GET /backend/v1/netsales/comparar — compara staging com netsales no MESMO periodo.
-// Objetivo: provar que a diferenca e dado novo (04/12), nao filtro errado.
+// GET /backend/v1/netsales/comparar?corte=2026-12-03
+// Compara o staging (meu coletor) com o netsales (planilha) no MESMO periodo.
+// Prova se a diferenca de linhas e dado novo ou filtro errado.
+// SOMENTE LEITURA. Sem UNION, sem subquery: consultas simples, uma por bloco.
 routerAdd('GET', '/backend/v1/netsales/comparar', (e) => {
   let ok = false
   try {
@@ -13,73 +15,82 @@ routerAdd('GET', '/backend/v1/netsales/comparar', (e) => {
 
   const q = e.requestInfo().query || {}
   const corte = String(q.corte || '2026-12-03')
-
+  const inicio = '2026-12-01'
   const r2 = (v) => Math.round((parseFloat(v) || 0) * 100) / 100
 
-  // Staging ate o corte
-  const st = arrayOf(
-    new DynamicModel({ linhas: '', notas: '', merc: '', liq: '', dmin: '', dmax: '' }),
-  )
+  // ── STAGING ──
+  const st = arrayOf(new DynamicModel({ l: '', n: '', m: '', liq: '' }))
   $app
     .db()
     .newQuery(
-      'SELECT COUNT(*) AS linhas, COUNT(DISTINCT chave) AS notas, ' +
-        'COALESCE(SUM(mercadoria),0) AS merc, ' +
+      'SELECT COUNT(*) AS l, COUNT(DISTINCT chave) AS n, ' +
+        'COALESCE(SUM(mercadoria),0) AS m, ' +
         'COALESCE(SUM(mercadoria + vat + distrib + stckdst - ' +
-        '  CASE WHEN impostos > 0 THEN impostos ELSE 0 END),0) AS liq, ' +
-        'MIN(docdate) AS dmin, MAX(docdate) AS dmax ' +
-        'FROM netsales_staging_cursor WHERE docdate <= {:c}',
+        '  CASE WHEN impostos > 0 THEN impostos ELSE 0 END),0) AS liq ' +
+        'FROM netsales_staging_cursor WHERE docdate >= {:i} AND docdate <= {:c}',
     )
-    .bind({ c: corte })
+    .bind({ i: inicio, c: corte })
     .all(st)
-  const s = st.length ? st[0] : null
 
-  // Netsales ate o corte
-  const ns = arrayOf(
-    new DynamicModel({ linhas: '', notas: '', merc: '', liq: '', dmin: '', dmax: '' }),
-  )
+  // ── NETSALES ──
+  const ns = arrayOf(new DynamicModel({ l: '', n: '', m: '', liq: '' }))
   $app
     .db()
     .newQuery(
-      'SELECT COUNT(*) AS linhas, COUNT(DISTINCT chave_documento) AS notas, ' +
-        'COALESCE(SUM(valor_mercadoria),0) AS merc, ' +
-        'COALESCE(SUM(valor_liquido),0) AS liq, ' +
-        'MIN(docdate) AS dmin, MAX(docdate) AS dmax ' +
+      'SELECT COUNT(*) AS l, COUNT(DISTINCT chave_documento) AS n, ' +
+        'COALESCE(SUM(valor_mercadoria),0) AS m, ' +
+        'COALESCE(SUM(valor_liquido),0) AS liq ' +
         'FROM netsales WHERE docdate >= {:i} AND docdate <= {:c}',
     )
-    .bind({ i: '2026-12-01', c: corte })
+    .bind({ i: inicio, c: corte })
     .all(ns)
-  const n = ns.length ? ns[0] : null
 
-  // Por dia, lado a lado
-  const dias = arrayOf(new DynamicModel({ d: '', stg: '', ns: '', stg_merc: '', ns_merc: '' }))
+  // ── POR DIA (staging) ──
+  const ds = arrayOf(new DynamicModel({ d: '', l: '', m: '' }))
   $app
     .db()
     .newQuery(
-      'SELECT a.d AS d, SUM(a.stg) AS stg, SUM(a.ns) AS ns, ' +
-        'SUM(a.stg_merc) AS stg_merc, SUM(a.ns_merc) AS ns_merc FROM (' +
-        '  SELECT substr(docdate,7,2) AS d, 1 AS stg, 0 AS ns, mercadoria AS stg_merc, 0 AS ns_merc ' +
-        '  FROM netsales_staging_cursor WHERE docdate >= {:i} AND docdate <= {:c} ' +
-        '  UNION ALL ' +
-        '  SELECT substr(docdate,7,2) AS d, 0 AS stg, 1 AS ns, 0 AS stg_merc, valor_mercadoria AS ns_merc ' +
-        '  FROM netsales WHERE docdate >= {:i} AND docdate <= {:c}' +
-        ') a GROUP BY a.d ORDER BY a.d',
+      'SELECT substr(docdate,7,2) AS d, COUNT(*) AS l, ' +
+        'COALESCE(SUM(mercadoria),0) AS m FROM netsales_staging_cursor ' +
+        'WHERE docdate >= {:i} AND docdate <= {:c} GROUP BY substr(docdate,7,2) ORDER BY d',
     )
-    .bind({ i: '2026-12-01', c: corte })
-    .all(dias)
+    .bind({ i: inicio, c: corte })
+    .all(ds)
 
-  const porDia = []
-  for (let i = 0; i < dias.length; i++) {
-    porDia.push({
-      dia: dias[i].d,
-      linhas_staging: parseInt(dias[i].stg, 10) || 0,
-      linhas_netsales: parseInt(dias[i].ns, 10) || 0,
-      merc_staging: r2(dias[i].stg_merc),
-      merc_netsales: r2(dias[i].ns_merc),
-    })
+  // ── POR DIA (netsales) ──
+  const dn = arrayOf(new DynamicModel({ d: '', l: '', m: '' }))
+  $app
+    .db()
+    .newQuery(
+      'SELECT substr(docdate,7,2) AS d, COUNT(*) AS l, ' +
+        'COALESCE(SUM(valor_mercadoria),0) AS m FROM netsales ' +
+        'WHERE docdate >= {:i} AND docdate <= {:c} GROUP BY substr(docdate,7,2) ORDER BY d',
+    )
+    .bind({ i: inicio, c: corte })
+    .all(dn)
+
+  const mapa = {}
+  for (let i = 0; i < ds.length; i++) {
+    const d = String(ds[i].d || '')
+    mapa[d] = {
+      dia: d,
+      stg_linhas: parseInt(ds[i].l, 10) || 0,
+      stg_merc: r2(ds[i].m),
+      ns_linhas: 0,
+      ns_merc: 0,
+    }
   }
+  for (let i = 0; i < dn.length; i++) {
+    const d = String(dn[i].d || '')
+    if (!mapa[d]) mapa[d] = { dia: d, stg_linhas: 0, stg_merc: 0, ns_linhas: 0, ns_merc: 0 }
+    mapa[d].ns_linhas = parseInt(dn[i].l, 10) || 0
+    mapa[d].ns_merc = r2(dn[i].m)
+  }
+  const porDia = []
+  for (const k in mapa) porDia.push(mapa[k])
+  porDia.sort((a, b) => (a.dia < b.dia ? -1 : 1))
 
-  // O que esta no netsales e NAO no staging (por chave+item) — o que meu SQL perdeu
+  // ── O que esta no netsales e NAO no staging (por chave+item) ──
   const falta = arrayOf(new DynamicModel({ ch: '', item: '', dt: '', merc: '' }))
   $app
     .db()
@@ -91,7 +102,7 @@ routerAdd('GET', '/backend/v1/netsales/comparar', (e) => {
         '  WHERE s.chave = n.chave_documento AND s.item = n.codigo_item) ' +
         'ORDER BY n.chave_documento LIMIT 20',
     )
-    .bind({ i: '2026-12-01', c: corte })
+    .bind({ i: inicio, c: corte })
     .all(falta)
   const faltando = []
   for (let i = 0; i < falta.length; i++) {
@@ -103,27 +114,26 @@ routerAdd('GET', '/backend/v1/netsales/comparar', (e) => {
     })
   }
 
+  const S = st.length ? st[0] : null
+  const N = ns.length ? ns[0] : null
+
   return e.json(200, {
     success: true,
     corte: corte,
-    staging: s
+    staging: S
       ? {
-          linhas: parseInt(s.linhas, 10) || 0,
-          notas: parseInt(s.notas, 10) || 0,
-          mercadoria: r2(s.merc),
-          liquido: r2(s.liq),
-          dmin: s.dmin,
-          dmax: s.dmax,
+          linhas: parseInt(S.l, 10) || 0,
+          notas: parseInt(S.n, 10) || 0,
+          mercadoria: r2(S.m),
+          liquido: r2(S.liq),
         }
       : null,
-    netsales: n
+    netsales: N
       ? {
-          linhas: parseInt(n.linhas, 10) || 0,
-          notas: parseInt(n.notas, 10) || 0,
-          mercadoria: r2(n.merc),
-          liquido: r2(n.liq),
-          dmin: n.dmin,
-          dmax: n.dmax,
+          linhas: parseInt(N.l, 10) || 0,
+          notas: parseInt(N.n, 10) || 0,
+          mercadoria: r2(N.m),
+          liquido: r2(N.liq),
         }
       : null,
     por_dia: porDia,
