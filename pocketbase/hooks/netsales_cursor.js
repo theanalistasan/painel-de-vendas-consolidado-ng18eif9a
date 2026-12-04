@@ -267,10 +267,16 @@ routerAdd('POST', '/backend/v1/netsales/cursor', (e) => {
     'AND (T0."DocEntry" > :pd OR (T0."DocEntry" = :pd AND T0L."LineNum" > :pl)) ' +
     'ORDER BY T0."DocEntry", T0L."LineNum"'
 
+  // Impostos: INNER JOIN em OINV para FILTRAR POR DATA. Sem isso a varredura
+  // comeca em DocEntry -1 e caminha por ~175 mil linhas desde 2019 ate chegar
+  // no mes — ~9.000 paginas. Medido em 04/12: travava repetindo a mesma pagina.
+  // INNER JOIN + GROUP BY + NOT IN: todos verificados como 201 no validador.
   const sqlI =
     'SELECT TOP 19 T4."DocEntry" AS "chave", T4."LineNum" AS "linha", ' +
     'SUM(T4."TaxSum") AS "impostos" FROM "INV4" T4 ' +
+    'INNER JOIN "OINV" T0 ON T0."DocEntry" = T4."DocEntry" ' +
     'WHERE T4."staType" NOT IN (40,41,42) ' +
+    'AND T0."DocDate" >= :de AND T0."DocDate" <= :ate ' +
     'AND (T4."DocEntry" > :pd OR (T4."DocEntry" = :pd AND T4."LineNum" > :pl)) ' +
     'GROUP BY T4."DocEntry", T4."LineNum" ' +
     'ORDER BY T4."DocEntry", T4."LineNum"'
@@ -429,7 +435,18 @@ routerAdd('POST', '/backend/v1/netsales/cursor', (e) => {
     let idL = lst2.length ? parseInt(lst2[0].il, 10) || -1 : -1
     let pagI = 0
     while (Date.now() - t0 < LIMITE_MS) {
-      const param = "pd='" + esc(idD) + "'&pd='" + esc(idD) + "'&pl='" + esc(idL) + "'"
+      const param =
+        "de='" +
+        esc(E.de) +
+        "'&ate='" +
+        esc(E.ate) +
+        "'&pd='" +
+        esc(idD) +
+        "'&pd='" +
+        esc(idD) +
+        "'&pl='" +
+        esc(idL) +
+        "'"
       const r = sl("/SQLQueries('" + COD_I + "')/List", { ParamList: param }, 40)
       pagI++
       if (r.status !== 200) {
