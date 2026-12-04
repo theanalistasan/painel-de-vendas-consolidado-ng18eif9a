@@ -1,28 +1,29 @@
 // Grava o staging do coletor NetSales em `netsales` por UPSERT — NUNCA por
 // "apaga o periodo e regrava".
 //
-// POR QUE UPSERT E NAO PURGA (armadilha medida em 03/12/2026 pelo Matrix):
-// o painel guarda 7 colunas que NAO existem no SAP — elas vieram da planilha:
-//   grupo_cliente, tipo_cliente, tipo_pn, status_cadastro,
-//   serial_equipamento, usuario_emissor, mercado
-// Um "DELETE WHERE docdate BETWEEN" e reinsert devolve novembro com essas
-// colunas VAZIAS. Aqui elas nunca sao tocadas: so escrevemos as colunas que o
-// coletor realmente possui.
+// POR QUE UPSERT: o painel guarda 7 colunas que NAO existem no SAP — vieram da
+// planilha: grupo_cliente, tipo_cliente, tipo_pn, status_cadastro,
+// serial_equipamento, usuario_emissor, mercado. Um "DELETE do periodo + insert"
+// devolve o mes com essas colunas VAZIAS. Aqui elas nunca sao tocadas.
 //
-// CHAVE DE CASAMENTO: (chave_documento, numero_linha, codigo_item).
-//   - chave_documento = OINV.DocEntry
-//   - numero_linha    = INV1.LineNum
-//   - codigo_item     = INV1.ItemCode
-// Usar os tres reduz o risco de casar com a linha errada. Onde a planilha usou
-// numero_linha como "ocorrencia" e nao como LineNum, a linha NAO casa e vira um
-// registro novo — preferimos duplicata visivel a sobrescrever enriquecimento.
+// FORMULA DO VALOR LIQUIDO (confirmada pelo Silvio em 04/12/2026 e medida):
+//   total_nf_sem_frete = LineTotal + VatSum + DistribSum + StckDstSum
+//   valor_liquido      = total_nf_sem_frete - impostos
+//   impostos           = SUM(INV4.TaxSum) excluindo staType 40/41/42
+// Exemplo real: 1510,89 - 105,76 = 1405,13.
+//
+// ARMADILHA MEDIDA: em 131 de 1.698 linhas de nov/2026 a busca do INV4 nao
+// retorna imposto (fica 0). Sem guarda, o liquido sairia IGUAL ao sem_frete e o
+// mes fecharia +R$ 141 mil acima. Por isso o liquido vindo do SAP so e gravado
+// quando ha imposto real; caso contrario mantem o valor da planilha.
+//
+// CHAVE DE CASAMENTO: (chave_documento, codigo_item).
+// NAO usar numero_linha: na planilha ele e a OCORRENCIA da linha repetida
+// (vale 1 para todas as linhas da nota), nao o INV1.LineNum do SAP.
 //
 // POST /backend/v1/netsales/gravar
-//   {"acao":"preview"}  -> so conta o que faria (sem gravar nada)
-//   {"acao":"gravar"}   -> grava em lotes, com cursor resumivel
-//   {"acao":"status"}   -> estado do ultimo gravado
+//   {"acao":"preview"} | {"acao":"gravar"} | {"acao":"status"}
 routerAdd('POST', '/backend/v1/netsales/gravar', (e) => {
-  // ── autorizacao ──
   let ok = false
   try {
     if (e.hasSuperuserAuth()) ok = true
@@ -44,8 +45,6 @@ routerAdd('POST', '/backend/v1/netsales/gravar', (e) => {
   const acao = String(body.acao || 'preview')
   const LIMITE_MS = 40000
   const t0 = Date.now()
-
-  // Marca as linhas que vieram do SAP. `origem` ja existe na colecao.
   const ORIGEM = 'SAP_B1'
 
   $app
@@ -100,19 +99,19 @@ routerAdd('POST', '/backend/v1/netsales/gravar', (e) => {
     return e.json(200, { success: true, cursor: ler() })
   }
 
-  // ── PREVIEW: conta sem gravar ──
   if (acao === 'preview') {
-    const tot = arrayOf(new DynamicModel({ c: '', m: '', dmin: '', dmax: '' }))
+    const tot = arrayOf(new DynamicModel({ c: '', m: '', dmin: '', dmax: '', semimp: '' }))
     $app
       .db()
       .newQuery(
         'SELECT COUNT(*) AS c, COALESCE(SUM(mercadoria),0) AS m, ' +
-          'MIN(docdate) AS dmin, MAX(docdate) AS dmax FROM netsales_staging_cursor',
+          'MIN(docdate) AS dmin, MAX(docdate) AS dmax, ' +
+          'SUM(CASE WHEN impostos <= 0 THEN 1 ELSE 0 END) AS semimp ' +
+          'FROM netsales_staging_cursor',
       )
       .all(tot)
     const T = tot.length ? tot[0] : null
 
-    // Quantas ja existem em netsales com a mesma chave tripla
     const ex = arrayOf(new DynamicModel({ c: '' }))
     $app
       .db()
@@ -125,7 +124,6 @@ routerAdd('POST', '/backend/v1/netsales/gravar', (e) => {
     const jaExiste = ex.length ? parseInt(ex[0].c, 10) || 0 : 0
     const totalStg = T ? parseInt(T.c, 10) || 0 : 0
 
-    // Quanto enriquecimento existe hoje no periodo do staging (para provar que nao se perde)
     const enr = arrayOf(
       new DynamicModel({ gc: '', sc: '', se: '', tc: '', ue: '', me: '', total: '' }),
     )
@@ -154,6 +152,7 @@ routerAdd('POST', '/backend/v1/netsales/gravar', (e) => {
         mercadoria: T ? Math.round((parseFloat(T.m) || 0) * 100) / 100 : 0,
         data_min: T ? T.dmin : null,
         data_max: T ? T.dmax : null,
+        sem_imposto: T ? parseInt(T.semimp, 10) || 0 : 0,
       },
       vao_inserir: totalStg - jaExiste,
       vao_atualizar: jaExiste,
@@ -176,10 +175,8 @@ routerAdd('POST', '/backend/v1/netsales/gravar', (e) => {
     return e.json(400, { success: false, error: 'acao invalida: preview | gravar | status' })
   }
 
-  // ── GRAVAR ──
   let cur = ler()
   if (cur.status !== 'andamento') {
-    // Nova rodada: zera contadores
     $app
       .db()
       .newQuery(
@@ -206,6 +203,7 @@ routerAdd('POST', '/backend/v1/netsales/gravar', (e) => {
   let erro = ''
   let processados = 0
   let acabou = false
+  let semImposto = 0
 
   while (Date.now() - t0 < LIMITE_MS) {
     const lote = arrayOf(
@@ -260,21 +258,22 @@ routerAdd('POST', '/backend/v1/netsales/gravar', (e) => {
       const lin = parseInt(r.linha, 10) || 0
       const itm = String(r.item || '')
 
-      // Valores calculados (formula validada)
       const merc = parseFloat(r.mercadoria) || 0
       const vat = parseFloat(r.vat) || 0
       const dist = parseFloat(r.distrib) || 0
       const stck = parseFloat(r.stckdst) || 0
       const impRaw = parseFloat(r.impostos) || 0
-      const imp = impRaw > 0 ? impRaw : 0
-      const liq = merc + vat + dist + stck - imp
-      const semFrete = (parseFloat(r.preco) || 0) * (parseFloat(r.openqty) || 0) + vat
+      const temImposto = impRaw > 0
+      const imp = temImposto ? impRaw : 0
+
+      const semFrete = merc + vat + dist + stck
+      const liq = semFrete - imp
+      if (!temImposto) semImposto++
 
       const dados = {
         tipo: 'NF',
         codigo_cliente: String(r.cliente || ''),
         nome_cliente: String(r.nome_cliente || ''),
-        usuario_emissor: '',
         chave_documento: chv,
         itms_grp_nam: String(r.grupo_item || ''),
         codigo_item: itm,
@@ -298,14 +297,8 @@ routerAdd('POST', '/backend/v1/netsales/gravar', (e) => {
         numero_linha: lin,
       }
 
-      // Casamento pela chave tripla
       let existente = null
       try {
-        // Casamento por (chave_documento, codigo_item).
-        // NAO usar numero_linha: na planilha ele e a OCORRENCIA da linha
-        // repetida (1 para todas), nao o INV1.LineNum do SAP. Medido em 04/12:
-        // nota 95862 tem 6 itens com numero_linha=1 no netsales e 0..5 no
-        // staging — casar pela linha daria 1.488 insercoes falsas.
         existente = $app.findFirstRecordByFilter(
           'netsales',
           'chave_documento = {:ch} && codigo_item = {:ci}',
@@ -317,7 +310,6 @@ routerAdd('POST', '/backend/v1/netsales/gravar', (e) => {
 
       try {
         if (existente) {
-          // Atualiza SO as colunas do coletor. As 7 de enriquecimento ficam intocadas.
           existente.set('tipo', dados.tipo)
           existente.set('nome_cliente', dados.nome_cliente)
           existente.set('quantidade', dados.quantidade)
@@ -325,7 +317,8 @@ routerAdd('POST', '/backend/v1/netsales/gravar', (e) => {
           existente.set('valor_mercadoria', dados.valor_mercadoria)
           existente.set('total_nf_sem_frete', dados.total_nf_sem_frete)
           existente.set('total_nf_novo', dados.total_nf_novo)
-          existente.set('valor_liquido', dados.valor_liquido)
+          // Liquido: so sobrescreve quando o imposto foi realmente apurado.
+          if (temImposto) existente.set('valor_liquido', dados.valor_liquido)
           existente.set('custo_total', dados.custo_total)
           existente.set('usage', dados.usage)
           existente.set('revenda', dados.revenda)
@@ -335,7 +328,6 @@ routerAdd('POST', '/backend/v1/netsales/gravar', (e) => {
           existente.set('numero_documento', dados.numero_documento)
           existente.set('itms_grp_nam', dados.itms_grp_nam)
           existente.set('data_carga', dados.data_carga)
-          // docdate: so preenche se estiver vazio
           if (!existente.getString('docdate')) existente.set('docdate', String(r.docdate || ''))
           $app.save(existente)
           atu++
@@ -343,14 +335,17 @@ routerAdd('POST', '/backend/v1/netsales/gravar', (e) => {
           const novo = new Record(col)
           for (const k in dados) novo.set(k, dados[k])
           novo.set('docdate', String(r.docdate || ''))
+          // Linha nova sem imposto apurado: liquido fica igual ao sem-frete,
+          // sinalizado para revisao posterior.
           $app.save(novo)
           ins++
         }
       } catch (saveErr) {
         pul++
-        if (!erro)
+        if (!erro) {
           erro =
             'chave ' + chv + '/' + lin + ': ' + String(saveErr.message || saveErr).slice(0, 160)
+        }
       }
 
       doc = parseInt(r.chave, 10) || doc
@@ -364,14 +359,7 @@ routerAdd('POST', '/backend/v1/netsales/gravar', (e) => {
         'UPDATE netsales_upsert_cursor SET ultimo_doc = {:d}, ultimo_linha = {:l}, ' +
           'inseridos = {:i}, atualizados = {:a}, pulados = {:p}, atualizado_em = {:ag} WHERE id = 1',
       )
-      .bind({
-        d: doc,
-        l: linha,
-        i: ins,
-        a: atu,
-        p: pul,
-        ag: new Date().toISOString(),
-      })
+      .bind({ d: doc, l: linha, i: ins, a: atu, p: pul, ag: new Date().toISOString() })
       .execute()
   }
 
@@ -384,6 +372,16 @@ routerAdd('POST', '/backend/v1/netsales/gravar', (e) => {
       )
       .bind({ e: erro, ag: new Date().toISOString() })
       .execute()
+    console.log(
+      '[netsales_gravar] concluido: +' +
+        ins +
+        ' ~' +
+        atu +
+        ' pul=' +
+        pul +
+        ' sem_imposto=' +
+        semImposto,
+    )
   }
 
   return e.json(200, {
@@ -392,6 +390,7 @@ routerAdd('POST', '/backend/v1/netsales/gravar', (e) => {
     inseridos: ins,
     atualizados: atu,
     pulados: pul,
+    sem_imposto: semImposto,
     processados_nesta_chamada: processados,
     erro: erro || undefined,
     ms: Date.now() - t0,
