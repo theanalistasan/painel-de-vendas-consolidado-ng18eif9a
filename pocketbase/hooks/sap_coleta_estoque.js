@@ -45,10 +45,18 @@ cronAdd(
     // 1742900220. NAO usa manutencao_sap de proposito: aquela tabela alimenta
     // GET /backend/v1/manutencao/status, que troca o painel pela tela de aviso
     // para TODO mundo — usa-la aqui faria a coleta bloquear o painel 3x ao dia.
-    // O marcador EXPIRA (10 min) para que uma rodada morta no meio nao bloqueie
-    // as seguintes para sempre.
+    // O marcador EXPIRA (3 min, renovado a cada 25 paginas) para que uma rodada
+    // morta no meio nao bloqueie as seguintes: o lease so' vence se a rodada
+    // parar de avancar.
     // ------------------------------------------------------------------
-    const TRAVA_MINUTOS = 10
+    // LEASE CURTO + HEARTBEAT (04/12, 2a correcao). Com 10 min fixos, uma rodada
+    // que MORRE no meio (kill do processo/redeploy — nao exception) deixava a
+    // trava presa os 10 min e as seguintes recebiam 409: foi o que aconteceu
+    // 17:35Z e 17:46Z. Agora o lease e' de 3 min e a rodada viva o RENOVA a
+    // cada 25 paginas (~7 s): rodada viva nunca perde a trava, rodada morta
+    // libera em no maximo 3 min. O gateway nao e' o culpado: a rodada manual de
+    // 17:59Z durou 70,9 s e voltou 200.
+    const TRAVA_MINUTOS = 3
     let travaOk = false
     const soltarTrava = (desfecho) => {
       if (!travaOk) return
@@ -69,6 +77,24 @@ cronAdd(
       }
     }
 
+    // Renova o lease. Chamado no laco de paginas: enquanto a rodada avanca, a
+    // trava continua dela; quando ela para de avancar (morreu), expira sozinha.
+    const renovarTrava = () => {
+      if (!travaOk) return
+      try {
+        $app
+          .db()
+          .newQuery(
+            'UPDATE estoque_coleta_lock SET expira_em = {:e}, updated_at = {:u} WHERE id = 1',
+          )
+          .bind({
+            e: new Date(Date.now() + TRAVA_MINUTOS * 60 * 1000).toISOString(),
+            u: new Date().toISOString(),
+          })
+          .execute()
+      } catch (_) {}
+    }
+
     try {
       const tRows = arrayOf(
         new DynamicModel({ ativo: 0, mensagem: '', iniciado_em: '', expira_em: '' }),
@@ -85,6 +111,27 @@ cronAdd(
       if (t && Number(t.ativo) === 1 && t.expira_em) {
         const exp = new Date(String(t.expira_em))
         expirou = isNaN(exp.getTime()) ? true : exp.getTime() <= agora.getTime()
+      }
+      if (t && Number(t.ativo) === 1 && expirou) {
+        // Trava VENCIDA ainda marcada como ativa = rodada anterior sem desfecho
+        // (processo interrompido, nao exception). Sem este log ela sumia do
+        // historico: sobrava um 'INICIO' solto. A rodada seguinte a denuncia.
+        console.log(
+          '[atualizar-estoque] ORFA: trava vencida de rodada sem desfecho — iniciada em ' +
+            String(t.iniciado_em || '?') +
+            ' (' +
+            String(t.mensagem || '').slice(0, 120) +
+            '), expirou em ' +
+            String(t.expira_em || '?') +
+            '. Liberando e seguindo.',
+        )
+        $app
+          .logger()
+          .warn(
+            'sap_coleta_estoque: trava vencida liberada',
+            'iniciado_em',
+            String(t.iniciado_em || ''),
+          )
       }
       if (t && Number(t.ativo) === 1 && !expirou) {
         console.log(
@@ -452,6 +499,7 @@ cronAdd(
           const ult = vals[vals.length - 1]
           pc = String(ult.codigo_item || '')
           pw = String(ult.deposito || '')
+          if (pagina % 25 === 0) renovarTrava()
           if (vals.length < TOP_N) break
         }
         if (pagina > MAX_PAGINAS) {
@@ -665,6 +713,7 @@ cronAdd(
 
       const resumo = {
         ok: true,
+
         linhasSap: rows.length,
         gravados: gravados,
         itens: itens,

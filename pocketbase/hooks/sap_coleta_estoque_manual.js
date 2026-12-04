@@ -87,7 +87,10 @@ routerAdd('POST', '/backend/v1/admin/estoque/coletar-sap', (e) => {
   // entra na trava, porque nao grava nada e serve justamente para diagnostico
   // enquanto outra coleta roda.
   // ---------------------------------------------------------------------------
-  const TRAVA_MINUTOS = 10
+  // LEASE CURTO + HEARTBEAT (04/12): 3 min renovados a cada 25 paginas.
+  // Antes eram 10 min fixos: uma rodada que morria no meio prendia a trava os
+  // 10 min e as seguintes recebiam 409 — exatamente o que houve 17:35Z e 17:46Z.
+  const TRAVA_MINUTOS = 3
   let travaOk = false
   const soltarTrava = (desfecho) => {
     if (!travaOk) return
@@ -108,6 +111,21 @@ routerAdd('POST', '/backend/v1/admin/estoque/coletar-sap', (e) => {
     }
   }
 
+  // Renova o lease enquanto a rodada avanca (ver cron sap_coleta_estoque).
+  const renovarTrava = () => {
+    if (!travaOk) return
+    try {
+      $app
+        .db()
+        .newQuery('UPDATE estoque_coleta_lock SET expira_em = {:e}, updated_at = {:u} WHERE id = 1')
+        .bind({
+          e: new Date(Date.now() + TRAVA_MINUTOS * 60 * 1000).toISOString(),
+          u: new Date().toISOString(),
+        })
+        .execute()
+    } catch (_) {}
+  }
+
   if (!DRY_RUN) {
     try {
       const tRows = arrayOf(
@@ -126,9 +144,26 @@ routerAdd('POST', '/backend/v1/admin/estoque/coletar-sap', (e) => {
         const exp = new Date(String(t.expira_em))
         emAndamento = !isNaN(exp.getTime()) && exp.getTime() > agora.getTime()
       }
+      if (t && Number(t.ativo) === 1 && !emAndamento && t.expira_em) {
+        // Trava vencida ainda ativa = rodada anterior sem desfecho.
+        console.log(
+          '[atualizar-estoque] ORFA (manual): trava vencida de rodada sem desfecho — iniciada em ' +
+            String(t.iniciado_em || '?') +
+            ' (' +
+            String(t.mensagem || '').slice(0, 120) +
+            '), expirou em ' +
+            String(t.expira_em || '?') +
+            '. Liberando e seguindo.',
+        )
+      }
       if (emAndamento) {
         const desde = String(t.iniciado_em || '?')
         const quem = String(t.mensagem || '').slice(0, 120)
+        let restaMin = TRAVA_MINUTOS
+        try {
+          const expMs = new Date(String(t.expira_em || '')).getTime()
+          if (isFinite(expMs)) restaMin = Math.max(0, Math.ceil((expMs - agora.getTime()) / 60000))
+        } catch (_) {}
         console.log(
           '[atualizar-estoque] IGNORADA (manual): coleta em andamento desde ' +
             desde +
@@ -145,7 +180,7 @@ routerAdd('POST', '/backend/v1/admin/estoque/coletar-sap', (e) => {
             ' (' +
             quem +
             '). Aguarde ela terminar — o marcador expira em ate ' +
-            TRAVA_MINUTOS +
+            restaMin +
             ' min.',
         })
       }
@@ -432,6 +467,7 @@ routerAdd('POST', '/backend/v1/admin/estoque/coletar-sap', (e) => {
       const ult = vals[vals.length - 1]
       pc = String(ult.codigo_item || '')
       pw = String(ult.deposito || '')
+      if (pagina % 25 === 0) renovarTrava()
       if (LIMITE_PAGINAS && pagina >= LIMITE_PAGINAS) break
       if (vals.length < TOP_N) break
     }
