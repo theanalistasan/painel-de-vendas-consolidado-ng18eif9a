@@ -61,31 +61,36 @@ routerAdd('GET', '/backend/v1/netsales/probe', (e) => {
   }
 
   const testar = (nome, sql) => {
-    // apaga a consulta de teste e recria (o codigo e sempre o mesmo)
-    slCall('DELETE', "/SQLQueries('" + CODIGO + "')", null, 30)
-    const c = slCall(
-      'POST',
-      '/SQLQueries',
-      {
-        SqlCode: CODIGO,
-        SqlName: 'Probe',
-        SqlText: sql,
-      },
-      60,
-    )
-    const out = { nome: nome, chars: sql.length, resultado: resumo(c) }
-    if (c.status === 201 || c.status === 200 || c.status === 204) {
-      // ja que passou, executa 1 pagina para provar que roda de verdade
-      const lst = slCall(
+    const out = { nome: nome, chars: sql.length, resultado: '' }
+    try {
+      // apaga a consulta de teste e recria (o codigo e sempre o mesmo)
+      slCall('DELETE', "/SQLQueries('" + CODIGO + "')", null, 30)
+      const c = slCall(
         'POST',
-        "/SQLQueries('" + CODIGO + "')/List",
+        '/SQLQueries',
         {
-          ParamList: "dts='2026-12-01'&dte='2026-12-31'&pdoc=-1&plin=-1",
+          SqlCode: CODIGO,
+          SqlName: 'Probe',
+          SqlText: sql,
         },
-        90,
+        60,
       )
-      out.executou = resumo(lst)
-      out.linhas = lst.json && lst.json.value ? lst.json.value.length : 0
+      out.resultado = resumo(c)
+      if (c.status === 201 || c.status === 200 || c.status === 204) {
+        // ja que passou, executa 1 pagina para provar que roda de verdade
+        const lst = slCall(
+          'POST',
+          "/SQLQueries('" + CODIGO + "')/List",
+          {
+            ParamList: "dts='2026-12-01'&dte='2026-12-31'&pdoc=-1&plin=-1",
+          },
+          90,
+        )
+        out.executou = resumo(lst)
+        out.linhas = lst.json && lst.json.value ? lst.json.value.length : 0
+      }
+    } catch (tErr) {
+      out.resultado = 'EXCECAO: ' + String(tErr.message || tErr).slice(0, 160)
     }
     return out
   }
