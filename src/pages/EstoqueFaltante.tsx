@@ -134,9 +134,10 @@ export default function EstoqueFaltante() {
   const [tiposClienteMap, setTiposClienteMap] = useState<Record<string, TipoClienteInfo>>({})
 
   // Sub-filtro de trânsito na visão Itens Faltantes: '' (todos faltantes) | 'com_transito' | 'sem_transito'
+  // Padrão inicial (pedido do Silvio): "Faltante Total" já selecionado ao abrir.
   const [statusTransitoFilter, setStatusTransitoFilter] = useState<
     '' | 'com_transito' | 'sem_transito'
-  >('')
+  >('sem_transito')
   const [searchTerm, setSearchTerm] = useState('')
   const [appliedSearch, setAppliedSearch] = useState('')
 

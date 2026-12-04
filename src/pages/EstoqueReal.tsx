@@ -47,12 +47,12 @@ import {
   type EstoqueRealMatrizResult,
   type EstoqueRealDashboardResult,
   type ValorImobilizadoItem,
-  type ValorImobilizadoCampo,
 } from '@/services/estoqueReal'
 import { formatCurrency, formatNumber, formatDate, formatDateTime } from '@/lib/formatters'
 import { isAbortLikeError } from '@/lib/abort'
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card'
 import RelatorioEstoqueReal from '@/components/RelatorioEstoqueReal'
+import { ValorImobilizadoArvore } from '@/components/ValorImobilizadoArvore'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { useToast } from '@/hooks/use-toast'
@@ -164,9 +164,6 @@ export default function EstoqueReal() {
     valor: 0,
   })
   const [exportando, setExportando] = useState(false)
-  const [valorOrdem, setValorOrdem] = useState<ValorImobilizadoCampo>('valor')
-  const [valorDir, setValorDir] = useState<'asc' | 'desc'>('desc')
-  const [valorTopN, setValorTopN] = useState<20 | 50 | 100 | 0>(20)
 
   const filtros = useMemo<EstoqueRealFiltros>(
     () => ({
@@ -301,7 +298,7 @@ export default function EstoqueReal() {
       try {
         const vi = await fetchValorImobilizado({
           filters: filtros,
-          limite: 0,
+          limite: 6000,
           signal: ctrl.signal,
         })
         if (!cancelled) {
@@ -388,42 +385,17 @@ export default function EstoqueReal() {
     URL.revokeObjectURL(url)
   }, [matriz, depositosVisiveis, toast])
 
-  // -------- relatório: ordenação e exportação --------
+  // -------- relatório: exportação --------
   const exportarValor = useCallback(async () => {
-    // Exporta o recorte INTEIRO (a tela já recebe a lista completa para montar
-    // a hierarquia).
-    if (valorTotal === 0) {
+    // A lista carregada para a árvore JÁ é o recorte inteiro (limite 6000), então
+    // exporta direto dela — sem nova chamada ao backend.
+    if (valorTotal === 0 || valorItens.length === 0) {
       toast({ title: 'Nada para exportar', description: 'Ajuste os filtros e tente de novo.' })
       return
     }
     setExportando(true)
     try {
-      const completo = await fetchValorImobilizado({ filters: filtros, limite: 0 })
-      const itens = completo.itens || []
-      if (itens.length === 0) {
-        toast({ title: 'Nada para exportar', description: 'Ajuste os filtros e tente de novo.' })
-        return
-      }
-      // Reordena no cliente com a mesma regra da tela.
-      const textuais: ValorImobilizadoCampo[] = [
-        'codigo_item',
-        'descricao_item',
-        'nome_grupo',
-        'nome_subgrupo',
-      ]
-      const txt = (v: unknown) => String(v ?? '').toUpperCase()
-      const num = (v: unknown) => Number(v) || 0
-      const ehTexto = textuais.indexOf(valorOrdem) >= 0
-      const ordenado = itens.slice().sort((a, b) => {
-        const cmp = ehTexto
-          ? txt(a[valorOrdem]).localeCompare(txt(b[valorOrdem]), 'pt-BR')
-          : num(a[valorOrdem]) - num(b[valorOrdem])
-        const desempate =
-          cmp === 0 ? txt(a.codigo_item).localeCompare(txt(b.codigo_item), 'pt-BR') : cmp
-        return valorDir === 'asc' ? desempate : -desempate
-      })
-
-      const csv = valorImobilizadoParaCSV(ordenado)
+      const csv = valorImobilizadoParaCSV(valorItens)
       const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' })
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
@@ -436,7 +408,7 @@ export default function EstoqueReal() {
       URL.revokeObjectURL(url)
       toast({
         title: 'Relatório exportado',
-        description: `${ordenado.length} itens no arquivo.`,
+        description: `${valorItens.length} itens no arquivo.`,
       })
     } catch (err) {
       if (!isAbortLikeError(err)) {
@@ -450,7 +422,7 @@ export default function EstoqueReal() {
     } finally {
       setExportando(false)
     }
-  }, [valorTotal, filtros, valorOrdem, valorDir, toast])
+  }, [valorTotal, valorItens, toast])
 
   const kpis = dash?.kpis
 
@@ -1060,22 +1032,12 @@ export default function EstoqueReal() {
               Maior valor imobilizado (custo × quantidade)
             </CardTitle>
             <CardDescription className="text-xs">
-              Onde está concentrado o dinheiro parado. Clique em qualquer coluna para classificar.
+              Hierarquia por Grupo → Subgrupo → Descrição; clique em um nível para expandir ou
+              recolher.
               {valorTotal > 0 && ` ${formatNumber(valorTotal)} itens no recorte.`}
             </CardDescription>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            <select
-              value={valorTopN}
-              onChange={(e) => setValorTopN(Number(e.target.value) as 20 | 50 | 100 | 0)}
-              className="h-7 px-1 border border-slate-300 rounded text-xs bg-white"
-              title="Quantidade de linhas exibidas (a exportação leva o recorte inteiro)"
-            >
-              <option value={20}>20 linhas</option>
-              <option value={50}>50 linhas</option>
-              <option value={100}>100 linhas</option>
-              <option value={0}>Todas</option>
-            </select>
             <Button
               size="sm"
               variant="outline"
@@ -1094,180 +1056,7 @@ export default function EstoqueReal() {
         </CardHeader>
         <CardContent className="p-0">
           <div className="overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead className="text-slate-500 bg-slate-100">
-                <tr>
-                  <th
-                    className="text-left p-2 font-semibold cursor-pointer whitespace-nowrap select-none"
-                    onClick={() => ordenarValor('codigo_item')}
-                    title="Classificar por código"
-                  >
-                    <span className="inline-flex items-center gap-1">
-                      Item <IconeOrdemValor campo="codigo_item" />
-                    </span>
-                  </th>
-                  <th
-                    className="text-left p-2 font-semibold cursor-pointer min-w-[240px] select-none"
-                    onClick={() => ordenarValor('descricao_item')}
-                    title="Classificar por descrição"
-                  >
-                    <span className="inline-flex items-center gap-1">
-                      Descrição <IconeOrdemValor campo="descricao_item" />
-                    </span>
-                  </th>
-                  <th
-                    className="text-left p-2 font-semibold cursor-pointer whitespace-nowrap select-none"
-                    onClick={() => ordenarValor('nome_grupo')}
-                    title="Classificar por grupo"
-                  >
-                    <span className="inline-flex items-center gap-1">
-                      Grupo <IconeOrdemValor campo="nome_grupo" />
-                    </span>
-                  </th>
-                  <th
-                    className="text-left p-2 font-semibold cursor-pointer whitespace-nowrap select-none"
-                    onClick={() => ordenarValor('nome_subgrupo')}
-                    title="Classificar por subgrupo"
-                  >
-                    <span className="inline-flex items-center gap-1">
-                      Subgrupo <IconeOrdemValor campo="nome_subgrupo" />
-                    </span>
-                  </th>
-                  <th
-                    className="text-right p-2 font-semibold cursor-pointer whitespace-nowrap select-none"
-                    onClick={() => ordenarValor('custo_item')}
-                    title="Classificar por custo unitário"
-                  >
-                    <span className="inline-flex items-center gap-1 justify-end">
-                      Custo Unit. <IconeOrdemValor campo="custo_item" />
-                    </span>
-                  </th>
-                  <th
-                    className="text-right p-2 font-semibold cursor-pointer whitespace-nowrap select-none"
-                    onClick={() => ordenarValor('qtd')}
-                    title="Classificar por quantidade em estoque"
-                  >
-                    <span className="inline-flex items-center gap-1 justify-end">
-                      Qtd <IconeOrdemValor campo="qtd" />
-                    </span>
-                  </th>
-                  <th
-                    className="text-right p-2 font-semibold cursor-pointer whitespace-nowrap select-none"
-                    onClick={() => ordenarValor('transito')}
-                    title="Classificar por estoque em trânsito"
-                  >
-                    <span className="inline-flex items-center gap-1 justify-end">
-                      Trânsito <IconeOrdemValor campo="transito" />
-                    </span>
-                  </th>
-                  <th
-                    className="text-right p-2 font-semibold cursor-pointer whitespace-nowrap select-none"
-                    onClick={() => ordenarValor('aberto')}
-                    title="Classificar por pedidos em aberto"
-                  >
-                    <span className="inline-flex items-center gap-1 justify-end">
-                      Pedidos <IconeOrdemValor campo="aberto" />
-                    </span>
-                  </th>
-                  <th
-                    className="text-right p-2 font-semibold cursor-pointer whitespace-nowrap select-none"
-                    onClick={() => ordenarValor('real')}
-                    title="Classificar por estoque real"
-                  >
-                    <span className="inline-flex items-center gap-1 justify-end">
-                      Estoque Real <IconeOrdemValor campo="real" />
-                    </span>
-                  </th>
-                  <th
-                    className="text-right p-2 font-bold text-[#0B6E99] cursor-pointer whitespace-nowrap select-none bg-blue-50"
-                    onClick={() => ordenarValor('valor')}
-                    title="Classificar por valor imobilizado"
-                  >
-                    <span className="inline-flex items-center gap-1 justify-end">
-                      Valor (custo) <IconeOrdemValor campo="valor" />
-                    </span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {loadingValor ? (
-                  <tr>
-                    <td colSpan={10} className="p-8 text-center text-slate-400">
-                      <RefreshCw className="w-5 h-5 animate-spin mx-auto mb-2" />
-                      Carregando o relatório…
-                    </td>
-                  </tr>
-                ) : valorExibido.length === 0 ? (
-                  <tr>
-                    <td colSpan={10} className="p-8 text-center text-slate-400">
-                      Nenhum item com valor de estoque no recorte atual.
-                    </td>
-                  </tr>
-                ) : (
-                  valorExibido.map((t) => (
-                    <tr key={t.codigo_item} className="border-b border-slate-100 hover:bg-slate-50">
-                      <td className="p-1.5 font-mono whitespace-nowrap">{t.codigo_item}</td>
-                      <td className="p-1.5">
-                        <div className="truncate max-w-[340px]" title={t.descricao_item}>
-                          {t.descricao_item}
-                        </div>
-                      </td>
-                      <td className="p-1.5">
-                        <Badge variant="outline" className="text-[10px] whitespace-nowrap">
-                          {t.nome_grupo || '—'}
-                        </Badge>
-                      </td>
-                      <td className="p-1.5 text-[11px] text-slate-500 whitespace-nowrap">
-                        {t.nome_subgrupo || '—'}
-                      </td>
-                      <td className="p-1.5 text-right tabular-nums whitespace-nowrap">
-                        {formatCurrency(t.custo_item)}
-                      </td>
-                      <td className="p-1.5 text-right tabular-nums">{formatNumber(t.qtd)}</td>
-                      <td className="p-1.5 text-right tabular-nums text-amber-700">
-                        {formatNumber(t.transito)}
-                      </td>
-                      <td className="p-1.5 text-right tabular-nums text-slate-600">
-                        {formatNumber(t.aberto)}
-                      </td>
-                      <td
-                        className={cn(
-                          'p-1.5 text-right tabular-nums',
-                          t.real < 0 && 'text-red-600 font-semibold',
-                        )}
-                      >
-                        {formatNumber(t.real)}
-                      </td>
-                      <td className="p-1.5 text-right font-semibold tabular-nums bg-blue-50/40">
-                        {formatCurrency(t.valor)}
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-              {!loadingValor && valorExibido.length > 0 && (
-                <tfoot>
-                  <tr className="bg-slate-100 font-bold text-slate-700">
-                    <td className="p-2" colSpan={4}>
-                      TOTAL DO RECORTE{' '}
-                      <span className="font-normal text-slate-500">
-                        ({valorExibido.length} de {valorTotal} itens exibidos)
-                      </span>
-                    </td>
-                    <td className="p-2 text-right">—</td>
-                    <td className="p-2 text-right tabular-nums">{formatNumber(totaisValor.qtd)}</td>
-                    {/* Trânsito, Pedidos e Estoque Real por depósito já aparecem
-                        na matriz acima; repetir aqui somaria recortes diferentes. */}
-                    <td className="p-2 text-right">—</td>
-                    <td className="p-2 text-right">—</td>
-                    <td className="p-2 text-right">—</td>
-                    <td className="p-2 text-right tabular-nums bg-blue-50">
-                      {formatCurrency(totaisValor.valor)}
-                    </td>
-                  </tr>
-                </tfoot>
-              )}
-            </table>
+            <ValorImobilizadoArvore itens={valorItens} loading={loadingValor} />
           </div>
         </CardContent>
       </Card>
