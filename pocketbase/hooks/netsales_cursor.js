@@ -244,6 +244,19 @@ routerAdd('POST', '/backend/v1/netsales/cursor', (e) => {
   const COD_P = 'NSV_CUR_P'
   const COD_I = 'NSV_CUR_I'
 
+  // Imposto POR DOCUMENTO: SUM do INV4 com todos os staType exceto 40/41/42.
+  // Por que nao o TaxTotal do OData: ele e IGUAL ao VatSum (medido em 04/12 —
+  // vat 15.236,81 e impostos 15.236,81, identicos). Somar VatSum e subtrair
+  // TaxTotal anula e o Liquido vira a mercadoria. A formula do Neo precisa do
+  // total de todos os tributos, que so existe no INV4.
+  // Uma chamada por documento (DocEntry e unico) — nao multiplica linha.
+  const COD_INV4 = 'NSV_CUR_T'
+  const sqlT =
+    'SELECT T4."LineNum" AS "linha", SUM(T4."TaxSum") AS "impostos" ' +
+    'FROM "INV4" T4 WHERE T4."DocEntry" = :pd ' +
+    'AND T4."staType" NOT IN (40,41,42) ' +
+    'GROUP BY T4."LineNum"'
+
   const sqlP =
     'SELECT TOP 19 ' +
     'T0."DocEntry" AS "chave", T0."DocNum" AS "numero", T0."DocDate" AS "docdate", ' +
@@ -290,6 +303,9 @@ routerAdd('POST', '/backend/v1/netsales/cursor', (e) => {
   }
   if (!garantir(COD_I, 'NetSales Cursor I', sqlI)) {
     return e.json(502, { success: false, etapa: 'consulta_impostos' })
+  }
+  if (!garantir(COD_INV4, 'NetSales Cursor T', sqlT)) {
+    return e.json(502, { success: false, etapa: 'consulta_tributos' })
   }
 
   let pd = E.ultimo_doc
@@ -508,11 +524,19 @@ routerAdd('POST', '/backend/v1/netsales/cursor', (e) => {
       if (Date.now() - t0 > LIMITE_MS) break
       const doc = parseInt(pend[i2].chave, 10) || 0
       if (!doc) continue
-      const rd = slGet('/Invoices(' + doc + ')', 30)
+      // Imposto REAL: SUM do INV4 por linha, todos os staType exceto 40/41/42.
+      // NAO usar TaxTotal do OData: ele e igual ao VatSum, entao somar VatSum e
+      // subtrair TaxTotal anula e o Liquido vira a mercadoria (medido 04/12).
+      // Uma chamada por DocEntry nao multiplica linha: filtra por chave unica.
+      const rd = sl(
+        "/SQLQueries('" + COD_INV4 + "')/List",
+        { ParamList: "pd='" + esc(doc) + "'" },
+        30,
+      )
       if (rd.status !== 200) continue
       let lns = []
       try {
-        lns = JSON.parse(rd.raw || '{}').DocumentLines || []
+        lns = JSON.parse(rd.raw || '{}').value || []
       } catch (_) {
         lns = []
       }
@@ -523,9 +547,9 @@ routerAdd('POST', '/backend/v1/netsales/cursor', (e) => {
               'UPDATE netsales_staging_cursor SET impostos = {:im} WHERE chave = {:ch} AND linha = {:li}',
             )
             .bind({
-              im: parseFloat(lns[k2].TaxTotal) || 0,
+              im: parseFloat(lns[k2].impostos) || 0,
               ch: doc,
-              li: parseInt(lns[k2].LineNum, 10) || 0,
+              li: parseInt(lns[k2].linha, 10) || 0,
             })
             .execute()
         }

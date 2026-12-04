@@ -65,6 +65,29 @@ routerAdd('GET', '/backend/v1/netsales/imposto_probe', (e) => {
         out.campos_linha = Object.keys(j.DocumentLines[0])
         out.linha_exemplo = j.DocumentLines[0]
       }
+      // A pergunta que decide: TaxTotal == VatSum? E LineTaxJurisdictions traz
+      // os outros impostos do INV4 (ICMS/IPI/etc)?
+      const dl = j.DocumentLines || []
+      const cmp = []
+      for (let i2 = 0; i2 < dl.length && i2 < 4; i2++) {
+        const li = dl[i2]
+        let somaJ = 0
+        const jt = li.LineTaxJurisdictions || []
+        for (let k2 = 0; k2 < jt.length; k2++) {
+          somaJ += parseFloat(jt[k2].TaxAmount) || 0
+        }
+        cmp.push({
+          linha: li.LineNum,
+          LineTotal: li.LineTotal,
+          TaxTotal: li.TaxTotal,
+          TotalInclTax: li.TotalInclTax,
+          nJurisdicoes: jt.length,
+          somaJurisdicoes: Math.round(somaJ * 100) / 100,
+          jurisicoes: jt.slice(0, 5),
+        })
+      }
+      out.comparativo_taxa = cmp
+      out.linha_exemplo = null
     } catch (err) {
       out.parse_erro = String(err.message || err).slice(0, 120)
     }
