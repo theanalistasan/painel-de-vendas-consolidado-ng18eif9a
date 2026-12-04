@@ -1310,13 +1310,65 @@ var __consolidarStepHandler = (e) => {
             etapa: 'swap_iniciando',
             mensagem: 'Iniciando troca segura da base de vendas...',
           })
-          // PERF (incidente 03/12): DELETE de tabela inteira em UMA instrução
-          // segurava o lock de escrita por segundos (vendas = maior tabela).
-          // Em blocos de rowid + commit por bloco, o lock fica sempre curto.
+          // PERF 0.0.551 — o DELETE era o gargalo (243 s medidos em 04/12).
+          // `vendas` carrega ~20 índices e cada linha removida atualiza todos
+          // eles. Capturamos o SQL dos índices, derrubamos, apagamos e
+          // recriamos: recriar índice em tabela vazia é quase instantâneo.
+          // Se a captura falhar, cai no comportamento anterior (só apaga).
           const t0DelVendas = Date.now()
+          const indSql = []
+          try {
+            const idx = arrayOf(new DynamicModel({ sql: '' }))
+            $app
+              .db()
+              .newQuery(
+                "SELECT COALESCE(sql, '') AS sql FROM sqlite_master " +
+                  "WHERE type = 'index' AND tbl_name = 'vendas' AND sql IS NOT NULL AND sql != ''",
+              )
+              .all(idx)
+            for (let ii = 0; ii < idx.length; ii++) {
+              const s = String(idx[ii].sql || '')
+              if (s) indSql.push(s)
+            }
+          } catch (capErr) {
+            console.warn('[consolidar_step] leitura de indices falhou: ' + String(capErr))
+          }
+          let indicesDerrubados = 0
+          for (let ii = 0; ii < indSql.length; ii++) {
+            try {
+              const nomeIdx = String(indSql[ii])
+                .replace(/^\s*CREATE\s+(UNIQUE\s+)?INDEX\s+(IF\s+NOT\s+EXISTS\s+)?/i, '')
+                .split(/[\s(]/)[0]
+                .replace(/[`"\[\]]/g, '')
+              $app
+                .db()
+                .newQuery('DROP INDEX IF EXISTS "' + nomeIdx + '"')
+                .execute()
+              indicesDerrubados += 1
+            } catch (dropErr) {
+              console.warn('[consolidar_step] drop index falhou: ' + String(dropErr))
+            }
+          }
           deleteEmBlocos('vendas')
+          let indicesRecriados = 0
+          for (let ii = 0; ii < indSql.length; ii++) {
+            try {
+              $app.db().newQuery(String(indSql[ii])).execute()
+              indicesRecriados += 1
+            } catch (reIdxErr) {
+              console.warn('[consolidar_step] recriar indice falhou: ' + String(reIdxErr))
+            }
+          }
           console.log(
-            '[consolidar_step] vendas zerada em blocos em ' + (Date.now() - t0DelVendas) + 'ms',
+            '[consolidar_step] vendas zerada em ' +
+              (Date.now() - t0DelVendas) +
+              'ms (indices: ' +
+              indicesDerrubados +
+              ' derrubados, ' +
+              indicesRecriados +
+              '/' +
+              indSql.length +
+              ' recriados)',
           )
         }
 

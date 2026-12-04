@@ -227,42 +227,18 @@ export default function PedidosAbertos() {
   const [exporting, setExporting] = useState(false)
   const [page, setPage] = useState(1)
   const [searchTerm, setSearchTerm] = useState('')
-  const [viewMode, setViewMode] = useState<ViewMode>(() => {
-    try {
-      const saved = sessionStorage.getItem('pedidos_abertos_view_mode')
-      if (
-        saved === 'none' ||
-        saved === 'faturamento' ||
-        saved === 'canal' ||
-        saved === 'cliente' ||
-        saved === 'tipo_cliente' ||
-        saved === 'pedido' ||
-        saved === 'detalhado'
-      ) {
-        return (saved === 'detalhado' ? 'none' : saved) as ViewMode
-      }
-    } catch {
-      // ignora
-    }
-    return 'none'
-  })
+  // Visualização padrão ao abrir: agrupado por cliente (pedido do usuário).
+  // Não persiste em sessionStorage — toda abertura da página começa no padrão.
+  const [viewMode, setViewMode] = useState<ViewMode>('cliente')
   const [expandedClients, setExpandedClients] = useState<Set<string>>(new Set())
   // Sub-grupos de status da linha dentro do cliente (cascata no filtro 'Parcial')
   const [expandedStatusLinha, setExpandedStatusLinha] = useState<Set<string>>(new Set())
   const [expandedCanais, setExpandedCanais] = useState<Set<string>>(new Set())
   const [expandedFaturamentos, setExpandedFaturamentos] = useState<Set<string>>(new Set())
   const [expandedPedidos, setExpandedPedidos] = useState<Set<string>>(new Set())
-  const [statusLinhaFilter, setStatusLinhaFilter] = useState<StatusLinhaFilter>(() => {
-    try {
-      const saved = sessionStorage.getItem('pedidos_abertos_status_linha')
-      if (saved === 'todos' || saved === 'Aberta' || saved === 'Fechada') {
-        return saved
-      }
-    } catch {
-      // ignora
-    }
-    return 'Aberta'
-  })
+  // Status padrão ao abrir: 'Aberta' (pedido do usuário). Sem persistência —
+  // toda abertura da página começa com o filtro padrão.
+  const [statusLinhaFilter, setStatusLinhaFilter] = useState<StatusLinhaFilter>('Aberta')
   const [expandedTiposCliente, setExpandedTiposCliente] = useState<Set<string>>(() => {
     try {
       const raw = sessionStorage.getItem('pedidos_abertos_expanded_tipos')
@@ -318,22 +294,6 @@ export default function PedidosAbertos() {
     [sortState],
   )
   const { toast } = useToast()
-
-  useEffect(() => {
-    try {
-      sessionStorage.setItem('pedidos_abertos_view_mode', viewMode)
-    } catch {
-      // ignora
-    }
-  }, [viewMode])
-
-  useEffect(() => {
-    try {
-      sessionStorage.setItem('pedidos_abertos_status_linha', statusLinhaFilter)
-    } catch {
-      // ignora
-    }
-  }, [statusLinhaFilter])
 
   const [filters, setFilters] = useState<PedidosAbertosFilters>(() => {
     // Grupo do Item tem persistência própria em sessionStorage
@@ -1304,6 +1264,20 @@ export default function PedidosAbertos() {
     sort.field,
     sort.dir,
   ])
+
+  // Estado inicial da hierarquia: primeiro cliente expandido 1 nível (categorias
+  // de status recolhidas), demais clientes recolhidos — reaplicado a cada nova
+  // carga de dados, sem exigir clique do usuário.
+  const autoEstadoHierarquiaRef = useRef('')
+  useEffect(() => {
+    if (viewMode !== 'cliente') return
+    const firstKey = clientGroups[0]?.key ?? ''
+    const assinatura = firstKey + ':' + clientGroups.length
+    if (autoEstadoHierarquiaRef.current === assinatura) return
+    autoEstadoHierarquiaRef.current = assinatura
+    setExpandedClients(firstKey ? new Set([firstKey]) : new Set())
+    setExpandedStatusLinha(new Set())
+  }, [viewMode, clientGroups])
 
   // Agrupamento por Canal: soma de TODOS os campos de valor, qtd aberta, qtd solicitada,
   // nº pedidos distintos, nº itens e nº clientes distintos
