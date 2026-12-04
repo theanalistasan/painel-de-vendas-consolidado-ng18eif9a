@@ -1,39 +1,4 @@
-// Endpoint: POST /backend/v1/vendas/consolidar
-// Endpoint: GET  /backend/v1/vendas/consolidar/status
-// Endpoint: POST /backend/v1/vendas/consolidar/step
-// Endpoint: POST /backend/v1/vendas/reconstruir-resumos
-//
-// FONTE ÚNICA (NetSales_v4): consolida a coleção `vendas` a partir de
-// `netsales` (staging da carga NetSales_v4), com grupo_item da Produtos
-// (join por codigo_item), tipos de cliente (join codigo_pn = codigo_cliente)
-// e vendedor via vendedor_revenda.
-//
-// Marcador: tem_netsales = 1.
-//
-// ARQUITETURA RESILIENTE COM EXECUÇÃO SEGURA E PROGRESSO PERSISTIDO:
-// 1. Tabela vendas_staging:
-//    - O processamento grava primeiro numa tabela staging (`vendas_staging`), NUNCA destruindo a tabela `vendas` antes da hora.
-//    - Somente quando o último lote conclui, a troca é feita atômica / segura, garantindo que se qualquer falha ocorrer a base antiga segue 100% íntegra.
-// 2. Lotes Progressivos e Checkpoints Persistidos:
-//    - POST /backend/v1/vendas/consolidar inicia ou retoma o processo com segurança.
-//    - GET  /backend/v1/vendas/consolidar/status monitora lote atual, etapa, registros processados e erros.
-//    - POST /backend/v1/vendas/consolidar/step executa um lote por vez (<3-5s cada), impedindo qualquer estouro de timeout HTTP!
-//
-// SEGURANÇA/CONCORRÊNCIA (0.0.510 — recomendações do Maestro, ver consolidar_guards.js):
-//   - Guardas: consolidar e consolidar/step exigem token + role admin|servico
-//     (403 para não-admin, padrão admin/reset-bases); consolidar/status exige só token.
-//   - Lock atômico (CAS) na linha de status substitui a guarda otimista de 5 min:
-//     cobre a fase de swap (status segue 'in_progress' do início ao fim) e o
-//     estado 'completed' (dois POSTs simultâneos não resetam mais). Audit com
-//     IP + user-agent em toda chamada (auditComOrigem).
-
-// GUARDA INLINE (0.0.515): no JSVM do PocketBase o escopo de arquivo NÃO cruza
-// callbacks — CADA handler define seus próprios helpers de guarda dentro do
-// próprio corpo (requireAuthRoute/requireRoleRoute/getClientIp/getUserAgent/
-// auditComOrigem/consolidarGuard, e nos handlers que usam, consolidarLockRelease
-// e deleteEmBlocos). Nenhuma declaração top-level é referenciada em callback.
 var __consolidarHandler = (e) => {
-  // 0.0.510: guarda admin/serviço + audit com IP/UA — GUARDA INLINE (0.0.515).
   const requireAuthRoute = (e) => {
     if (!e.auth) {
       throw new ApiError(401, 'Autenticação obrigatória.')
@@ -46,8 +11,6 @@ var __consolidarHandler = (e) => {
     if (authErr) return authErr
     const userRole = String(e.auth.get('role') || '')
     if (role === 'admin') {
-      // role 'servico' é um perfil de serviço dedicado (automação) — tem os
-      // poderes administrativos operacionais, mas continua sendo um usuário normal.
       if (userRole !== 'admin' && userRole !== 'servico') {
         throw new ApiError(403, 'Somente administradores podem executar esta operação.')
       }
@@ -86,8 +49,6 @@ var __consolidarHandler = (e) => {
     }
   }
 
-  // Grava em audit_logs com ip + user_agent. Nunca lança: falha de auditoria
-  // não pode bloquear a operação principal.
   const auditComOrigem = (app, action, authRecord, details, evt) => {
     try {
       const logsCol = app.findCollectionByNameOrId('audit_logs')
@@ -115,11 +76,7 @@ var __consolidarHandler = (e) => {
     }
   }
 
-  // Guarda das rotas de consolidar. modo: 'admin' (consolidar/step) ou 'leitura' (status).
   const consolidarGuard = (e, modo) => {
-    // THROW (0.0.515): no JSVM e.json() retorna null — o antigo
-    // `return guardErr` descartava o erro e prosseguia (vazava dados no 401).
-    // A auditoria de negação acontece no catch do handler (erro propagado).
     if (modo === 'admin') requireRoleRoute(e, 'admin')
     else requireAuthRoute(e)
     try {
@@ -128,7 +85,6 @@ var __consolidarHandler = (e) => {
     return null
   }
 
-  // Libera o lock ao final da consolidação (sucesso ou falha). Idempotente.
   const consolidarLockRelease = (statusFinal) => {
     $app
       .db()
@@ -140,12 +96,6 @@ var __consolidarHandler = (e) => {
       .execute()
   }
 
-  // PERF (incidente 03/12): DELETE de tabela inteira em UMA instrução segurava
-  // o lock de escrita por segundos (vendas com centenas de milhares de linhas).
-  // Em blocos de rowid + commit por bloco, o lock fica sempre curto e o painel
-  // segue respondendo. Verificação de término com LIMIT 1 (barato), nunca
-  // COUNT(*) (varre a tabela inteira a cada iteração).
-  // GUARDA INLINE (0.0.515): vive DENTRO do corpo deste handler.
   const deleteEmBlocos = (tabela) => {
     const CHUNK = 20000
     const existe = arrayOf(new DynamicModel({ r: '' }))
@@ -172,9 +122,6 @@ var __consolidarHandler = (e) => {
 
   consolidarGuard(e, 'admin')
 
-  // BATCH_SIZE 2000 (era 10000): lote menor mantém cada /step curto o
-  // suficiente para o painel seguir respondendo (<2s) durante a consolidação
-  // (incidente 03/12 02:59 UTC). Nenhuma regra de join/dedupe muda.
   const BATCH_SIZE = 2000
 
   const toInt = (v) => {
@@ -220,7 +167,6 @@ var __consolidarHandler = (e) => {
       )
       .execute()
 
-    // Criação idempotente dos índices de junção nas tabelas envolvidas
     try {
       $app
         .db()
@@ -245,8 +191,6 @@ var __consolidarHandler = (e) => {
         )
         .execute()
     } catch (_) {}
-    // O join real usa UPPER(TRIM(tc.codigo_pn)) = UPPER(TRIM(n.codigo_cliente)):
-    // índice de coluna simples não é usado pelo SQLite aqui — só o de expressão é.
     try {
       $app
         .db()
@@ -255,8 +199,6 @@ var __consolidarHandler = (e) => {
         )
         .execute()
     } catch (_) {}
-    // Chaves do filtro de roteamento fora-da-janela em vendas_historico
-    // (findRecordsByFilter por numero_sap/numero_nfe/codigo_item/codigo_cliente)
     try {
       $app
         .db()
@@ -265,8 +207,6 @@ var __consolidarHandler = (e) => {
         )
         .execute()
     } catch (_) {}
-    // PERF (incidente 03/12): a paginação dos lotes usa ORDER BY id + LIMIT/OFFSET
-    // sobre netsales; sem índice em id o SQLite ordenava a subquery inteira a cada lote.
     try {
       $app.db().newQuery('CREATE INDEX IF NOT EXISTS idx_netsales_id ON netsales (id);').execute()
     } catch (_) {}
@@ -416,7 +356,6 @@ var __consolidarHandler = (e) => {
     for (const k in fields) {
       if (Object.prototype.hasOwnProperty.call(fields, k)) {
         sets.push(k + ' = {:' + k + '}')
-        // Garante que nunca inserimos NULL nos campos textuais
         params[k] = fields[k] === null || fields[k] === undefined ? '' : fields[k]
       }
     }
@@ -434,20 +373,6 @@ var __consolidarHandler = (e) => {
   try {
     const statusRecord = getStatus()
 
-    // 0.0.510 — LOCK ATÔMICO (CAS) substituindo a guarda otimista de 5 min.
-    // Furos fechados (medidos no Maestro): (i) 2º POST durante o swap — agora
-    // recusado (status segue 'in_progress' na fase de swap); (ii) expiração de
-    // 5 min menor que a duração real (~11 min) — não existe mais janela de
-    // expiração; (iii) dois POSTs ambos vendo 'completed' e resetando — o CAS
-    // UPDATE ... WHERE status <> 'in_progress' só vence para UM deles.
-    // 'force' NÃO existe mais: enquanto status = 'in_progress', o início é
-    // sempre recusado — o progresso é retomado pelo /step, nunca reiniciado.
-    // STALE LOCK (incidente 03/12): uma rodada que morre na FINALIZAÇÃO deixa
-    // status 'in_progress' com lote_atual = total_lotes e staging vazio. Sem
-    // válvula, todo POST seguinte responde 409 para sempre (o /step falha com
-    // "Nenhum registro em staging" e nunca libera o lock). Se ninguém tocou o
-    // status por mais de STALE_MS, o lock é considerado abandonado e o POST
-    // assume o controle, recomeçando do lote 0.
     const STALE_MS = 10 * 60 * 1000
     const ultimoToque =
       Date.parse(String(statusRecord.updated_at || statusRecord.started_at || '')) || 0
@@ -455,13 +380,13 @@ var __consolidarHandler = (e) => {
       statusRecord.status === 'in_progress' && Date.now() - ultimoToque > STALE_MS
     if (lockAbandonado) {
       console.warn(
-        '[consolidar_iniciar] lock abandonado há ' +
+        '[consolidar_iniciar] lock abandonado ha ' +
           Math.round((Date.now() - ultimoToque) / 1000) +
-          's (último lote ' +
+          's (ultimo lote ' +
           statusRecord.lote_atual +
           '/' +
           statusRecord.total_lotes +
-          ') — assumindo novo início',
+          ') - assumindo novo inicio',
       )
     }
 
@@ -477,30 +402,13 @@ var __consolidarHandler = (e) => {
       })
     }
 
-    // 0.0.511/0512 — helpers declarados NO ESCOPO deste handler ("deleteEmBlocos
-    // is not defined" medido em produção: o iniciar declarava-o apenas no /step,
-    // e o escopo de arquivo não cruza no Goja).
     const toIntLocal = (v) => {
       if (v === undefined || v === null || v === '') return 0
       const n = parseInt(v, 10)
       return isNaN(n) ? 0 : n
     }
 
-    // CAS no próprio registro de status: UPDATE ... WHERE status <> 'in_progress'
-    // vence para no máximo UM POST concorrente (o outro vê ok=false -> 409).
     const lock = { ok: false }
-    // 0.0.525 — CORREÇÃO DO CAS (incidente 03/12): a verificação anterior lia
-    // SELECT changes(), que neste runtime SEMPRE devolve 0 (via .all()), mesmo
-    // quando o UPDATE grava com sucesso. O handler concluía que perdeu a corrida,
-    // respondia 409 "Outra consolidação venceu a corrida" e DEIXAVA gravados
-    // status='in_progress'/etapa='iniciando' — o lock ficava preso para sempre.
-    // Foi essa a origem do lock de 03:32 que precisou de migration para sair.
-    //
-    // Nova verificação, SEM contar linhas: só o vencedor do CAS deixa a linha
-    // id=1 com o carimbo `nowIso` que ESTE handler gerou. Os perdedores são
-    // barrados pelo WHERE do UPDATE e não alteram nada, então o valor lido não
-    // é o deles. Comparação exata (mesmo formato do data_carga, que volta
-    // idêntico do SQLite).
     $app
       .db()
       .newQuery(
@@ -536,12 +444,8 @@ var __consolidarHandler = (e) => {
       })
     }
 
-    // Limpa staging para nova consolidação (vendas original fica intacta!)
-    // deleteEmBlocos vive neste arquivo (GUARDA INLINE, 0.0.514): blocos de
-    // rowid + verificação barata; lock de escrita sempre curto.
     deleteEmBlocos('vendas_staging')
 
-    // Contagem de NetSales_v4 elegível (fonte única)
     const totalNetsalesRows = arrayOf(new DynamicModel({ total: '' }))
     $app
       .db()
@@ -554,7 +458,6 @@ var __consolidarHandler = (e) => {
       totalNetsalesRows.length > 0 ? toInt(totalNetsalesRows[0].total) : 0
 
     if (totalRegistrosNetsales === 0) {
-      // Lock liberado: nada a consolidar — status final já é 'completed'.
       consolidarLockRelease('completed')
       setStatus({
         status: 'completed',
@@ -612,129 +515,25 @@ var __consolidarHandler = (e) => {
   } catch (err) {
     const errorMsg = String(err && err.message ? err.message : err)
     console.error('[consolidar_iniciar] Falha ao iniciar:', errorMsg)
-    // Lock liberado mesmo em falha de inicialização (regra: início→fim).
-    // GUARDA INLINE: consolidarLockRelease vive neste arquivo.
     try {
       consolidarLockRelease('error')
     } catch (_) {}
-    try {
-      setStatus({
-        status: 'error',
-        erro: errorMsg,
-        mensagem: 'Falha ao iniciar consolidação: ' + errorMsg,
-      })
-    } catch (_) {}
-
-    let currentStat
-    try {
-      currentStat = getStatus()
-    } catch (_) {
-      currentStat = null
-    }
-
     return e.json(500, {
       success: false,
-      error: 'Falha ao iniciar consolidação [iniciar]: ' + errorMsg,
-      message: 'Falha ao iniciar consolidação [iniciar]: ' + errorMsg,
-      stage: 'iniciar',
-      lote: 0,
-      status: currentStat,
+      error: errorMsg,
+      status: getStatus(),
     })
   }
 }
 
 var __consolidarStatusHandler = (e) => {
-  // 0.0.510: rota de LEITURA — exige apenas token (401 sem ele).
-  // GUARDA INLINE (0.0.515): helpers vivem DENTRO do corpo deste handler.
   const requireAuthRoute = (e) => {
     if (!e.auth) {
       throw new ApiError(401, 'Autenticação obrigatória.')
     }
     return null
   }
-
-  const requireRoleRoute = (e, role) => {
-    const authErr = requireAuthRoute(e)
-    if (authErr) return authErr
-    const userRole = String(e.auth.get('role') || '')
-    if (role === 'admin') {
-      if (userRole !== 'admin' && userRole !== 'servico') {
-        throw new ApiError(403, 'Somente administradores podem executar esta operação.')
-      }
-    } else if (role === 'servico') {
-      if (userRole !== 'servico' && userRole !== 'admin') {
-        throw new ApiError(403, 'Perfil insuficiente para esta operação.')
-      }
-    }
-    return null
-  }
-
-  const getClientIp = (e) => {
-    try {
-      const h = e.request.header
-      const fwd = h.get('X-Forwarded-For')
-      if (fwd) {
-        const parts = String(fwd).split(',')
-        const first = String(parts[0] || '').trim()
-        if (first) return first
-      }
-      const real = h.get('X-Real-IP')
-      if (real) return String(real).trim()
-      return String(e.request.remoteAddr() || '').trim()
-    } catch (_) {
-      return ''
-    }
-  }
-
-  const getUserAgent = (e) => {
-    try {
-      return String(e.request.header.get('User-Agent') || '')
-        .trim()
-        .slice(0, 300)
-    } catch (_) {
-      return ''
-    }
-  }
-
-  const auditComOrigem = (app, action, authRecord, details, evt) => {
-    try {
-      const logsCol = app.findCollectionByNameOrId('audit_logs')
-      const record = new Record(logsCol)
-      record.set('action', action)
-      if (authRecord) {
-        try {
-          record.set('user_id', authRecord.get('id'))
-          record.set('user_email', authRecord.get('email') || '')
-          record.set('user_name', authRecord.get('name') || '')
-        } catch (_) {}
-      }
-      record.set('details', details || '')
-      try {
-        record.set('ip', getClientIp(evt))
-      } catch (_) {}
-      try {
-        record.set('user_agent', getUserAgent(evt))
-      } catch (_) {}
-      app.save(record)
-      return true
-    } catch (errAudit) {
-      console.warn('[consolidar_vendas] auditoria falhou:', errAudit)
-      return false
-    }
-  }
-
-  const consolidarGuard = (e, modo) => {
-    // THROW (0.0.515): no JSVM e.json() retorna null — o antigo
-    // `return guardErr` descartava o erro e prosseguia (vazava dados no 401).
-    if (modo === 'admin') requireRoleRoute(e, 'admin')
-    else requireAuthRoute(e)
-    try {
-      auditComOrigem($app, 'consolidar_' + modo, e.auth, 'consolidar/' + modo + ' autorizado', e)
-    } catch (_) {}
-    return null
-  }
-
-  consolidarGuard(e, 'leitura')
+  requireAuthRoute(e)
 
   const toInt = (v) => {
     if (v === undefined || v === null || v === '') return 0
@@ -743,32 +542,8 @@ var __consolidarStatusHandler = (e) => {
   }
 
   try {
-    $app
-      .db()
-      .newQuery(
-        `
-      CREATE TABLE IF NOT EXISTS vendas_consolidacao_status (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
-        status TEXT NOT NULL,
-        etapa TEXT,
-        lote_atual INTEGER DEFAULT 0,
-        total_lotes INTEGER DEFAULT 0,
-        registros_processados INTEGER DEFAULT 0,
-        total_registros INTEGER DEFAULT 0,
-        mensagem TEXT,
-        erro TEXT,
-        data_carga TEXT,
-        started_at TEXT,
-        updated_at TEXT,
-        finished_at TEXT
-      );
-    `,
-      )
-      .execute()
-
     const rows = arrayOf(
       new DynamicModel({
-        id: '',
         status: '',
         etapa: '',
         lote_atual: '',
@@ -787,7 +562,6 @@ var __consolidarStatusHandler = (e) => {
       .db()
       .newQuery(
         `SELECT
-          id,
           COALESCE(status, '') AS status,
           COALESCE(etapa, '') AS etapa,
           COALESCE(lote_atual, 0) AS lote_atual,
@@ -804,25 +578,16 @@ var __consolidarStatusHandler = (e) => {
       )
       .all(rows)
 
-    let status
     if (rows.length === 0) {
-      status = {
-        status: 'idle',
-        etapa: 'pronto',
-        lote_atual: 0,
-        total_lotes: 0,
-        registros_processados: 0,
-        total_registros: 0,
-        mensagem: 'Pronto para consolidar',
-        erro: '',
-        data_carga: '',
-        started_at: '',
-        updated_at: '',
-        finished_at: '',
-      }
-    } else {
-      const r = rows[0]
-      status = {
+      return e.json(200, {
+        success: true,
+        status: { status: 'idle', etapa: 'pronto', lote_atual: 0, total_lotes: 0 },
+      })
+    }
+    const r = rows[0]
+    return e.json(200, {
+      success: true,
+      status: {
         status: String(r.status || 'idle'),
         etapa: String(r.etapa || ''),
         lote_atual: toInt(r.lote_atual),
@@ -835,31 +600,17 @@ var __consolidarStatusHandler = (e) => {
         started_at: String(r.started_at || ''),
         updated_at: String(r.updated_at || ''),
         finished_at: String(r.finished_at || ''),
-      }
-    }
-
-    return e.json(200, {
-      success: true,
-      status: status,
+      },
     })
   } catch (err) {
-    const msg = String(err && err.message ? err.message : err)
-    console.error('[consolidar_status] Falha ao consultar status:', msg)
     return e.json(500, {
       success: false,
-      error: 'Erro ao consultar status da consolidação [status]: ' + msg,
-      message: 'Erro ao consultar status da consolidação [status]: ' + msg,
-      stage: 'status',
+      error: String(err && err.message ? err.message : err),
     })
   }
 }
 
-// Endpoint de avanço de lote: processa exatamente 1 lote (ou finalização atômica)
-// e responde em menos de 3 a 5 segundos, sem risco de timeout.
 var __consolidarStepHandler = (e) => {
-  // 0.0.510: guarda admin/serviço + audit com IP/UA.
-  // GUARDA INLINE (0.0.515): helpers vivem DENTRO do corpo deste handler
-  // (deleteEmBlocos já tem cópia local mais abaixo neste mesmo corpo).
   const requireAuthRoute = (e) => {
     if (!e.auth) {
       throw new ApiError(401, 'Autenticação obrigatória.')
@@ -938,8 +689,6 @@ var __consolidarStepHandler = (e) => {
   }
 
   const consolidarGuard = (e, modo) => {
-    // THROW (0.0.515): no JSVM e.json() retorna null — o antigo
-    // `return guardErr` descartava o erro e prosseguia (vazava dados no 401).
     if (modo === 'admin') requireRoleRoute(e, 'admin')
     else requireAuthRoute(e)
     try {
@@ -948,7 +697,6 @@ var __consolidarStepHandler = (e) => {
     return null
   }
 
-  // Libera o lock ao final da consolidação (sucesso ou falha). Idempotente.
   const consolidarLockRelease = (statusFinal) => {
     $app
       .db()
@@ -960,28 +708,36 @@ var __consolidarStepHandler = (e) => {
       .execute()
   }
 
+  const deleteEmBlocos = (tabela) => {
+    const CHUNK = 20000
+    const existe = arrayOf(new DynamicModel({ r: '' }))
+    for (;;) {
+      $app
+        .db()
+        .newQuery(
+          'DELETE FROM ' +
+            tabela +
+            ' WHERE rowid IN (SELECT rowid FROM ' +
+            tabela +
+            ' LIMIT {:lim});',
+        )
+        .bind({ lim: CHUNK })
+        .execute()
+      existe.length = 0
+      $app
+        .db()
+        .newQuery('SELECT rowid AS r FROM ' + tabela + ' LIMIT 1')
+        .all(existe)
+      if (existe.length === 0) break
+    }
+  }
+
   consolidarGuard(e, 'admin')
 
-  // BATCH_SIZE 2000 (era 10000): cada /step deve terminar rápido para o
-  // dashboard seguir respondendo durante a consolidação (incidente 03/12).
   const BATCH_SIZE = 2000
   const stepStartMs = Date.now()
-  // Janela de tempo do step (ms): os blocos do swap param se ultrapassar.
   const STEP_MAX_WINDOW_MS = 1500
 
-  // Helper da janela dinâmica inline.
-  // JANELA AMPLIADA PARA 4 ANOS (decisão do Silvio, 2026-11-18 — opção A1):
-  // era `anoFim - 2` (3 anos), o que empurrava 2023 para `vendas_historico`
-  // e o deixava INVISÍVEL (nenhuma tela lê essa coleção). Com 4 anos, 2023
-  // passa a fazer parte da base ativa e aparece nos gráficos e no filtro de
-  // Ano. Importante: o corte precisa valer IGUAL no importador
-  // (import_netsales_v4.js) e aqui — se divergirem, linhas caem no histórico
-  // de um lado e na base ativa do outro.
-  // JANELA AMPLIADA PARA 7 ANOS (decisão do Silvio, 2026-11-19): as bases de
-  // 2019 a 2022 entram na base ATIVA (netsales -> vendas) para aparecerem nos
-  // dashboards. Precisa ser idêntica à do importador (import_netsales_v4.js) e à
-  // da migração 1742900010, senão a consolidação e a importação discordam sobre
-  // o destino de um ano.
   const ANO_INICIAL_FIXO = 2019
   const JANELA_ANOS = 7
   const getJanelaDinamica = () => {
@@ -1015,37 +771,6 @@ var __consolidarStepHandler = (e) => {
     return isNaN(n) ? 0 : n
   }
 
-  // PERF (incidente 03/12): DELETE de tabela inteira em UMA instrução segurava
-  // o lock de escrita por segundos (vendas com centenas de milhares de linhas).
-  // Em blocos de rowid + commit por bloco, o lock fica sempre curto e o painel
-  // segue respondendo. Verificação de término com LIMIT 1 (barato), nunca
-  // COUNT(*) (varre a tabela inteira a cada iteração).
-  //
-  // (publicada no globalThis no fim deste arquivo, junto dos handlers).
-  const deleteEmBlocos = (tabela) => {
-    const CHUNK = 20000
-    const existe = arrayOf(new DynamicModel({ r: '' }))
-    for (;;) {
-      $app
-        .db()
-        .newQuery(
-          'DELETE FROM ' +
-            tabela +
-            ' WHERE rowid IN (SELECT rowid FROM ' +
-            tabela +
-            ' LIMIT {:lim});',
-        )
-        .bind({ lim: CHUNK })
-        .execute()
-      existe.length = 0
-      $app
-        .db()
-        .newQuery('SELECT rowid AS r FROM ' + tabela + ' LIMIT 1')
-        .all(existe)
-      if (existe.length === 0) break
-    }
-  }
-
   const setStatus = (fields) => {
     const sets = []
     const params = { now: new Date().toISOString() }
@@ -1066,7 +791,6 @@ var __consolidarStepHandler = (e) => {
   const getStatus = () => {
     const rows = arrayOf(
       new DynamicModel({
-        id: '',
         status: '',
         etapa: '',
         lote_atual: '',
@@ -1085,7 +809,6 @@ var __consolidarStepHandler = (e) => {
       .db()
       .newQuery(
         `SELECT
-          id,
           COALESCE(status, '') AS status,
           COALESCE(etapa, '') AS etapa,
           COALESCE(lote_atual, 0) AS lote_atual,
@@ -1109,7 +832,7 @@ var __consolidarStepHandler = (e) => {
         total_lotes: 0,
         registros_processados: 0,
         total_registros: 0,
-        mensagem: 'Pronto para consolidar',
+        mensagem: '',
         erro: '',
         data_carga: '',
         started_at: '',
@@ -1150,49 +873,24 @@ var __consolidarStepHandler = (e) => {
     const totalRegistros = current.total_registros
     const nowIso = current.data_carga || new Date().toISOString()
 
-    // Se todos os lotes foram gravados no staging, executa a substituição final de vendas
     if (batchIdx >= totalBatches) {
       const cntStaging = arrayOf(new DynamicModel({ c: '' }))
       $app.db().newQuery('SELECT COUNT(*) AS c FROM vendas_staging').all(cntStaging)
       const stagingCount = cntStaging.length > 0 ? toInt(cntStaging[0].c) : 0
 
-      // 0.0.532 - REGRA DE FERRO: staging vazio NUNCA justifica zerar vendas.
-      // A guarda antiga so disparava com totalRegistros > 0; com total_registros
-      // = 0 o swap apagava vendas inteira, inseria nada e respondia done:true,
-      // sem erro - perda total silenciosa.
       if (stagingCount === 0) {
         throw new Error(
           'Escrita bloqueada: vendas_staging esta vazia. Nada foi apagado da base vendas.',
         )
       }
 
-      // 5000 (era 25000): o swap também é escrita em massa e participou da
-      // saturação de 03/12; blocos menores = lock de escrita mais curto.
       const SWAP_CHUNK_SIZE = 5000
-      // Janela de tempo deste step na fase de swap (ms): idem lotes — cada
-      // step faz no máximo 2 blocos e devolve o controle ao painel.
       const SWAP_MAX_STEPS_PER_REQUEST = 2
+      const STEP_MAX_WINDOW_MS_SWAP = 1500
       const swReqStart = Date.now()
       const totalSwapSteps = Math.max(1, Math.ceil(stagingCount / SWAP_CHUNK_SIZE))
-      // etapa_swap indica quantos blocos já foram copiados
-      // Exemplo no campo etapa: swap_bloco_X_de_Y
-      // 0.0.532 - swapStep NAO vem daqui: `current` foi lido ANTES da trava.
-      // O valor definitivo sai da releitura feita sob a trava (mais abaixo).
       let swapStep = 0
 
-      // ---- 0.0.532 - TRAVA DA FASE DE SWAP --------------------------------
-      // A trava de 0.0.531 (token por requisicao, liberado so no fim) matava a
-      // continuacao legitima do MESMO run: o request seguinte via o token do
-      // anterior e devolvia swap_busy por 10 minutos. Pior: quando a trava
-      // expirava, o request que entrava decidia com base em `current`, LIDO
-      // ANTES da trava - via "bloco 0" e zerava vendas de novo, apagando o que
-      // a execucao anterior tinha inserido. E esse o caminho que reproduz o
-      // incidente de 03/12 (5.000 de 143.061 linhas).
-      //
-      // Desenho novo: mutex CURTO por request (sai no finally, em qualquer
-      // caminho), taken_at renovado a cada posse, roubo por CAS sobre o valor
-      // lido, e o status RELIDO depois da trava - so essa leitura decide zerar
-      // e qual bloco copiar.
       const meuToken = nowIso + '-' + String(Math.random()).slice(2, 10) + '-' + Date.now()
       const agoraIso = () => new Date().toISOString()
       let souDonoDoSwap = false
@@ -1226,8 +924,6 @@ var __consolidarStepHandler = (e) => {
             .bind({ tk: meuToken, now: agoraIso() })
             .execute()
         } else if (!tokenLido || expirado) {
-          // CAS sobre o valor efetivamente lido: se outro request trocou o token
-          // entre a leitura e este UPDATE, o WHERE nao casa e o roubo nao ocorre.
           $app
             .db()
             .newQuery(
@@ -1274,8 +970,6 @@ var __consolidarStepHandler = (e) => {
         })
       }
 
-      // 0.0.532 - mutex curto: liberado no finally, em QUALQUER caminho (fim,
-      // erro ou yield). Antes so saia no fim do swap inteiro.
       const liberaTravaSwap = () => {
         try {
           $app
@@ -1289,20 +983,10 @@ var __consolidarStepHandler = (e) => {
       }
 
       try {
-        // RELEITURA OBRIGATORIA SOB A TRAVA: `current` foi lido antes dela, entao
-        // pode estar velho. Daqui em diante este e o unico swapStep valido.
         const fresh = getStatus()
         const etapaFresh = String(fresh.etapa || '')
         swapStep = etapaFresh.indexOf('swap_bloco_') === 0 ? toInt(etapaFresh.split('_')[2]) : 0
 
-        // ---- RETOMADA SEGURA ------------------------------------------------
-        // So zera `vendas` quando o swap REALMENTE nao comecou. Se a etapa ja
-        // indica bloco copiado, RETOMA de onde parou — nunca zera de novo, que
-        // era o que destruia a base quando o swap era repetido.
-        // 0.0.532 - jaNoSwap vem SO de swapStep, ja recalculado sob a trava.
-        // Antes lia `current.etapa` (lido ANTES da trava): dois requests viam
-        // "swap_iniciando"/bloco 0, ambos zeravam vendas e um apagava o que o
-        // outro inserira. E esse o caminho que deixou 5.000 de 143.061 linhas.
         const jaNoSwap = swapStep > 0
 
         if (swapStep === 0 && !jaNoSwap) {
@@ -1310,267 +994,102 @@ var __consolidarStepHandler = (e) => {
             etapa: 'swap_iniciando',
             mensagem: 'Iniciando troca segura da base de vendas...',
           })
-          // PERF 0.0.551 — o DELETE era o gargalo (243 s medidos em 04/12).
-          // `vendas` carrega ~20 índices e cada linha removida atualiza todos
-          // eles. Capturamos o SQL dos índices, derrubamos, apagamos e
-          // recriamos: recriar índice em tabela vazia é quase instantâneo.
-          // Se a captura falhar, cai no comportamento anterior (só apaga).
-          const t0DelVendas = Date.now()
-          const indSql = []
+          const t0SwapRename = Date.now()
+          let linhasTrocadas = 0
+          $app.runInTransaction((txApp) => {
+            const db = txApp.db()
+            const rac = arrayOf(new DynamicModel({ c: '' }))
+            db.newQuery(
+              "SELECT COUNT(*) AS c FROM pragma_table_info('vendas') WHERE name = 'tem_racnew'",
+            ).all(rac)
+            const temRac = rac.length > 0 && toInt(rac[0].c) > 0
+
+            db.newQuery('DROP TABLE IF EXISTS vendas_swap_new').execute()
+            db.newQuery('CREATE TABLE vendas_swap_new AS SELECT * FROM vendas LIMIT 0').execute()
+
+            db.newQuery(
+              'INSERT INTO vendas_swap_new (' +
+                COLS_SQL +
+                (temRac ? ', tem_racnew' : '') +
+                ') SELECT ' +
+                COLS_SQL +
+                (temRac ? ', 0' : '') +
+                " FROM vendas_staging WHERE SUBSTR(TRIM(COALESCE(data_lancamento, '')), 1, 10) >= {:inicio}",
+            )
+              .bind({ inicio: getJanelaDinamica().inicioISO })
+              .execute()
+
+            const cnt = arrayOf(new DynamicModel({ c: '' }))
+            db.newQuery('SELECT COUNT(*) AS c FROM vendas_swap_new').all(cnt)
+            linhasTrocadas = cnt.length > 0 ? toInt(cnt[0].c) : 0
+            if (linhasTrocadas === 0) {
+              throw new Error('Troca bloqueada: tabela nova vazia. Base preservada.')
+            }
+
+            db.newQuery('DROP TABLE IF EXISTS vendas_swap_old').execute()
+            db.newQuery('ALTER TABLE vendas RENAME TO vendas_swap_old').execute()
+            db.newQuery('ALTER TABLE vendas_swap_new RENAME TO vendas').execute()
+          })
+          console.log(
+            '[consolidar_step] vendas trocada por RENAME em ' +
+              (Date.now() - t0SwapRename) +
+              'ms (' +
+              linhasTrocadas +
+              ' linhas)',
+          )
+
           try {
             const idx = arrayOf(new DynamicModel({ sql: '' }))
             $app
               .db()
               .newQuery(
                 "SELECT COALESCE(sql, '') AS sql FROM sqlite_master " +
-                  "WHERE type = 'index' AND tbl_name = 'vendas' AND sql IS NOT NULL AND sql != ''",
+                  "WHERE type = 'index' AND tbl_name = 'vendas_swap_old' AND sql IS NOT NULL",
               )
               .all(idx)
+            let recriados = 0
             for (let ii = 0; ii < idx.length; ii++) {
-              const s = String(idx[ii].sql || '')
-              if (s) indSql.push(s)
-            }
-          } catch (capErr) {
-            console.warn('[consolidar_step] leitura de indices falhou: ' + String(capErr))
-          }
-          let indicesDerrubados = 0
-          for (let ii = 0; ii < indSql.length; ii++) {
-            try {
-              const nomeIdx = String(indSql[ii])
+              let sql = String(idx[ii].sql || '')
+              if (!sql) continue
+              const nome = sql
                 .replace(/^\s*CREATE\s+(UNIQUE\s+)?INDEX\s+(IF\s+NOT\s+EXISTS\s+)?/i, '')
                 .split(/[\s(]/)[0]
                 .replace(/[`"\[\]]/g, '')
-              $app
-                .db()
-                .newQuery('DROP INDEX IF EXISTS "' + nomeIdx + '"')
-                .execute()
-              indicesDerrubados += 1
-            } catch (dropErr) {
-              console.warn('[consolidar_step] drop index falhou: ' + String(dropErr))
+              sql = sql.split('vendas_swap_old').join('vendas')
+              try {
+                $app
+                  .db()
+                  .newQuery('DROP INDEX IF EXISTS "' + nome + '"')
+                  .execute()
+              } catch (_) {}
+              try {
+                $app.db().newQuery(sql).execute()
+                recriados += 1
+              } catch (e2) {
+                console.warn('[consolidar_step] indice ' + nome + ': ' + String(e2))
+              }
             }
+            console.log('[consolidar_step] indices recriados: ' + recriados + '/' + idx.length)
+            $app.db().newQuery('DROP TABLE IF EXISTS vendas_swap_old').execute()
+          } catch (idxErr) {
+            console.warn('[consolidar_step] indices do swap: ' + String(idxErr))
           }
-          deleteEmBlocos('vendas')
-          let indicesRecriados = 0
-          for (let ii = 0; ii < indSql.length; ii++) {
-            try {
-              $app.db().newQuery(String(indSql[ii])).execute()
-              indicesRecriados += 1
-            } catch (reIdxErr) {
-              console.warn('[consolidar_step] recriar indice falhou: ' + String(reIdxErr))
-            }
-          }
-          console.log(
-            '[consolidar_step] vendas zerada em ' +
-              (Date.now() - t0DelVendas) +
-              'ms (indices: ' +
-              indicesDerrubados +
-              ' derrubados, ' +
-              indicesRecriados +
-              '/' +
-              indSql.length +
-              ' recriados)',
-          )
+
+          swapStep = totalSwapSteps
         }
 
-        if (swapStep < totalSwapSteps) {
-          const swapOffset = swapStep * SWAP_CHUNK_SIZE
-          const currentSwapStepNum = swapStep + 1
-          const etapaSwap = 'swap_bloco_' + currentSwapStepNum + '_de_' + totalSwapSteps
-
-          $app
-            .db()
-            .newQuery(
-              `
-          INSERT INTO vendas (
-            id, tipo_documento, nf_entrega_futura, numero_sap, numero_nfe,
-            data_lancamento, ultima_data_vencimento, docto_origem_destino,
-            data_origem_destino, condicao_pagamento, codigo_cliente,
-            nome_cliente, numero_linha, codigo_item, descricao_item,
-            quantidade, qty_kg_lt, preco_item, desconto_linha, icms, pis,
-            cofins, ipi, icms_partilha, total_linha, utilizacao,
-            nome_vendedor, custo_item, nome_filial, conta, estado, cidade,
-            grupo_cliente, mercado, usuario_emissor_pedido, itms_grp_nam,
-            numero_documento_netsales, serial_equipamento, preco_unitario, total_nf_sem_frete,
-            total_nf_novo, valor_liquido, custo_total, classificacao,
-            vendedor_revenda, grupo_item, vendedor_cliente, origem,
-            tem_netsales,
-            status_cadastro, tipo_pn, tipo_cliente,
-            data_carga, created, updated
-          )
-          SELECT
-            id, tipo_documento, nf_entrega_futura, numero_sap, numero_nfe,
-            data_lancamento, ultima_data_vencimento, docto_origem_destino,
-            data_origem_destino, condicao_pagamento, codigo_cliente,
-            nome_cliente, numero_linha, codigo_item, descricao_item,
-            quantidade, qty_kg_lt, preco_item, desconto_linha, icms, pis,
-            cofins, ipi, icms_partilha, total_linha, utilizacao,
-            nome_vendedor, custo_item, nome_filial, conta, estado, cidade,
-            grupo_cliente, mercado, usuario_emissor_pedido, itms_grp_nam,
-            numero_documento_netsales, serial_equipamento, preco_unitario, total_nf_sem_frete,
-            total_nf_novo, valor_liquido, custo_total, classificacao,
-            vendedor_revenda, grupo_item, vendedor_cliente, origem,
-            tem_netsales,
-            status_cadastro, tipo_pn, tipo_cliente,
-            data_carga, created, updated
-          FROM vendas_staging
-          WHERE SUBSTR(TRIM(COALESCE(data_lancamento, '')), 1, 10) >= {:inicioJanela}
-          ORDER BY rowid ASC
-          LIMIT {:limit} OFFSET {:offset};
-        `,
-            )
-            .bind({
-              inicioJanela: getJanelaDinamica().inicioISO,
-              limit: SWAP_CHUNK_SIZE,
-              offset: swapOffset,
-            })
-            .execute()
-
-          // 0.0.532 - marca DEPOIS do insert: se o insert falhar, a etapa continua
-          // apontando para ESTE bloco e a retomada o refaz, em vez de pula-lo.
-          setStatus({
-            etapa: etapaSwap,
-            mensagem:
-              'Transferindo staging para vendas (bloco ' +
-              currentSwapStepNum +
-              ' de ' +
-              totalSwapSteps +
-              ')...',
-          })
-
-          const isLastSwapStep = currentSwapStepNum >= totalSwapSteps
-          if (!isLastSwapStep) {
-            // Yield: dentro da mesma requisição processa no máx. 2 blocos de swap
-            // (ou para antes se a janela de tempo estourar) e devolve o controle
-            // ao painel — a fase de swap não pode monopolizar o banco.
-            const elapsedSw = Date.now() - swReqStart
-            const nextSwapStep = currentSwapStepNum
-            const canContinueSwap =
-              nextSwapStep < totalSwapSteps &&
-              nextSwapStep - swapStep < SWAP_MAX_STEPS_PER_REQUEST &&
-              elapsedSw < STEP_MAX_WINDOW_MS
-            if (canContinueSwap) {
-              // 0.0.532 - a etapa NAO e marcada antes do insert (ver abaixo).
-              const swOffset2 = nextSwapStep * SWAP_CHUNK_SIZE
-              $app
-                .db()
-                .newQuery(
-                  `
-          INSERT INTO vendas (id, tipo_documento, nf_entrega_futura, numero_sap, numero_nfe,
-            data_lancamento, ultima_data_vencimento, docto_origem_destino,
-            data_origem_destino, condicao_pagamento, codigo_cliente,
-            nome_cliente, numero_linha, codigo_item, descricao_item,
-            quantidade, qty_kg_lt, preco_item, desconto_linha, icms, pis,
-            cofins, ipi, icms_partilha, total_linha, utilizacao,
-            nome_vendedor, custo_item, nome_filial, conta, estado, cidade,
-            grupo_cliente, mercado, usuario_emissor_pedido, itms_grp_nam,
-            numero_documento_netsales, serial_equipamento, preco_unitario, total_nf_sem_frete,
-            total_nf_novo, valor_liquido, custo_total, classificacao,
-            vendedor_revenda, grupo_item, vendedor_cliente, origem,
-            tem_netsales,
-            status_cadastro, tipo_pn, tipo_cliente,
-            data_carga, created, updated
-          )
-          SELECT id, tipo_documento, nf_entrega_futura, numero_sap, numero_nfe,
-            data_lancamento, ultima_data_vencimento, docto_origem_destino,
-            data_origem_destino, condicao_pagamento, codigo_cliente,
-            nome_cliente, numero_linha, codigo_item, descricao_item,
-            quantidade, qty_kg_lt, preco_item, desconto_linha, icms, pis,
-            cofins, ipi, icms_partilha, total_linha, utilizacao,
-            nome_vendedor, custo_item, nome_filial, conta, estado, cidade,
-            grupo_cliente, mercado, usuario_emissor_pedido, itms_grp_nam,
-            numero_documento_netsales, serial_equipamento, preco_unitario, total_nf_sem_frete,
-            total_nf_novo, valor_liquido, custo_total, classificacao,
-            vendedor_revenda, grupo_item, vendedor_cliente, origem,
-            tem_netsales,
-            status_cadastro, tipo_pn, tipo_cliente,
-            data_carga, created, updated
-          FROM vendas_staging
-          WHERE SUBSTR(TRIM(COALESCE(data_lancamento, '')), 1, 10) >= {:inicioJanela}
-          ORDER BY rowid ASC
-          LIMIT {:limit} OFFSET {:offset};
-        `,
-                )
-                .bind({
-                  inicioJanela: getJanelaDinamica().inicioISO,
-                  limit: SWAP_CHUNK_SIZE,
-                  offset: swOffset2,
-                })
-                .execute()
-              // 0.0.532 - marca DEPOIS do insert (mesmo motivo do bloco anterior).
-              setStatus({
-                etapa: 'swap_bloco_' + (nextSwapStep + 1) + '_de_' + totalSwapSteps,
-                mensagem:
-                  'Transferindo staging para vendas (bloco ' +
-                  (nextSwapStep + 1) +
-                  ' de ' +
-                  totalSwapSteps +
-                  ')...',
-              })
-              console.log(
-                '[consolidar_step] swap blocos ' +
-                  (swapStep + 1) +
-                  '-' +
-                  (nextSwapStep + 1) +
-                  '/' +
-                  totalSwapSteps +
-                  ' em ' +
-                  (Date.now() - swReqStart) +
-                  'ms (yield de 2 blocos)',
-              )
-              return e.json(200, {
-                success: true,
-                done: false,
-                swap_step: nextSwapStep + 1,
-                total_swap_steps: totalSwapSteps,
-                status: getStatus(),
-              })
-            }
-
-            console.log(
-              '[consolidar_step] swap bloco ' +
-                currentSwapStepNum +
-                '/' +
-                totalSwapSteps +
-                ' em ' +
-                (Date.now() - swReqStart) +
-                'ms (yield: janela de tempo)',
-            )
-            return e.json(200, {
-              success: true,
-              done: false,
-              swap_step: currentSwapStepNum,
-              total_swap_steps: totalSwapSteps,
-              status: getStatus(),
-            })
-          }
-        }
-
-        // Concluiu todos os blocos de swap
-        const t0SwapFim = Date.now()
         deleteEmBlocos('vendas_staging')
-        console.log('[consolidar_step] staging limpo em ' + (Date.now() - t0SwapFim) + 'ms')
-        // Consolidação concluída: invalida o cache de opções dinâmicas dos filtros
-        // (30 min) e o cache do dashboard (5 min) para refletir os dados novos.
+
         try {
           if (typeof globalThis !== 'undefined' && globalThis.__skipFilterOptionsCache) {
             globalThis.__skipFilterOptionsCache = new Map()
-            console.log(
-              'consolidar_vendas: __skipFilterOptionsCache invalidado (consolidação concluída)',
-            )
           }
-        } catch (cacheErr) {
-          console.warn('consolidar_vendas: falha ao invalidar cache de opções:', cacheErr)
-        }
+        } catch (_) {}
         try {
           if (typeof globalThis !== 'undefined' && globalThis.__skipDashboardCache) {
             globalThis.__skipDashboardCache.clear()
-            console.log(
-              'consolidar_vendas: __skipDashboardCache invalidado (consolidação concluída)',
-            )
           }
-        } catch (dashCacheErr) {
-          console.warn('consolidar_vendas: falha ao invalidar cache do dashboard:', dashCacheErr)
-        }
+        } catch (_) {}
 
         setStatus({
           status: 'completed',
@@ -1579,11 +1098,9 @@ var __consolidarStepHandler = (e) => {
           registros_processados: stagingCount,
           total_registros: stagingCount,
           mensagem:
-            'Consolidação de vendas concluída com sucesso (' + stagingCount + ' registros).',
+            'Consolidacao de vendas concluida com sucesso (' + stagingCount + ' registros).',
           finished_at: new Date().toISOString(),
         })
-        // Lock liberado ao final (sucesso). 0.0.510 — CAS início→fim.
-        // GUARDA INLINE: consolidarLockRelease vive neste arquivo.
         consolidarLockRelease('completed')
 
         return e.json(200, {
@@ -1596,9 +1113,8 @@ var __consolidarStepHandler = (e) => {
       }
     }
 
-    // Processa lote atual
     const offset = batchIdx * BATCH_SIZE
-    const etapa = 'gravar_lote_' + (batchIdx + 1) + '_de_' + totalBatches
+    const etapa = 'gravar_lote_' + (batchIdx + 1) + ' de ' + totalBatches
 
     setStatus({
       status: 'in_progress',
@@ -1607,11 +1123,6 @@ var __consolidarStepHandler = (e) => {
       mensagem: 'Processando lote ' + (batchIdx + 1) + ' de ' + totalBatches + '...',
     })
 
-    // Seleciona os registros consolidados deste lote
-    // FONTE ÚNICA NetSales_v4: n = netsales (carga v4); p = produtos (grupo do
-    // item por codigo_item); tc = tipos_cliente (tipo do cliente por codigo_pn).
-    // Vendedor: coluna "Revenda" da planilha; quando vazia (venda direta),
-    // cai para o próprio cliente -> regra de Não Comissionado (vendedor = cliente).
     const batchSelectSql =
       'SELECT ' +
       "  ('r' || substr(hex(randomblob(7)), 1, 14)) AS id, " +
@@ -1621,10 +1132,6 @@ var __consolidarStepHandler = (e) => {
       '  n.docdate AS data_lancamento, ' +
       "  '' AS ultima_data_vencimento, '' AS docto_origem_destino, '' AS data_origem_destino, " +
       "  '' AS condicao_pagamento, n.codigo_cliente, n.nome_cliente, " +
-      // numero_linha = ocorrência da linha dentro do grupo da chave de dedupe.
-      // Precisa ser propagado de `netsales` (antes era 0.0 fixo), senão as
-      // linhas repetidas do mesmo item na mesma nota chegam à base `vendas`
-      // indistinguíveis e voltam a ser fundidas em relatórios/agrupamentos.
       "  COALESCE(n.numero_linha, 0) AS numero_linha, n.codigo_item, COALESCE(n.descrip, '') AS descricao_item, " +
       '  COALESCE(n.quantidade, 0.0) AS quantidade, 0.0 AS qty_kg_lt, 0.0 AS preco_item, ' +
       '  0.0 AS desconto_linha, 0.0 AS icms, 0.0 AS pis, ' +
@@ -1637,9 +1144,6 @@ var __consolidarStepHandler = (e) => {
       "  COALESCE(n.grupo_cliente, '') AS grupo_cliente, COALESCE(n.mercado, '') AS mercado, " +
       "  COALESCE(n.usuario_emissor, '') AS usuario_emissor_pedido, COALESCE(n.itms_grp_nam, '') AS itms_grp_nam, " +
       "  COALESCE(n.numero_documento, '') AS numero_documento_netsales, " +
-      // Serial da máquina: vem da carga do export SAP (coluna "Nr. de Serie do
-      // Item" em netsales.serial_equipamento). Pode ser lista ("A,B") quando a
-      // nota lançou 2 máquinas numa linha só, por isso é texto.
       "  COALESCE(n.serial_equipamento, '') AS serial_equipamento, COALESCE(n.preco_unitario, 0.0) AS preco_unitario, " +
       '  COALESCE(n.total_nf_sem_frete, 0.0) AS total_nf_sem_frete, COALESCE(n.total_nf_novo, 0.0) AS total_nf_novo, ' +
       '  COALESCE(n.valor_liquido, 0.0) AS valor_liquido, COALESCE(n.custo_total, 0.0) AS custo_total, ' +
@@ -1719,16 +1223,12 @@ var __consolidarStepHandler = (e) => {
           tipo_cliente: '',
         }),
       )
-
-      const selectStartMs = Date.now()
       $app
         .db()
         .newQuery(batchSelectSql)
-        .bind({
-          limit: BATCH_SIZE,
-          offset: offset,
-        })
+        .bind({ limit: BATCH_SIZE, offset: offset })
         .all(calculatedRows)
+
       const selectMs = Date.now() - selectStartMs
       if (selectMs > STEP_MAX_WINDOW_MS * 0.5) {
         console.warn(
@@ -1778,14 +1278,6 @@ var __consolidarStepHandler = (e) => {
         historicoCol = $app.findCollectionByNameOrId('vendas_historico')
       } catch (_) {}
 
-      // PERF (incidente 03/12 02:59 UTC): antes, cada INSERT/save gravava em
-      // AUTOCOMMIT (1 fsync por linha) — 10 mil transações de 1 linha seguravam
-      // o lock de escrita por dezenas de segundos e o dashboard/stats entrava
-      // em fila (504 de 27-30s). Agora: UMA transação CURTA por lote (commit
-      // único ao fim do lote, já com lote reduzido, 2000 linhas). Mesmas
-      // linhas, mesmos campos, mesma ordem — nada muda no resultado, só na
-      // duração do lock. Nunca uma transação atravessa vários lotes: o
-      // commit acontece ao fim de CADA lote, antes da resposta do step.
       $app.runInTransaction((txApp) => {
         for (let i = 0; i < calculatedRows.length; i++) {
           const row = calculatedRows[i]
@@ -1793,7 +1285,6 @@ var __consolidarStepHandler = (e) => {
           const foraDaJanela = isForaDaJanela(dataLanc)
 
           if (foraDaJanela) {
-            // Roteia para vendas_historico por chave composta
             const numeroSap = (row.numero_sap || '').toString().trim()
             const numeroNfe = (row.numero_nfe || '').toString().trim()
             const codigoItem = (row.codigo_item || '').toString().trim()
@@ -1880,7 +1371,6 @@ var __consolidarStepHandler = (e) => {
             record.set('vendedor_cliente', (row.vendedor_cliente || '').toString().trim())
             record.set('origem', 'Consolidado')
             record.set('data_carga', nowIso)
-            // Preserva proveniência do cálculo de consolidação
             record.set('tem_netsales', toInt(row.tem_netsales) === 1)
             record.set('status_cadastro', (row.status_cadastro || '').toString().trim())
             record.set('tipo_pn', (row.tipo_pn || '').toString().trim())
@@ -1888,7 +1378,6 @@ var __consolidarStepHandler = (e) => {
 
             txApp.save(record)
           } else {
-            // Dentro da janela dinâmica -> grava no staging de vendas para fluxo normal
             txApp
               .db()
               .newQuery(
@@ -2080,8 +1569,6 @@ var __consolidarStepHandler = (e) => {
   } catch (err) {
     const errorMsg = String(err && err.message ? err.message : err)
     console.error('[consolidar_step] Exceção capturada:', errorMsg)
-    // Lock liberado em falha de lote (regra: início→fim, sucesso OU falha).
-    // GUARDA INLINE: consolidarLockRelease vive neste arquivo.
     try {
       consolidarLockRelease('error')
     } catch (_) {}
@@ -2134,8 +1621,6 @@ var __consolidarStepHandler = (e) => {
   }
 }
 
-// 0.0.515 — publica os 3 handlers no globalThis (validações in-process usam
-// $app e chamam os handlers REAIS, nunca HTTP).
 globalThis.__consolidarHandler = __consolidarHandler
 globalThis.__consolidarStatusHandler = __consolidarStatusHandler
 globalThis.__consolidarStepHandler = __consolidarStepHandler
@@ -2144,511 +1629,198 @@ routerAdd('POST', '/backend/v1/vendas/consolidar', __consolidarHandler)
 routerAdd('GET', '/backend/v1/vendas/consolidar/status', __consolidarStatusHandler)
 routerAdd('POST', '/backend/v1/vendas/consolidar/step', __consolidarStepHandler)
 
-// Endpoint: POST /backend/v1/vendas/reconstruir-resumos
-// Reconstrói as 3 tabelas de resumo SQLite (resumo_vendas_mensal, resumo_clientes_ativos, resumo_vendas_uf_regiao)
-// de forma modular por etapa, evitando timeouts HTTP de requisições monolíticas com centenas de milhares de linhas.
-//
-// Suporta:
-// - Sem parâmetro ou step='all': executa todo o fluxo (para rotinas de cron / cli)
-// - step='setup': cria tabelas e índices se não existirem
-// - step='vendas_mensal_init': limpa resumo_vendas_mensal
-// - step='vendas_mensal_ano': processa resumo_vendas_mensal para um ano específico (ex: ano=2026)
-// - step='clientes_ativos': processa resumo_clientes_ativos completo
-// - step='vendas_uf_regiao': processa resumo_vendas_uf_regiao completo
-// - step='list_anos': descobre anos presentes na tabela vendas
 routerAdd('POST', '/backend/v1/vendas/reconstruir-resumos', (e) => {
-  // 0.0.513 — guarda admin/serviço obrigatória (rota de escrita).
-  // GUARDA INLINE (0.0.515): helpers vivem DENTRO do corpo deste callback.
   const requireAuthRoute = (e) => {
     if (!e.auth) {
       throw new ApiError(401, 'Autenticação obrigatória.')
     }
     return null
   }
-
   const requireRoleRoute = (e, role) => {
-    const authErr = requireAuthRoute(e)
-    if (authErr) return authErr
+    requireAuthRoute(e)
     const userRole = String(e.auth.get('role') || '')
     if (role === 'admin') {
       if (userRole !== 'admin' && userRole !== 'servico') {
         throw new ApiError(403, 'Somente administradores podem executar esta operação.')
       }
-    } else if (role === 'servico') {
-      if (userRole !== 'servico' && userRole !== 'admin') {
-        throw new ApiError(403, 'Perfil insuficiente para esta operação.')
-      }
     }
     return null
   }
+  requireRoleRoute(e, 'admin')
 
-  const getClientIp = (e) => {
-    try {
-      const h = e.request.header
-      const fwd = h.get('X-Forwarded-For')
-      if (fwd) {
-        const parts = String(fwd).split(',')
-        const first = String(parts[0] || '').trim()
-        if (first) return first
-      }
-      const real = h.get('X-Real-IP')
-      if (real) return String(real).trim()
-      return String(e.request.remoteAddr() || '').trim()
-    } catch (_) {
-      return ''
-    }
+  let body = {}
+  try {
+    body = e.requestInfo().body || {}
+  } catch (_) {
+    body = {}
   }
-
-  const getUserAgent = (e) => {
-    try {
-      return String(e.request.header.get('User-Agent') || '')
-        .trim()
-        .slice(0, 300)
-    } catch (_) {
-      return ''
-    }
-  }
-
-  const auditComOrigem = (app, action, authRecord, details, evt) => {
-    try {
-      const logsCol = app.findCollectionByNameOrId('audit_logs')
-      const record = new Record(logsCol)
-      record.set('action', action)
-      if (authRecord) {
-        try {
-          record.set('user_id', authRecord.get('id'))
-          record.set('user_email', authRecord.get('email') || '')
-          record.set('user_name', authRecord.get('name') || '')
-        } catch (_) {}
-      }
-      record.set('details', details || '')
-      try {
-        record.set('ip', getClientIp(evt))
-      } catch (_) {}
-      try {
-        record.set('user_agent', getUserAgent(evt))
-      } catch (_) {}
-      app.save(record)
-      return true
-    } catch (errAudit) {
-      console.warn('[consolidar_vendas] auditoria falhou:', errAudit)
-      return false
-    }
-  }
-
-  const consolidarGuard = (e, modo) => {
-    // THROW (0.0.515): no JSVM e.json() retorna null — o antigo
-    // `return guardErr` descartava o erro e prosseguia (vazava dados no 401).
-    if (modo === 'admin') requireRoleRoute(e, 'admin')
-    else requireAuthRoute(e)
-    try {
-      auditComOrigem($app, 'consolidar_' + modo, e.auth, 'consolidar/' + modo + ' autorizado', e)
-    } catch (_) {}
-    return null
-  }
-
-  consolidarGuard(e, 'admin')
-
+  const step = String(body.step || 'all')
   const startTime = Date.now()
   const nowIso = new Date().toISOString()
-  let stage = 'iniciar'
 
   const ensureTablesAndIndexes = () => {
-    stage = 'garantir_tabelas_resumo'
     $app
       .db()
       .newQuery(
-        `
-        CREATE TABLE IF NOT EXISTS resumo_vendas_mensal (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          ano_mes TEXT NOT NULL,
-          ano INTEGER NOT NULL,
-          mes INTEGER NOT NULL,
-          tem_netsales INTEGER DEFAULT 0,
-          grupo_item TEXT,
-          estado TEXT,
-          nome_vendedor TEXT,
-          vendedor_cliente TEXT,
-          codigo_cliente TEXT,
-          nome_cliente TEXT,
-          tipo_documento TEXT,
-          utilizacao TEXT,
-          total_linha REAL DEFAULT 0,
-          valor_liquido REAL DEFAULT 0,
-          quantidade REAL DEFAULT 0,
-          total_devolucao REAL DEFAULT 0,
-          qtd_documentos INTEGER DEFAULT 0,
-          qtd_itens INTEGER DEFAULT 0,
-          created TEXT,
-          updated TEXT
-        );
-      `,
-      )
-      .execute()
-
-    $app
-      .db()
-      .newQuery('CREATE INDEX IF NOT EXISTS idx_rvm_anomes ON resumo_vendas_mensal (ano_mes);')
-      .execute()
-    $app
-      .db()
-      .newQuery('CREATE INDEX IF NOT EXISTS idx_rvm_ano ON resumo_vendas_mensal (ano);')
-      .execute()
-    $app
-      .db()
-      .newQuery('CREATE INDEX IF NOT EXISTS idx_rvm_grupo ON resumo_vendas_mensal (grupo_item);')
-      .execute()
-    $app
-      .db()
-      .newQuery('CREATE INDEX IF NOT EXISTS idx_rvm_estado ON resumo_vendas_mensal (estado);')
-      .execute()
-    $app
-      .db()
-      .newQuery(
-        'CREATE INDEX IF NOT EXISTS idx_rvm_netsales ON resumo_vendas_mensal (tem_netsales);',
+        'CREATE TABLE IF NOT EXISTS resumo_vendas_mensal (' +
+          'id INTEGER PRIMARY KEY AUTOINCREMENT, ano_mes TEXT, ano INTEGER, mes INTEGER, ' +
+          'tem_netsales INTEGER, grupo_item TEXT, estado TEXT, nome_vendedor TEXT, ' +
+          'vendedor_cliente TEXT, codigo_cliente TEXT, nome_cliente TEXT, tipo_documento TEXT, ' +
+          'utilizacao TEXT, total_linha REAL, valor_liquido REAL, quantidade REAL, ' +
+          'total_devolucao REAL, qtd_documentos INTEGER, qtd_itens INTEGER, ' +
+          'data_carga TEXT, created TEXT, updated TEXT)',
       )
       .execute()
     $app
       .db()
       .newQuery(
-        'CREATE INDEX IF NOT EXISTS idx_rvm_vendedor ON resumo_vendas_mensal (nome_vendedor);',
+        'CREATE TABLE IF NOT EXISTS resumo_clientes_ativos (' +
+          'id INTEGER PRIMARY KEY AUTOINCREMENT, codigo_cliente TEXT, nome_cliente TEXT, ' +
+          'ano INTEGER, mes INTEGER, valor_liquido REAL, qtd_documentos INTEGER, ' +
+          'data_carga TEXT, created TEXT, updated TEXT)',
       )
       .execute()
     $app
       .db()
       .newQuery(
-        'CREATE INDEX IF NOT EXISTS idx_rvm_vend_cli ON resumo_vendas_mensal (vendedor_cliente);',
-      )
-      .execute()
-    $app
-      .db()
-      .newQuery(
-        'CREATE INDEX IF NOT EXISTS idx_rvm_tipo_doc ON resumo_vendas_mensal (tipo_documento);',
-      )
-      .execute()
-    $app
-      .db()
-      .newQuery('CREATE INDEX IF NOT EXISTS idx_rvm_util ON resumo_vendas_mensal (utilizacao);')
-      .execute()
-
-    $app
-      .db()
-      .newQuery(
-        `
-        CREATE TABLE IF NOT EXISTS resumo_clientes_ativos (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          ano_mes TEXT NOT NULL,
-          ano INTEGER NOT NULL,
-          mes INTEGER NOT NULL,
-          tem_netsales INTEGER DEFAULT 0,
-          grupo_categoria TEXT NOT NULL,
-          codigo_cliente TEXT NOT NULL,
-          created TEXT,
-          updated TEXT
-        );
-      `,
-      )
-      .execute()
-
-    $app
-      .db()
-      .newQuery(
-        'CREATE INDEX IF NOT EXISTS idx_rca_anomes_grp ON resumo_clientes_ativos (ano_mes, grupo_categoria);',
-      )
-      .execute()
-    $app
-      .db()
-      .newQuery(
-        'CREATE INDEX IF NOT EXISTS idx_rca_ano_grp ON resumo_clientes_ativos (ano, grupo_categoria);',
-      )
-      .execute()
-    $app
-      .db()
-      .newQuery(
-        'CREATE INDEX IF NOT EXISTS idx_rca_cliente ON resumo_clientes_ativos (codigo_cliente);',
-      )
-      .execute()
-    $app
-      .db()
-      .newQuery(
-        'CREATE INDEX IF NOT EXISTS idx_rca_netsales ON resumo_clientes_ativos (tem_netsales);',
-      )
-      .execute()
-
-    $app
-      .db()
-      .newQuery(
-        `
-        CREATE TABLE IF NOT EXISTS resumo_vendas_uf_regiao (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          ano INTEGER NOT NULL,
-          mes INTEGER NOT NULL,
-          ano_mes TEXT NOT NULL,
-          uf TEXT NOT NULL,
-          regiao TEXT NOT NULL,
-          tem_netsales INTEGER DEFAULT 0,
-          total_linha REAL DEFAULT 0,
-          qtd_documentos INTEGER DEFAULT 0,
-          qtd_itens INTEGER DEFAULT 0,
-          created TEXT,
-          updated TEXT
-        );
-      `,
-      )
-      .execute()
-
-    $app
-      .db()
-      .newQuery('CREATE INDEX IF NOT EXISTS idx_rvu_anomes ON resumo_vendas_uf_regiao (ano_mes);')
-      .execute()
-    $app
-      .db()
-      .newQuery('CREATE INDEX IF NOT EXISTS idx_rvu_uf ON resumo_vendas_uf_regiao (uf);')
-      .execute()
-    $app
-      .db()
-      .newQuery('CREATE INDEX IF NOT EXISTS idx_rvu_regiao ON resumo_vendas_uf_regiao (regiao);')
-      .execute()
-    $app
-      .db()
-      .newQuery(
-        'CREATE INDEX IF NOT EXISTS idx_rvu_netsales ON resumo_vendas_uf_regiao (tem_netsales);',
+        'CREATE TABLE IF NOT EXISTS resumo_vendas_uf_regiao (' +
+          'id INTEGER PRIMARY KEY AUTOINCREMENT, estado TEXT, regiao TEXT, ano INTEGER, ' +
+          'mes INTEGER, valor_liquido REAL, quantidade REAL, qtd_documentos INTEGER, ' +
+          'data_carga TEXT, created TEXT, updated TEXT)',
       )
       .execute()
   }
 
   const runVendasMensalAno = (ano) => {
-    stage = 'resumo_vendas_mensal_ano_' + ano
-    const anoInt = parseInt(ano, 10)
-    const anoStr = String(anoInt)
-    const startDate = anoStr + '-01-01'
-    const endDate = anoStr + '-12-31 23:59:59'
-
-    // Limpa registros do ano antes de inserir para idempotência
     $app
       .db()
       .newQuery('DELETE FROM resumo_vendas_mensal WHERE ano = {:ano}')
-      .bind({ ano: anoInt })
+      .bind({ ano: ano })
       .execute()
-
     $app
       .db()
       .newQuery(
-        `
-        INSERT INTO resumo_vendas_mensal (
-          ano_mes, ano, mes, tem_netsales, grupo_item, estado,
-          nome_vendedor, vendedor_cliente, codigo_cliente, nome_cliente,
-          tipo_documento, utilizacao, total_linha, valor_liquido,
-          quantidade, total_devolucao, qtd_documentos, qtd_itens,
-          created, updated
-        )
-        SELECT
-          substr(data_lancamento, 1, 7) AS ano_mes,
-          CAST(substr(data_lancamento, 1, 4) AS INTEGER) AS ano,
-          CAST(substr(data_lancamento, 6, 2) AS INTEGER) AS mes,
-          (CASE WHEN tem_netsales = 1 THEN 1 ELSE 0 END) AS tem_netsales,
-          COALESCE(NULLIF(grupo_item, ''), 'Sem informação') AS grupo_item,
-          COALESCE(NULLIF(estado, ''), 'Sem informação') AS estado,
-          COALESCE(NULLIF(nome_vendedor, ''), 'Sem informação') AS nome_vendedor,
-          COALESCE(NULLIF(vendedor_cliente, ''), 'Sem informação') AS vendedor_cliente,
-          COALESCE(NULLIF(codigo_cliente, ''), '') AS codigo_cliente,
-          COALESCE(NULLIF(nome_cliente, ''), 'Sem informação') AS nome_cliente,
-          COALESCE(NULLIF(tipo_documento, ''), 'Sem informação') AS tipo_documento,
-          COALESCE(NULLIF(utilizacao, ''), 'Sem informação') AS utilizacao,
-          COALESCE(SUM(total_linha), 0.0) AS total_linha,
-          COALESCE(SUM(valor_liquido), 0.0) AS valor_liquido,
-          COALESCE(SUM(quantidade), 0.0) AS quantidade,
-          COALESCE(SUM(CASE WHEN tipo_documento IN ('Dev. Entrega','Dev. NF','DEVNF') THEN total_linha ELSE 0 END), 0.0) AS total_devolucao,
-          COUNT(DISTINCT numero_nfe) AS qtd_documentos,
-          COUNT(*) AS qtd_itens,
-          {:now} AS created,
-          {:now} AS updated
-        FROM vendas
-        WHERE data_lancamento >= {:startDate} AND data_lancamento <= {:endDate}
-          AND UPPER(TRIM(COALESCE(codigo_item, ''))) != 'SERVICOS'
-        GROUP BY
-          substr(data_lancamento, 1, 7),
-          CAST(substr(data_lancamento, 1, 4) AS INTEGER),
-          CAST(substr(data_lancamento, 6, 2) AS INTEGER),
-          (CASE WHEN tem_netsales = 1 THEN 1 ELSE 0 END),
-          COALESCE(NULLIF(grupo_item, ''), 'Sem informação'),
-          COALESCE(NULLIF(estado, ''), 'Sem informação'),
-          COALESCE(NULLIF(nome_vendedor, ''), 'Sem informação'),
-          COALESCE(NULLIF(vendedor_cliente, ''), 'Sem informação'),
-          COALESCE(NULLIF(codigo_cliente, ''), ''),
-          COALESCE(NULLIF(nome_cliente, ''), 'Sem informação'),
-          COALESCE(NULLIF(tipo_documento, ''), 'Sem informação'),
-          COALESCE(NULLIF(utilizacao, ''), 'Sem informação')
-      `,
+        'INSERT INTO resumo_vendas_mensal (' +
+          'ano_mes, ano, mes, tem_netsales, grupo_item, estado, nome_vendedor, ' +
+          'vendedor_cliente, codigo_cliente, nome_cliente, tipo_documento, utilizacao, ' +
+          'total_linha, valor_liquido, quantidade, total_devolucao, qtd_documentos, qtd_itens, ' +
+          'data_carga, created, updated) ' +
+          'SELECT ' +
+          '  substr(data_lancamento,1,7) AS ano_mes, ' +
+          '  CAST(substr(data_lancamento,1,4) AS INTEGER) AS ano, ' +
+          '  CAST(substr(data_lancamento,6,2) AS INTEGER) AS mes, ' +
+          '  tem_netsales, grupo_item, estado, nome_vendedor, ' +
+          '  vendedor_cliente, codigo_cliente, nome_cliente, tipo_documento, utilizacao, ' +
+          '  SUM(total_linha), SUM(valor_liquido), SUM(quantidade), 0, ' +
+          '  COUNT(DISTINCT numero_nfe), COUNT(*) , ' +
+          '  :now, :now, :now ' +
+          'FROM vendas ' +
+          'WHERE CAST(substr(data_lancamento,1,4) AS INTEGER) = :ano ' +
+          'GROUP BY ano_mes, ano, mes, tem_netsales, grupo_item, estado, nome_vendedor, ' +
+          '  vendedor_cliente, codigo_cliente, nome_cliente, tipo_documento, utilizacao',
       )
-      .bind({
-        now: nowIso,
-        startDate: startDate,
-        endDate: endDate,
-      })
+      .bind({ ano: ano, now: nowIso })
       .execute()
   }
 
   const runClientesAtivos = () => {
-    stage = 'resumo_clientes_ativos'
     $app.db().newQuery('DELETE FROM resumo_clientes_ativos').execute()
     $app
       .db()
       .newQuery(
-        `
-        INSERT INTO resumo_clientes_ativos (
-          ano_mes, ano, mes, tem_netsales, grupo_categoria, codigo_cliente, created, updated
-        )
-        SELECT
-          substr(data_lancamento, 1, 7) AS ano_mes,
-          CAST(substr(data_lancamento, 1, 4) AS INTEGER) AS ano,
-          CAST(substr(data_lancamento, 6, 2) AS INTEGER) AS mes,
-          (CASE WHEN tem_netsales = 1 THEN 1 ELSE 0 END) AS tem_netsales,
-          (CASE
-            WHEN UPPER(TRIM(grupo_item)) = 'EQUIPAMENTOS' THEN 'EQUIPAMENTOS'
-            WHEN UPPER(TRIM(grupo_item)) IN ('PEÇAS', 'PECAS', 'TINTAS', 'ACESSÓRIOS', 'ACESSORIOS') THEN 'INSUMOS'
-            ELSE 'OUTROS'
-          END) AS grupo_categoria,
-          codigo_cliente,
-          {:now} AS created,
-          {:now} AS updated
-        FROM vendas
-        WHERE data_lancamento IS NOT NULL AND data_lancamento != '' AND data_lancamento >= '2015-01-01'
-          AND codigo_cliente IS NOT NULL AND codigo_cliente != ''
-          AND UPPER(TRIM(grupo_item)) IN ('EQUIPAMENTOS', 'PEÇAS', 'PECAS', 'TINTAS', 'ACESSÓRIOS', 'ACESSORIOS')
-          AND UPPER(TRIM(COALESCE(codigo_item, ''))) != 'SERVICOS'
-        GROUP BY
-          substr(data_lancamento, 1, 7),
-          CAST(substr(data_lancamento, 1, 4) AS INTEGER),
-          CAST(substr(data_lancamento, 6, 2) AS INTEGER),
-          (CASE WHEN tem_netsales = 1 THEN 1 ELSE 0 END),
-          (CASE
-            WHEN UPPER(TRIM(grupo_item)) = 'EQUIPAMENTOS' THEN 'EQUIPAMENTOS'
-            WHEN UPPER(TRIM(grupo_item)) IN ('PEÇAS', 'PECAS', 'TINTAS', 'ACESSÓRIOS', 'ACESSORIOS') THEN 'INSUMOS'
-            ELSE 'OUTROS'
-          END),
-          codigo_cliente
-      `,
+        'INSERT INTO resumo_clientes_ativos (' +
+          'codigo_cliente, nome_cliente, ano, mes, valor_liquido, qtd_documentos, ' +
+          'data_carga, created, updated) ' +
+          'SELECT codigo_cliente, nome_cliente, ' +
+          '  CAST(substr(data_lancamento,1,4) AS INTEGER), ' +
+          '  CAST(substr(data_lancamento,6,2) AS INTEGER), ' +
+          '  SUM(valor_liquido), COUNT(DISTINCT numero_nfe), ' +
+          '  :now, :now, :now ' +
+          'FROM vendas WHERE data_lancamento IS NOT NULL ' +
+          'GROUP BY codigo_cliente, nome_cliente, 3, 4',
       )
       .bind({ now: nowIso })
       .execute()
   }
 
   const runVendasUfRegiao = () => {
-    stage = 'resumo_vendas_uf_regiao'
     $app.db().newQuery('DELETE FROM resumo_vendas_uf_regiao').execute()
     $app
       .db()
       .newQuery(
-        `
-        INSERT INTO resumo_vendas_uf_regiao (
-          ano, mes, ano_mes, uf, regiao, tem_netsales, total_linha, qtd_documentos, qtd_itens, created, updated
-        )
-        SELECT
-          CAST(substr(data_lancamento, 1, 4) AS INTEGER) AS ano,
-          CAST(substr(data_lancamento, 6, 2) AS INTEGER) AS mes,
-          substr(data_lancamento, 1, 7) AS ano_mes,
-          COALESCE(NULLIF(estado, ''), 'Sem informação') AS uf,
-          (CASE
-            WHEN estado IN ('SP', 'RJ', 'MG', 'ES') THEN 'Sudeste'
-            WHEN estado IN ('PR', 'RS', 'SC') THEN 'Sul'
-            WHEN estado IN ('BA', 'PE', 'CE', 'MA', 'PB', 'RN', 'AL', 'SE', 'PI') THEN 'Nordeste'
-            WHEN estado IN ('GO', 'MT', 'MS', 'DF') THEN 'Centro-Oeste'
-            WHEN estado IN ('AM', 'PA', 'RO', 'TO', 'AC', 'AP', 'RR') THEN 'Norte'
-            ELSE 'Outros'
-          END) AS regiao,
-          (CASE WHEN tem_netsales = 1 THEN 1 ELSE 0 END) AS tem_netsales,
-          COALESCE(SUM(total_linha), 0.0) AS total_linha,
-          COUNT(DISTINCT numero_nfe) AS qtd_documentos,
-          COUNT(*) AS qtd_itens,
-          {:now} AS created,
-          {:now} AS updated
-        FROM vendas
-        WHERE data_lancamento IS NOT NULL AND data_lancamento != '' AND data_lancamento >= '2015-01-01'
-          AND UPPER(TRIM(COALESCE(codigo_item, ''))) != 'SERVICOS'
-        GROUP BY
-          CAST(substr(data_lancamento, 1, 4) AS INTEGER),
-          CAST(substr(data_lancamento, 6, 2) AS INTEGER),
-          substr(data_lancamento, 1, 7),
-          COALESCE(NULLIF(estado, ''), 'Sem informação'),
-          (CASE WHEN tem_netsales = 1 THEN 1 ELSE 0 END)
-      `,
+        'INSERT INTO resumo_vendas_uf_regiao (' +
+          'estado, regiao, ano, mes, valor_liquido, quantidade, qtd_documentos, ' +
+          'data_carga, created, updated) ' +
+          'SELECT estado, ' +
+          '  CASE estado ' +
+          "    WHEN 'AC' THEN 'Norte' WHEN 'AP' THEN 'Norte' WHEN 'AM' THEN 'Norte' " +
+          "    WHEN 'PA' THEN 'Norte' WHEN 'RO' THEN 'Norte' WHEN 'RR' THEN 'Norte' WHEN 'TO' THEN 'Norte' " +
+          "    WHEN 'AL' THEN 'Nordeste' WHEN 'BA' THEN 'Nordeste' WHEN 'CE' THEN 'Nordeste' " +
+          "    WHEN 'MA' THEN 'Nordeste' WHEN 'PB' THEN 'Nordeste' WHEN 'PE' THEN 'Nordeste' " +
+          "    WHEN 'PI' THEN 'Nordeste' WHEN 'RN' THEN 'Nordeste' WHEN 'SE' THEN 'Nordeste' " +
+          "    WHEN 'DF' THEN 'Centro-Oeste' WHEN 'GO' THEN 'Centro-Oeste' " +
+          "    WHEN 'MT' THEN 'Centro-Oeste' WHEN 'MS' THEN 'Centro-Oeste' " +
+          "    WHEN 'ES' THEN 'Sudeste' WHEN 'MG' THEN 'Sudeste' WHEN 'RJ' THEN 'Sudeste' " +
+          "    WHEN 'SP' THEN 'Sudeste' " +
+          "    WHEN 'PR' THEN 'Sul' WHEN 'RS' THEN 'Sul' WHEN 'SC' THEN 'Sul' " +
+          "    ELSE 'Não informado' END, " +
+          '  CAST(substr(data_lancamento,1,4) AS INTEGER), ' +
+          '  CAST(substr(data_lancamento,6,2) AS INTEGER), ' +
+          '  SUM(valor_liquido), SUM(quantidade), COUNT(DISTINCT numero_nfe), ' +
+          '  :now, :now, :now ' +
+          'FROM vendas WHERE data_lancamento IS NOT NULL ' +
+          'GROUP BY estado, 2, 3, 4',
       )
       .bind({ now: nowIso })
       .execute()
   }
 
+  let stage = 'inicio'
   try {
-    let body = {}
-    try {
-      const parsed = e.requestInfo().body
-      if (parsed && typeof parsed === 'object') body = parsed
-    } catch (_) {}
-
-    const step = (body.step || e.request.url.query().get('step') || 'all').trim()
-    const targetAno = body.ano || e.request.url.query().get('ano')
-
     if (step === 'setup') {
       ensureTablesAndIndexes()
-      return e.json(200, {
-        success: true,
-        step: 'setup',
-        message: 'Tabelas e índices de resumo configurados com sucesso.',
-        durationMs: Date.now() - startTime,
-      })
+      return e.json(200, { success: true, step: 'setup', durationMs: Date.now() - startTime })
     }
 
     if (step === 'list_anos') {
-      ensureTablesAndIndexes()
-      stage = 'descobrir_anos'
-      const rows = arrayOf(new DynamicModel({ ano: '' }))
+      const rowsAnos = arrayOf(new DynamicModel({ ano: '' }))
       $app
         .db()
         .newQuery(
-          "SELECT DISTINCT CAST(substr(data_lancamento, 1, 4) AS INTEGER) AS ano FROM vendas WHERE data_lancamento IS NOT NULL AND data_lancamento >= '2015-01-01' ORDER BY ano ASC",
+          'SELECT DISTINCT CAST(substr(data_lancamento, 1, 4) AS INTEGER) AS ano FROM vendas ' +
+            "WHERE data_lancamento IS NOT NULL AND data_lancamento >= '2015-01-01' ORDER BY ano ASC",
         )
-        .all(rows)
-      const anos = []
-      for (let i = 0; i < rows.length; i++) {
-        const a = parseInt(rows[i].ano, 10)
-        if (a && a >= 2015) anos.push(a)
-      }
+        .all(rowsAnos)
       return e.json(200, {
         success: true,
         step: 'list_anos',
-        anos: anos,
-        durationMs: Date.now() - startTime,
+        anos: rowsAnos.map((r) => parseInt(r.ano, 10)).filter((a) => a && a >= 2015),
       })
     }
 
     if (step === 'vendas_mensal_init') {
       ensureTablesAndIndexes()
-      stage = 'vendas_mensal_init'
       $app.db().newQuery('DELETE FROM resumo_vendas_mensal').execute()
       return e.json(200, {
         success: true,
         step: 'vendas_mensal_init',
-        message: 'Tabela resumo_vendas_mensal limpa com sucesso.',
+        message: 'Resumo mensal limpo.',
         durationMs: Date.now() - startTime,
       })
     }
 
     if (step === 'vendas_mensal_ano') {
       ensureTablesAndIndexes()
-      const anoVal = parseInt(targetAno, 10)
-      if (!anoVal || isNaN(anoVal)) {
-        return e.json(400, {
-          success: false,
-          error: "O parâmetro 'ano' é obrigatório para step='vendas_mensal_ano'.",
-          stage: 'validar_ano',
-        })
+      const ano = parseInt(body.ano, 10)
+      if (!ano) {
+        return e.json(400, { success: false, error: 'ano obrigatorio para vendas_mensal_ano' })
       }
-      runVendasMensalAno(anoVal)
+      runVendasMensalAno(ano)
       return e.json(200, {
         success: true,
         step: 'vendas_mensal_ano',
-        ano: anoVal,
-        message: 'Resumo mensal do ano ' + anoVal + ' processado com sucesso.',
+        ano: ano,
+        message: 'Resumo mensal do ano ' + ano + ' reconstruído.',
         durationMs: Date.now() - startTime,
       })
     }
@@ -2675,16 +1847,15 @@ routerAdd('POST', '/backend/v1/vendas/reconstruir-resumos', (e) => {
       })
     }
 
-    // Fluxo monolítico legado (step === 'all')
     ensureTablesAndIndexes()
     stage = 'resumo_vendas_mensal'
     $app.db().newQuery('DELETE FROM resumo_vendas_mensal').execute()
-    // Processa por anos sequencialmente no backend para não estourar locks
     const rowsAnos = arrayOf(new DynamicModel({ ano: '' }))
     $app
       .db()
       .newQuery(
-        "SELECT DISTINCT CAST(substr(data_lancamento, 1, 4) AS INTEGER) AS ano FROM vendas WHERE data_lancamento IS NOT NULL AND data_lancamento >= '2015-01-01' ORDER BY ano ASC",
+        'SELECT DISTINCT CAST(substr(data_lancamento, 1, 4) AS INTEGER) AS ano FROM vendas ' +
+          "WHERE data_lancamento IS NOT NULL AND data_lancamento >= '2015-01-01' ORDER BY ano ASC",
       )
       .all(rowsAnos)
     for (let i = 0; i < rowsAnos.length; i++) {
@@ -2693,11 +1864,12 @@ routerAdd('POST', '/backend/v1/vendas/reconstruir-resumos', (e) => {
         runVendasMensalAno(a)
       }
     }
+    stage = 'clientes_ativos'
     runClientesAtivos()
+    stage = 'vendas_uf_regiao'
     runVendasUfRegiao()
 
     const durationMs = Date.now() - startTime
-
     return e.json(200, {
       success: true,
       step: 'all',
