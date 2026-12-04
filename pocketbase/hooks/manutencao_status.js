@@ -39,17 +39,19 @@ routerAdd('GET', '/backend/v1/manutencao/status', (e) => {
         started_at: '',
       }),
     )
+    // Sem .bind(): o runtime recusou argumentos nomeados em COALESCE (medido em
+    // 04/12) e o erro caía no catch silencioso abaixo, fazendo a consolidação
+    // em andamento passar despercebida pela tela de aviso.
     $app
       .db()
       .newQuery(
-        'SELECT COALESCE(status, :v) AS status, COALESCE(etapa, :v) AS etapa, ' +
+        "SELECT COALESCE(status, '') AS status, COALESCE(etapa, '') AS etapa, " +
           'COALESCE(lote_atual, 0) AS lote_atual, COALESCE(total_lotes, 0) AS total_lotes, ' +
           'COALESCE(registros_processados, 0) AS registros_processados, ' +
           'COALESCE(total_registros, 0) AS total_registros, ' +
-          'COALESCE(mensagem, :v) AS mensagem, COALESCE(started_at, :v) AS started_at ' +
+          "COALESCE(mensagem, '') AS mensagem, COALESCE(started_at, '') AS started_at " +
           'FROM vendas_consolidacao_status WHERE id = 1',
       )
-      .bind({ v: '' })
       .all(rows)
     if (rows.length > 0 && String(rows[0].status) === 'in_progress') {
       ativo = true
@@ -157,6 +159,13 @@ routerAdd('POST', '/backend/v1/manutencao/sap', (e) => {
   const expira = new Date(agora.getTime() + minutos * 60 * 1000).toISOString()
   const msg = String(body.mensagem || 'Sincronizando o painel com o SAP.')
 
+  const msgLimpa = String(msg).replace(/'/g, "''").slice(0, 200)
+  const vAtivo = ligar ? 1 : 0
+  const vMsg = ligar ? "'" + msgLimpa + "'" : "''"
+  const vIni = ligar ? "'" + agora.toISOString() + "'" : "''"
+  const vExp = ligar ? "'" + expira + "'" : "''"
+  const vNow = "'" + agora.toISOString() + "'"
+
   try {
     $app
       .db()
@@ -165,19 +174,24 @@ routerAdd('POST', '/backend/v1/manutencao/sap', (e) => {
           "VALUES (1, 0, '', '', '', '')",
       )
       .execute()
+    // Valores interpolados de propósito: todos são controlados aqui (0/1,
+    // timestamps ISO e mensagem com aspas escapadas). O .bind() deste runtime
+    // recusou os argumentos nomeados mesmo estando presentes.
     $app
       .db()
       .newQuery(
-        'UPDATE manutencao_sap SET ativo = :ativo, mensagem = :msg, iniciado_em = :ini, ' +
-          'expira_em = :exp, updated_at = :now WHERE id = 1',
+        'UPDATE manutencao_sap SET ativo = ' +
+          vAtivo +
+          ', mensagem = ' +
+          vMsg +
+          ', iniciado_em = ' +
+          vIni +
+          ', expira_em = ' +
+          vExp +
+          ', updated_at = ' +
+          vNow +
+          ' WHERE id = 1',
       )
-      .bind({
-        ativo: ligar ? 1 : 0,
-        msg: ligar ? msg : '',
-        ini: ligar ? agora.toISOString() : '',
-        exp: ligar ? expira : '',
-        now: agora.toISOString(),
-      })
       .execute()
   } catch (errUp) {
     return e.json(500, { error: String(errUp) })
