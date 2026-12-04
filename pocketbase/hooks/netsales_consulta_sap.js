@@ -153,7 +153,7 @@ routerAdd('GET', '/backend/v1/netsales/validar', (e) => {
   const sqlNFa = 'SELECT TOP 19 ' + COLUNAS_NF + ', ' + IMPOSTO_A + JOINS_NF + WHERE_NF
   const sqlNFb = 'SELECT TOP 19 ' + COLUNAS_NF + ', ' + IMPOSTO_B + JOINS_NF + WHERE_NF
 
-  const CODIGO = 'NSV_MORPH'
+  const CODIGO = 'NSV' + String(Date.now()).slice(-7)
   const variantes = []
 
   // Seletor: o gateway corta em ~60s e a escada inteira estoura 504.
