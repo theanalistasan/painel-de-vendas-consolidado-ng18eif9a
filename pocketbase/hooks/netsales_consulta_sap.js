@@ -118,7 +118,7 @@ routerAdd('GET', '/backend/v1/netsales/validar', (e) => {
     'T0L."VatSum" AS "VatSum", T0L."DistribSum" AS "DistribSum", T0L."StckDstSum" AS "StckDstSum", ' +
     'T0."Serial" AS "Serial", T0."U_RSD_VENDEDORREVENDA" AS "Revenda", T70."SlpName" AS "SlpName", ' +
     'T90."Name" AS "Municipio", ' +
-    'SUBSTRING(T80."StateS", 1, 2) AS "Estado", ' +
+    'T80."StateS" AS "Estado", ' +
     'T0L."Usage" AS "Usage", T0L."CFOPCode" AS "CFOPCode", ' +
     '(SELECT SUM(T4."TaxSum") FROM "INV4" T4 WHERE T4."DocEntry" = T0L."DocEntry" ' +
     'AND T4."LineNum" = T0L."LineNum" AND T4."staType" NOT IN (40,41,42)) AS "Impostos" ' +
@@ -148,7 +148,7 @@ routerAdd('GET', '/backend/v1/netsales/validar', (e) => {
     'R0."DocTotal" AS "DocTotal", ' +
     'R0."Serial" AS "Serial", R0."U_RSD_VENDEDORREVENDA" AS "Revenda", T70."SlpName" AS "SlpName", ' +
     'T90."Name" AS "Municipio", ' +
-    'SUBSTRING(T80."StateS", 1, 2) AS "Estado", ' +
+    'T80."StateS" AS "Estado", ' +
     'R0L."Usage" AS "Usage", R0L."CFOPCode" AS "CFOPCode", ' +
     '(SELECT SUM(T4."TaxSum") FROM "RIN4" T4 WHERE T4."DocEntry" = R0L."DocEntry" ' +
     'AND T4."LineNum" = R0L."LineNum") AS "Impostos" ' +
@@ -178,7 +178,7 @@ routerAdd('GET', '/backend/v1/netsales/validar', (e) => {
       if (mesmo) return { ok: true, acao: 'reaproveitada' }
       const p = slCall('PATCH', "/SQLQueries('" + SQL_CODE + "')", { SqlText: texto }, 60)
       if (p.status === 204 || p.status === 200) return { ok: true, acao: 'atualizada' }
-      return { ok: false, erro: 'PATCH ' + p.status + ' — ' + p.raw.slice(0, 200) }
+      return { ok: false, erro: 'PATCH ' + p.status + ' — ' + p.raw.slice(0, 1200) }
     }
     const c = slCall(
       'POST',
