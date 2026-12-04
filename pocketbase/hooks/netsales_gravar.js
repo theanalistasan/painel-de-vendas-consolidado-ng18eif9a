@@ -119,7 +119,7 @@ routerAdd('POST', '/backend/v1/netsales/gravar', (e) => {
       .newQuery(
         'SELECT COUNT(*) AS c FROM netsales_staging_cursor s WHERE EXISTS (' +
           'SELECT 1 FROM netsales n WHERE n.chave_documento = CAST(s.chave AS TEXT) ' +
-          'AND n.numero_linha = s.linha AND n.codigo_item = s.item)',
+          'AND n.codigo_item = s.item)',
       )
       .all(ex)
     const jaExiste = ex.length ? parseInt(ex[0].c, 10) || 0 : 0
@@ -301,10 +301,15 @@ routerAdd('POST', '/backend/v1/netsales/gravar', (e) => {
       // Casamento pela chave tripla
       let existente = null
       try {
+        // Casamento por (chave_documento, codigo_item).
+        // NAO usar numero_linha: na planilha ele e a OCORRENCIA da linha
+        // repetida (1 para todas), nao o INV1.LineNum do SAP. Medido em 04/12:
+        // nota 95862 tem 6 itens com numero_linha=1 no netsales e 0..5 no
+        // staging — casar pela linha daria 1.488 insercoes falsas.
         existente = $app.findFirstRecordByFilter(
           'netsales',
-          'chave_documento = {:ch} && numero_linha = {:nl} && codigo_item = {:ci}',
-          { ch: chv, nl: lin, ci: itm },
+          'chave_documento = {:ch} && codigo_item = {:ci}',
+          { ch: chv, ci: itm },
         )
       } catch (_) {
         existente = null
