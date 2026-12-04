@@ -173,26 +173,64 @@ routerAdd('POST', '/backend/v1/admin/pipeline/rodar', (e) => {
     }
     const lotes = (ini.json && ini.json.total_batches) || 0
 
-    for (let i = 0; i < 400; i++) {
+    // CADA /step E UMA CHAMADA HTTP: o /step processa um lote inteiro e pode
+    // passar dos 100s de timeout (medido em 04/12/2026: 'context deadline
+    // exceeded' num lote pesado). Um unico lote lento NAO pode derrubar a
+    // etapa: o /step e idempotente e retoma de onde parou, entao tratamos o
+    // timeout como 'continua' e tentamos de novo, contando as falhas so para
+    // o relatorio. Se falhar 3 vezes seguidas, ai sim desistimos.
+    let timeoutsSeguidos = 0
+    let timeoutsTotal = 0
+
+    for (let i = 0; i < 500; i++) {
       if (semTempo()) {
         return { ok: false, etapa: 'lotes', erro: 'teto de tempo', lotes_totais: lotes }
       }
       const s = chamar('POST', '/vendas/consolidar/step', {}, 100)
+
+      // Transporte falhou ou estourou o tempo: a consolidacao segue no servidor
+      // (o lock permanece) e o proximo /step continua. Nao abortar a etapa.
+      if (s.status === -1) {
+        timeoutsSeguidos++
+        timeoutsTotal++
+        if (timeoutsSeguidos >= 3) {
+          return {
+            ok: false,
+            etapa: 'lotes',
+            erro: '3 timeouts seguidos em /step',
+            timeouts: timeoutsTotal,
+            lotes_totais: lotes,
+          }
+        }
+        continue
+      }
+      timeoutsSeguidos = 0
+
       if (s.status !== 200) {
         return { ok: false, etapa: 'lotes', http: s.status, erro: s.erro || null }
       }
       const st = (s.json && s.json.status) || {}
       if (s.json && s.json.done) {
-        return { ok: true, lotes: lotes, registros: st.registros_processados }
+        return {
+          ok: true,
+          lotes: lotes,
+          registros: st.registros_processados,
+          timeouts: timeoutsTotal,
+        }
       }
       if (st.status === 'completed') {
-        return { ok: true, lotes: lotes, registros: st.registros_processados }
+        return {
+          ok: true,
+          lotes: lotes,
+          registros: st.registros_processados,
+          timeouts: timeoutsTotal,
+        }
       }
       if (st.status === 'error') {
         return { ok: false, etapa: 'lotes', erro: String(st.erro || '').slice(0, 300) }
       }
     }
-    return { ok: false, etapa: 'lotes', erro: 'nao concluiu em 400 lotes' }
+    return { ok: false, etapa: 'lotes', erro: 'nao concluiu em 500 lotes' }
   }
 
   // ── ETAPAS 3 e 4: as coletas curtas, por HTTP ───────────────────────────
