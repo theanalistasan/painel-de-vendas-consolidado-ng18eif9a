@@ -10,26 +10,32 @@
 //   2. Consolidacao de vendas ~200s
 //   3. Estoque Real           ~ 62s
 //   4. Pedidos em Aberto      ~ 32s
-//   5. Tipos de Cliente       ~114s
+//   5. Tipos de Cliente       ~114s (EMBUTIDA neste arquivo, ver abaixo)
 //   total medido em 04/12/2026: 432s (7min12s), dentro do teto de 30min do cron.
 //
-// POR QUE ESSA ORDEM: a consolidacao grava muito e roda sozinha no inicio; as
-// coletas leves (estoque e pedidos) ficam no meio e a mais pesada (tipos, 114s)
-// fecha a fila, para nada disputar escrita com ela.
+// ── POR QUE TIPOS DE CLIENTE E' EMBUTIDA E NAO CHAMADA POR HTTP ──────────
+// Medido em 04/12/2026: a chamada HTTP encadeada para a propria instancia
+// (hostname interno, de dentro do pod) e cortada em 120s. Tipos de Cliente
+// leva 114s e oscila acima disso, entao a etapa falhava por timeout mesmo com
+// timeout de 300s na chamada — o corte e' do caminho HTTP, nao do hook.
+// O callback do cron NAO tem esse corte (a plataforma segura a instancia ate
+// 30 min), entao a coleta de tipos roda INLINE aqui, na mesma chamada.
+// A rota /admin/tipos-cliente/coletar-sap CONTINUA existindo para o botao
+// manual da tela — as duas fazem a mesma coisa, so que aqui ela e' instantanea.
+//
+// ── AS ETAPAS QUE PASSAM POR HTTP (todas curtas) ─────────────────────────
+// NetSales (/netsales/cursor, /netsales/gravar), consolidacao (/vendas/...)
+// e as coletas de estoque e pedidos: cada chamada fica bem abaixo de 120s.
+// A consolidacao roda lote a lote justamente por isso.
+//
+// DUAS PORTAS PARA A MESMA LOGICA:
+//   - POST /backend/v1/admin/pipeline/rodar -> disparo manual (admin ou a
+//     chave X-Sap-Sync-Key). Serve para diagnostico.
+//   - cron 'sap_pipeline_diario'           -> chama essa MESMA rota por
+//     127.0.0.1 as 08:15 BRT.
 //
 // HORARIO: 08:15 BRT fica fora da janela proibida do Silvio (nada entre 20h e
-// 08h BRT). Uma rodada por dia, de proposito: cada coleta ja SUBSTITUI a base
-// inteira, entao rodada extra so gera carga de escrita sem dado novo.
-//
-// DUAS PORTAS PARA A MESMA LOGICA (sem duplicar):
-//   - POST /backend/v1/admin/pipeline/rodar  -> disparo manual (admin ou a
-//     chave X-Sap-Sync-Key). Serve para diagnostico e para o botao futuro.
-//   - cron 'sap_pipeline_diario'             -> chama essa MESMA rota por
-//     127.0.0.1 as 08:15 BRT.
-// A logica vive UMA vez, na rota. O cron so dispara.
-//
-// PRE-REQUISITO MEDIDO (04/12/2026): um cron ALCANCA as rotas por 127.0.0.1 —
-// o cron antigo do NetSales escreveu no cursor as 19:01 com disparo das 19:00.
+// 08h BRT). Uma rodada por dia: cada coleta ja SUBSTITUI a base inteira.
 //
 // REGRA DE ESCOPO DO SKIP (PocketBase JSVM): tudo vive dentro de cada callback.
 // Nenhum helper, const ou function no topo (o deploy rejeita o arquivo).
@@ -73,11 +79,6 @@ routerAdd('POST', '/backend/v1/admin/pipeline/rodar', (e) => {
 
   const startedAt = Date.now()
   const inicioIso = new Date().toISOString()
-  // ENDERECO DAS CHAMADAS INTERNAS — medido em 04/12/2026: '127.0.0.1:8090'
-  // NAO responde a partir deste hook ('dial tcp 127.0.0.1:8090: i/o timeout' em
-  // 30s, todas as etapas falhando). O endereco que funciona e o interno da
-  // propria instancia (o mesmo que o backend usa para si). Fica dentro da rede
-  // da plataforma, sem passar pela internet.
   const BASE = 'https://painel-de-vendas-consolidado-41ef1.shrd03.internal.goskip.dev/backend/v1'
   const CHAVE = chaveServico
 
@@ -136,7 +137,6 @@ routerAdd('POST', '/backend/v1/admin/pipeline/rodar', (e) => {
     const r = chamar('POST', '/netsales/cursor', { acao: 'iniciar', ano: ano, mes: mes }, 60)
     if (r.status !== 200) return { ok: false, http: r.status, erro: r.erro || null }
 
-    // A coleta e por lotes: uma chamada por lote, ate concluir.
     let estado = null
     for (let i = 0; i < 200; i++) {
       const s = chamar('POST', '/netsales/cursor', { acao: 'step' }, 110)
@@ -173,8 +173,6 @@ routerAdd('POST', '/backend/v1/admin/pipeline/rodar', (e) => {
     }
     const lotes = (ini.json && ini.json.total_batches) || 0
 
-    // Cada /step processa um lote. O teto de lote e folgado; o teto de tempo
-    // e o que manda: se passar de 13 min, paramos e o proximo /step retoma.
     for (let i = 0; i < 400; i++) {
       if (semTempo()) {
         return { ok: false, etapa: 'lotes', erro: 'teto de tempo', lotes_totais: lotes }
@@ -197,7 +195,7 @@ routerAdd('POST', '/backend/v1/admin/pipeline/rodar', (e) => {
     return { ok: false, etapa: 'lotes', erro: 'nao concluiu em 400 lotes' }
   }
 
-  // ── ETAPAS 3 a 5: as tres rotas admin de coleta (uma chamada cada) ───────
+  // ── ETAPAS 3 e 4: as coletas curtas, por HTTP ───────────────────────────
   const etapaRota = (caminho, timeout) => {
     const r = chamar('POST', caminho, {}, timeout)
     const j = r.json || {}
@@ -212,9 +210,260 @@ routerAdd('POST', '/backend/v1/admin/pipeline/rodar', (e) => {
           ? j.pedidos + ' pedidos / ' + j.linhas + ' linhas'
           : j.itens !== undefined
             ? j.itens + ' itens / ' + j.linhasSap + ' linhas'
-            : j.linhasSap !== undefined
-              ? j.linhasSap + ' linhas SAP'
-              : '',
+            : '',
+    }
+  }
+
+  // ── ETAPA 5: Tipos de Cliente — EMBUTIDA (ver o cabecalho do arquivo) ────
+  // Mesma logica da rota /admin/tipos-cliente/coletar-sap, rodando aqui dentro
+  // para nao passar pelo corte de 120s do caminho HTTP entre workers.
+  const etapaTipos = () => {
+    const SQL_CODE = 'TIPO_CLIENTE_PAINEL'
+    const TOP_N = 19
+    const MAX_PAGINAS = 1200
+    const MIN_LINHAS = 100
+
+    const SQL_TIPOS =
+      'SELECT TOP ' +
+      TOP_N +
+      ' T0."CardCode" AS "codigo_pn", T0."CardName" AS "nome_pn",' +
+      ' T0."validFor" AS "valid_for", T0."CardType" AS "card_type",' +
+      ' T0."QryGroup1" AS "g1", T0."QryGroup2" AS "g2", T0."QryGroup3" AS "g3",' +
+      ' T0."QryGroup4" AS "g4", T0."QryGroup5" AS "g5"' +
+      ' FROM "OCRD" T0' +
+      ' WHERE T0."CardType" IN (\'C\',\'L\') AND T0."CardCode" > :pc' +
+      ' ORDER BY T0."CardCode"'
+
+    const SAP_URL = String(
+      $secrets.get('SAP_B1_URL') || 'https://roland.ananim.com.br/b1s/v1',
+    ).replace(/\/+$/, '')
+    const SAP_DB = $secrets.get('SAP_B1_COMPANY') || 'SBO_ROLAND_PRD'
+    const SAP_USER = $secrets.get('SAP_B1_USER') || ''
+    const SAP_PASS = $secrets.get('SAP_B1_PASSWORD') || ''
+    if (!SAP_USER || !SAP_PASS) {
+      return { ok: false, erro: 'segredos SAP ausentes' }
+    }
+
+    let sid = ''
+    const slCall = (method, path, bodyObj, timeout) => {
+      const headers = { 'Content-Type': 'application/json' }
+      if (sid) headers.Cookie = 'B1SESSION=' + sid
+      const opts = { url: SAP_URL + path, method: method, headers: headers, timeout: timeout || 90 }
+      if (bodyObj !== undefined && bodyObj !== null) opts.body = JSON.stringify(bodyObj)
+      const res = $http.send(opts)
+      let json = null
+      try {
+        json = res.json
+      } catch (_) {
+        json = null
+      }
+      return { status: res.statusCode, json: json, raw: String(res.raw || '') }
+    }
+    const logout = () => {
+      try {
+        slCall('POST', '/Logout', null, 30)
+      } catch (_) {}
+    }
+
+    // 1) LOGIN
+    try {
+      const loginRes = $http.send({
+        url: SAP_URL + '/Login',
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ CompanyDB: SAP_DB, UserName: SAP_USER, Password: SAP_PASS }),
+        timeout: 60,
+      })
+      if (loginRes.statusCode !== 200) {
+        return { ok: false, etapa: 'login', erro: 'HTTP ' + loginRes.statusCode }
+      }
+      sid = loginRes.json && loginRes.json.SessionId ? String(loginRes.json.SessionId) : ''
+      if (!sid) return { ok: false, etapa: 'login', erro: 'sem SessionId' }
+    } catch (err) {
+      return { ok: false, etapa: 'login', erro: String(err.message || err).slice(0, 200) }
+    }
+
+    // 2) CARACTERISTICAS (OCQG bloqueada no SQL -> entidade REST, 64 itens)
+    const props = {}
+    try {
+      for (let sk = 0; sk < 200; sk += 20) {
+        const p = slCall('GET', '/BusinessPartnerProperties?$skip=' + sk, null, 60)
+        if (p.status !== 200) throw new Error('HTTP ' + p.status)
+        const vals = (p.json && p.json.value) || []
+        if (!vals.length) break
+        for (let i = 0; i < vals.length; i++) {
+          const cod = Number(vals[i].PropertyCode)
+          if (isFinite(cod)) props[cod] = String(vals[i].PropertyName || '').trim()
+        }
+      }
+      if (!Object.keys(props).length) throw new Error('BusinessPartnerProperties vazio')
+    } catch (pErr) {
+      logout()
+      return { ok: false, etapa: 'propriedades', erro: String(pErr.message || pErr).slice(0, 200) }
+    }
+
+    // 3) CONSULTA SALVA DE CODIGO FIXO (cria uma vez; PATCH quando o SQL muda)
+    let estadoConsulta = ''
+    try {
+      const atual = slCall('GET', "/SQLQueries('" + SQL_CODE + "')", null, 60)
+      if (atual.status === 200 && atual.json) {
+        const textoAtual = String(atual.json.SqlText || '')
+          .replace(/\s+/g, ' ')
+          .trim()
+        const textoNovo = SQL_TIPOS.replace(/\s+/g, ' ').trim()
+        if (textoAtual === textoNovo) {
+          estadoConsulta = 'mantida'
+        } else {
+          const p = slCall('PATCH', "/SQLQueries('" + SQL_CODE + "')", { SqlText: SQL_TIPOS }, 60)
+          if (p.status !== 200 && p.status !== 204) throw new Error('PATCH HTTP ' + p.status)
+          estadoConsulta = 'atualizada'
+        }
+      } else {
+        const c = slCall(
+          'POST',
+          '/SQLQueries',
+          { SqlCode: SQL_CODE, SqlName: SQL_CODE, SqlText: SQL_TIPOS },
+          60,
+        )
+        if (c.status !== 200 && c.status !== 201) {
+          const p2 = slCall('PATCH', "/SQLQueries('" + SQL_CODE + "')", { SqlText: SQL_TIPOS }, 60)
+          if (p2.status !== 200 && p2.status !== 204) {
+            throw new Error('criacao HTTP ' + c.status + ' / PATCH HTTP ' + p2.status)
+          }
+          estadoConsulta = 'atualizada'
+        } else {
+          estadoConsulta = 'criada'
+        }
+      }
+    } catch (qErr) {
+      logout()
+      return { ok: false, etapa: 'consulta', erro: String(qErr.message || qErr).slice(0, 200) }
+    }
+
+    // 4) PAGINACAO POR KEYSET (CardCode)
+    const rows = []
+    let pagina = 0
+    let pc = ''
+    try {
+      for (pagina = 1; pagina <= MAX_PAGINAS; pagina++) {
+        const param = "pc='" + String(pc).replace(/'/g, "''") + "'"
+        const r = slCall('POST', "/SQLQueries('" + SQL_CODE + "')/List", { ParamList: param }, 90)
+        if (r.status !== 200) throw new Error('pagina ' + pagina + ' HTTP ' + r.status)
+        const vals = (r.json && r.json.value) || (Array.isArray(r.json) ? r.json : [])
+        if (!vals.length) break
+        for (let i = 0; i < vals.length; i++) rows.push(vals[i])
+        pc = String(vals[vals.length - 1].codigo_pn || '')
+        if (vals.length < TOP_N) break
+      }
+    } catch (lErr) {
+      logout()
+      return { ok: false, etapa: 'paginacao', erro: String(lErr.message || lErr).slice(0, 200) }
+    }
+
+    // 5) MAPEAMENTO + DEDUPE por CardCode (JOIN com OCQG refeito aqui)
+    const registros = []
+    const indice = {}
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i]
+      const codigo = String(r.codigo_pn || '')
+        .trim()
+        .toUpperCase()
+      if (!codigo) continue
+      if (indice[codigo] !== undefined) continue
+      const carac = []
+      for (let n = 1; n <= 5; n++) {
+        const marca = String(r['g' + n] == null ? '' : r['g' + n])
+          .trim()
+          .toUpperCase()
+        if (marca === 'Y' && props[n]) carac.push(props[n])
+      }
+      const cf = String(r.card_type || '')
+        .trim()
+        .toUpperCase()
+      indice[codigo] = registros.length
+      registros.push({
+        codigo_pn: codigo,
+        nome_pn: String(r.nome_pn || '').trim(),
+        status_cadastro:
+          String(r.valid_for || '')
+            .trim()
+            .toUpperCase() === 'Y'
+            ? 'Ativo'
+            : 'Inativo',
+        tipo_pn: cf === 'C' ? 'Cliente' : cf === 'L' ? 'Cliente potencial' : '',
+        tipo_cliente: carac.length ? carac[0] : '',
+      })
+    }
+
+    // 6) GUARDAS anti-base-vazia / queda suspeita
+    if (registros.length < MIN_LINHAS) {
+      logout()
+      return { ok: false, etapa: 'retorno vazio', erro: registros.length + ' PN(s)' }
+    }
+    let atuais = 0
+    try {
+      atuais = $app.countRecords('tipos_cliente')
+    } catch (_) {
+      atuais = 0
+    }
+    if (atuais > MIN_LINHAS && registros.length < Math.floor(atuais * 0.7)) {
+      logout()
+      return {
+        ok: false,
+        etapa: 'queda suspeita',
+        erro: registros.length + ' contra ' + atuais,
+      }
+    }
+
+    // 7) GRAVACAO — substituicao atomica
+    let gravados = 0
+    const agoraIso = new Date().toISOString()
+    try {
+      const col = $app.findCollectionByNameOrId('tipos_cliente')
+      $app.runInTransaction((txApp) => {
+        txApp.db().newQuery('DELETE FROM tipos_cliente').execute()
+        for (let i = 0; i < registros.length; i++) {
+          const r = registros[i]
+          const rec = new Record(col)
+          rec.set('codigo_pn', r.codigo_pn)
+          rec.set('nome_pn', r.nome_pn)
+          rec.set('status_cadastro', r.status_cadastro)
+          rec.set('tipo_pn', r.tipo_pn)
+          rec.set('tipo_cliente', r.tipo_cliente)
+          rec.set('data_carga', agoraIso)
+          txApp.save(rec)
+          gravados++
+        }
+      })
+    } catch (txErr) {
+      logout()
+      return { ok: false, etapa: 'gravacao', erro: String(txErr.message || txErr).slice(0, 200) }
+    }
+
+    // 8) Cache de opcoes de filtro do dashboard (TTL 30 min) precisa cair.
+    try {
+      if (typeof globalThis !== 'undefined' && globalThis) {
+        if (globalThis.__skipFilterOptionsCache && globalThis.__skipFilterOptionsCache.clear) {
+          globalThis.__skipFilterOptionsCache.clear()
+        }
+        if (globalThis.__skipDashboardCache && globalThis.__skipDashboardCache.clear) {
+          globalThis.__skipDashboardCache.clear()
+        }
+      }
+    } catch (_) {}
+
+    logout()
+    const comTipo = registros.filter((r) => r.tipo_cliente).length
+    return {
+      ok: true,
+      registros: gravados,
+      detalhe:
+        gravados +
+        ' PN gravados (' +
+        comTipo +
+        ' com caracteristica, ' +
+        (registros.length - comTipo) +
+        ' sem)',
     }
   }
 
@@ -247,24 +496,33 @@ routerAdd('POST', '/backend/v1/admin/pipeline/rodar', (e) => {
   // A ordem importa: consolidacao sozinha no inicio, a etapa mais pesada no fim.
   //
   // TIMEOUTS (medidos em 04/12/2026 — nao apertar sem medir de novo):
-  //   Pedidos       32s  -> 300s de folga
-  //   Estoque       62s  -> 300s
-  //   Tipos Cliente 114s -> 300s (com 110s esta etapa falhava SEMPRE: 114 > 110.
-  //   Era o defeito mais caro, porque e a base do filtro de Tipo de Cliente.)
-  // O teto real e o TETO_MS acima; o timeout por chamada so precisa ser maior
-  // que a etapa mais lenta vista.
+  //   Pedidos 32s | Estoque 62s | NetSales 30s -> todos por HTTP, 300s de folga.
+  //   Tipos de Cliente 114s -> EMBUTIDA, nao passa por HTTP (o caminho HTTP
+  //   entre workers corta em 120s e derrubava a etapa).
   cronometrar('netsales', etapaNetsales)
   cronometrar('consolidacao', etapaConsolidacao)
   cronometrar('estoque', () => etapaRota('/admin/estoque/coletar-sap', 300))
   cronometrar('pedidos', () => etapaRota('/admin/pedidos-abertos/coletar-sap', 300))
-  cronometrar('tipos_cliente', () => etapaRota('/admin/tipos-cliente/coletar-sap', 300))
+  cronometrar('tipos_cliente', etapaTipos)
 
   const total = Date.now() - startedAt
   const falhas = etapas.filter((x) => !x.ok).length
 
   let resumo = ''
+  let detalheFalhas = ''
   for (let i = 0; i < etapas.length; i++) {
-    resumo += (i ? ' | ' : '') + etapas[i].etapa + '=' + (etapas[i].ok ? 'ok' : 'FALHA')
+    const it = etapas[i]
+    resumo += (i ? ' | ' : '') + it.etapa + '=' + (it.ok ? 'ok' : 'FALHA')
+    if (!it.ok && it.detalhe) {
+      detalheFalhas +=
+        (detalheFalhas ? ' ;; ' : '') +
+        it.etapa +
+        ': ' +
+        String((it.detalhe && (it.detalhe.erro || it.detalhe.etapa)) || 'falha sem detalhe').slice(
+          0,
+          160,
+        )
+    }
   }
 
   logAction(
@@ -276,7 +534,9 @@ routerAdd('POST', '/backend/v1/admin/pipeline/rodar', (e) => {
       '. Duracao ' +
       total +
       'ms. ' +
-      (falhas ? falhas + ' etapa(s) com falha.' : 'Todas as etapas concluidas.') +
+      (falhas
+        ? falhas + ' etapa(s) com falha' + (detalheFalhas ? ' -> ' + detalheFalhas : '')
+        : 'Todas concluidas') +
       (viaChave ? ' (via chave de servico)' : ' (manual)'),
   )
 

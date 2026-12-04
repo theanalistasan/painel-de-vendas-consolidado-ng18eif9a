@@ -77,10 +77,31 @@ var __consolidarStepHandler = (e) => {
   }
 
   const consolidarGuard = (e, modo) => {
-    if (modo === 'admin') requireRoleRoute(e, 'admin')
-    else requireAuthRoute(e)
+    // 04/12/2026 — SERVICO INTERNO DO PIPELINE: o cron das 08:15 chama esta rota
+    // de dentro do pod sem sessao de usuario; a credencial dele e a chave
+    // X-Sap-Sync-Key. Sem esta brecha o /step da consolidacao automatica levava
+    // 401. Usuario logado continua entrando pelo role; sem credencial -> 401.
+    const chaveCron = $secrets.get('SAP_SYNC_KEY') || ''
+    const chaveRecebida = e.request.header.get('X-Sap-Sync-Key') || ''
+    const ehChaveServico = !!chaveCron && chaveRecebida === chaveCron
+    if (!ehChaveServico) {
+      if (modo === 'admin') requireRoleRoute(e, 'admin')
+      else requireAuthRoute(e)
+    }
     try {
-      auditComOrigem($app, 'consolidar_' + modo, e.auth, 'consolidar/' + modo + ' autorizado', e)
+      auditComOrigem(
+        $app,
+        'consolidar_' + modo,
+        ehChaveServico ? null : e.auth,
+        'consolidar/' +
+          modo +
+          ' autorizado (' +
+          (ehChaveServico
+            ? 'chave de servico do pipeline'
+            : 'usuario ' + String((e.auth && e.auth.get('email')) || '')) +
+          ')',
+        e,
+      )
     } catch (_) {}
     return null
   }
