@@ -27,7 +27,7 @@ routerAdd('GET', '/backend/v1/netsales/comparar', (e) => {
         'COALESCE(SUM(mercadoria),0) AS m, ' +
         'COALESCE(SUM(mercadoria + vat + distrib + stckdst - ' +
         '  CASE WHEN impostos > 0 THEN impostos ELSE 0 END),0) AS liq ' +
-        'FROM netsales_staging_cursor WHERE docdate >= {:i} AND docdate <= {:c}',
+        'FROM netsales_staging_cursor WHERE docdate >= {:i} AND docdate < {:c}',
     )
     .bind({ i: inicio, c: corte })
     .all(st)
@@ -40,7 +40,7 @@ routerAdd('GET', '/backend/v1/netsales/comparar', (e) => {
       'SELECT COUNT(*) AS l, COUNT(DISTINCT chave_documento) AS n, ' +
         'COALESCE(SUM(valor_mercadoria),0) AS m, ' +
         'COALESCE(SUM(valor_liquido),0) AS liq ' +
-        'FROM netsales WHERE docdate >= {:i} AND docdate <= {:c}',
+        'FROM netsales WHERE docdate >= {:i} AND docdate < {:c}',
     )
     .bind({ i: inicio, c: corte })
     .all(ns)
