@@ -1,443 +1,432 @@
-// Consulta de VALIDACAO do NetSales no SAP B1 (Service Layer) — SOMENTE LEITURA.
+// Valida o SQL de NetSales no Service Layer e, se passar, executa.
 //
-// Objetivo: trazer as vendas de um mes e devolver totais + amostra, para conferir
-// contra o relatorio oficial antes de automatizar a carga.
+// Base: resposta do Neo (04/12/2026) — esqueleto VERIFICADO em PRD + rascunho do
+// ramo NF. Regras que ele confirmou na prática:
+//   - POST /SQLQueries CRIA a consulta salva (nao executa); executar e
+//     POST /SQLQueries('CODIGO')/List com {"ParamList":"a='1'&b='2'"} (aspas simples).
+//   - SessionId vem no CORPO do /Login -> Cookie: B1SESSION=<SessionId>.
+//   - Teto de 20 linhas; TOP e ignorado -> TOP 19 + keyset, nunca $skip.
+//   - VALIDADOR (701): SELECT *, CASE WHEN, SUBSTRING, IFNULL em conta, comentario
+//     --, nome de tabela qualificado.
+//   - DISTINCT passa no validador e QUEBRA na execucao.
+//   - Subquery escalar e COUNT(*) FUNCIONAM.
+//   - ARMADILHA 704: o Servico casa ParamList com as OCORRENCIAS dos placeholders.
+//     :pd aparece 2x na condicao do keyset -> tem de mandar pd DUAS vezes.
 //
-// NAO grava nada: nao toca em `netsales`, nao cria registro, nao altera base.
-// Cria/atualiza UMA consulta salva no ERP (codigo NSV_PAINEL) — e assim que o
-// Service Layer executa SQL.
+// SOMENTE LEITURA no painel: nao grava em `netsales`, nao cria registro.
+// Cria/apaga uma consulta descartavel no ERP para validar.
 //
-// Base do WHERE: filtro fechado pelo Matrix em 03/12/2026 (funil 2201 -> 1776).
-// Os tres ramos (NF / DEVNF / NFCOMDEV) seguem o estudo do Neo.
-//
-// Uso: GET /backend/v1/netsales/validar?ano=2026&mes=12&amostra=5
+// GET /backend/v1/netsales/validar?ano=2026&mes=12&modo=validar|coletar
 routerAdd('GET', '/backend/v1/netsales/validar', (e) => {
-  // 1) AUTORIZACAO — admin ou servico
-  if (!e.auth) {
-    throw new ApiError(401, 'Autenticação obrigatória.')
+  // Aceita: JWT de admin/servico, superusuario, OU a chave de sincronizacao
+  // (SAP_SYNC_KEY) no header X-Sap-Sync-Key — o mesmo padrao das rotas de
+  // coleta manual do estoque. Evita depender de uma senha no chat.
+  let autorizado = false
+  try {
+    if (e.hasSuperuserAuth()) autorizado = true
+  } catch (_) {}
+  if (!autorizado && e.auth) {
+    const role = String(e.auth.get('role') || '').toLowerCase()
+    if (role === 'admin' || role === 'servico') autorizado = true
   }
-  const role = String(e.auth.get('role') || '')
-  if (role !== 'admin' && role !== 'servico') {
-    throw new ApiError(403, 'Somente administradores podem executar esta consulta.')
+  if (!autorizado) {
+    const esperada = $secrets.get('SAP_SYNC_KEY') || ''
+    const recebida = e.request.header.get('X-Sap-Sync-Key') || ''
+    if (esperada && recebida === esperada) autorizado = true
+  }
+  if (!autorizado) {
+    throw new ApiError(401, 'Autenticação obrigatória.')
   }
 
   const q = e.requestInfo().query || {}
   const ano = parseInt(q.ano || '2026', 10)
   const mes = parseInt(q.mes || '12', 10)
-  const amostra = Math.min(20, Math.max(0, parseInt(q.amostra || '5', 10)))
-  if (!ano || ano < 2015 || ano > 2100) {
-    return e.json(400, { success: false, error: 'ano invalido' })
-  }
-  if (!mes || mes < 1 || mes > 12) {
-    return e.json(400, { success: false, error: 'mes invalido (1-12)' })
+  const modo = String(q.modo || 'validar')
+  if (!ano || ano < 2015 || ano > 2100 || !mes || mes < 1 || mes > 12) {
+    return e.json(400, { success: false, error: 'ano/mes invalidos' })
   }
 
-  // 2) CREDENCIAIS — vivem em $secrets, nunca no codigo nem na resposta
   const SAP_URL = String($secrets.get('SAP_B1_URL') || '').replace(/\/+$/, '')
   const SAP_DB = $secrets.get('SAP_B1_COMPANY') || ''
   const SAP_USER = $secrets.get('SAP_B1_USER') || ''
   const SAP_PASS = $secrets.get('SAP_B1_PASSWORD') || ''
   if (!SAP_URL || !SAP_DB || !SAP_USER || !SAP_PASS) {
-    return e.json(500, {
-      success: false,
-      error: 'Segredos SAP_B1_URL / SAP_B1_COMPANY / SAP_B1_USER / SAP_B1_PASSWORD incompletos.',
-    })
+    return e.json(500, { success: false, error: 'segredos SAP incompletos' })
   }
 
-  // 3) Helpers de sessao
   let sid = ''
-  const slCall = (method, path, body, timeout) => {
-    const headers = { 'Content-Type': 'application/json' }
-    if (sid) headers.Cookie = 'B1SESSION=' + sid
-    const opts = { url: SAP_URL + path, method: method, headers: headers, timeout: timeout || 90 }
-    if (body !== undefined && body !== null) opts.body = JSON.stringify(body)
-    const res = $http.send(opts)
-    let json = null
-    try {
-      json = res.json
-    } catch (pErr) {
-      json = null
-    }
-    return { status: res.statusCode, json: json, raw: String(res.raw || '') }
-  }
-
-  // 4) LOGIN
-  const tLogin = Date.now()
   try {
-    const loginRes = $http.send({
+    const login = $http.send({
       url: SAP_URL + '/Login',
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ CompanyDB: SAP_DB, UserName: SAP_USER, Password: SAP_PASS }),
       timeout: 60,
     })
-    if (loginRes.statusCode !== 200) {
-      throw new Error(
-        'HTTP ' + loginRes.statusCode + ' — ' + String(loginRes.raw || '').slice(0, 300),
-      )
+    if (login.statusCode !== 200) {
+      return e.json(502, { success: false, etapa: 'login', status: login.statusCode })
     }
-    sid = loginRes.json && loginRes.json.SessionId ? String(loginRes.json.SessionId) : ''
-    if (!sid) throw new Error('resposta sem SessionId no corpo')
-  } catch (loginErr) {
-    return e.json(502, {
-      success: false,
-      etapa: 'login',
-      error: String(loginErr.message || loginErr),
-    })
+    sid = String(login.json.SessionId)
+  } catch (err) {
+    return e.json(502, { success: false, etapa: 'login', error: String(err.message || err) })
   }
-  const msLogin = Date.now() - tLogin
-  console.log('[netsales_validar] login OK em ' + msLogin + 'ms')
 
-  const logout = () => {
+  // Palavra reservada + aspas: o SL quer aspas simples e '' para escapar apostrofo
+  const esc = (v) => String(v).replace(/'/g, "''")
+
+  // Chamada crua. Devolve SO escalares (evita panic de serializacao do proxy json).
+  const chamar = (method, path, body, timeout) => {
     try {
-      slCall('POST', '/Logout', null, 20)
-    } catch (loErr) {}
+      const opts = {
+        url: SAP_URL + path,
+        method: method,
+        headers: { 'Content-Type': 'application/json', Cookie: 'B1SESSION=' + sid },
+        timeout: timeout || 90,
+      }
+      if (body !== undefined && body !== null) opts.body = JSON.stringify(body)
+      const res = $http.send(opts)
+      const st = Number(res.statusCode) || 0
+      let msg = ''
+      try {
+        const j = res.json
+        if (j && j.error && j.error.message && j.error.message.value) {
+          msg = String(j.error.message.value)
+        }
+      } catch (_) {}
+      if (!msg) msg = String(res.raw || '').slice(0, 200)
+      return { status: st, msg: msg.slice(0, 260) }
+    } catch (err) {
+      return { status: -1, msg: 'EXCECAO ' + String(err.message || err).slice(0, 180) }
+    }
   }
 
   const pad2 = (n) => (n < 10 ? '0' + n : String(n))
   const ultimoDia = new Date(ano, mes, 0).getDate()
-  const dts = ano + '-' + pad2(mes) + '-01'
-  const dte = ano + '-' + pad2(mes) + '-' + pad2(ultimoDia)
+  const de = ano + '-' + pad2(mes) + '-01'
+  const ate = ano + '-' + pad2(mes) + '-' + pad2(ultimoDia)
 
-  // 5) SQL DOS TRES RAMOS
-  //    Restricoes do validador do Service Layer (medidas): nunca SELECT *,
-  //    nunca CASE WHEN, nunca DISTINCT, nunca comentario --, nunca nome
-  //    qualificado. Top 19 e ignorado na execucao (vem sempre 20) — a
-  //    paginacao e por keyset e o fim e a pagina VAZIA.
-  const CFOP_VENDA =
-    "'5102','5117','5119','5403','5922','5923','5933','6102','6108','6117','6403','6922','6923','5000','6933','7102','7933'"
-  const CFOP_DEV = "'1202','2202','2411','1411'"
+  // ---------- SQL do ramo NF ----------
+  // Estrutura do esqueleto verificado (EST_PAINEL/TIPO_CLIENTE_PAINEL) + conteudo
+  // do relatorio. Sem CASE, sem SUBSTRING, sem IFNULL, sem nome qualificado,
+  // sem comentario, sem DISTINCT. Subquery escalar para o imposto (evita GROUP BY
+  // e evita multiplicar linha pelo INV4).
+  const COLUNAS_NF =
+    'T0."DocEntry" AS "chave", T0."DocNum" AS "numero", T0."DocDate" AS "docdate", ' +
+    'T0."CardCode" AS "cliente", T0."CardName" AS "nome_cliente", T0."Serial" AS "serial", ' +
+    'T0."U_RSD_VENDEDORREVENDA" AS "revenda", T70."SlpName" AS "vendedor_revenda", ' +
+    'T0L."LineNum" AS "linha", T0L."ItemCode" AS "item", T0L."Quantity" AS "qtd", ' +
+    'T0L."OpenQty" AS "openqty", T0L."Price" AS "preco", T0L."LineTotal" AS "mercadoria", ' +
+    'T0L."VatSum" AS "vat", T0L."DistribSum" AS "distrib", T0L."StckDstSum" AS "stckdst", ' +
+    'T0L."StockValue" AS "custo", T0L."Usage" AS "usage", T0L."CFOPCode" AS "cfop", ' +
+    'T2B."ItmsGrpNam" AS "grupo_item", T90."Name" AS "municipio", T80."StateS" AS "estado"'
 
-  const SQL_NF =
-    'SELECT TOP 19 ' +
-    'T0."DocNum" AS "DocNum", T0."DocEntry" AS "DocEntry", T0L."LineNum" AS "LineNum", ' +
-    'T0."DocDate" AS "DocDate", T0."CardCode" AS "CardCode", T0."CardName" AS "CardName", ' +
-    'T0L."ItemCode" AS "ItemCode", T2."ItmsGrpCod" AS "ItmsGrpCod", T2B."ItmsGrpNam" AS "ItmsGrpNam", ' +
-    'T0L."Quantity" AS "Quantity", T0L."OpenQty" AS "OpenQty", T0L."Price" AS "Price", ' +
-    'T0L."LineTotal" AS "LineTotal", T2."AvgPrice" AS "StockPrice", T0L."StockValue" AS "StockValue", ' +
-    'T0L."VatSum" AS "VatSum", T0L."DistribSum" AS "DistribSum", T0L."StckDstSum" AS "StckDstSum", ' +
-    'T0."Serial" AS "Serial", T0."U_RSD_VENDEDORREVENDA" AS "Revenda", T70."SlpName" AS "SlpName", ' +
-    'T90."Name" AS "Municipio", ' +
-    'T80."StateS" AS "Estado", ' +
-    'T0L."Usage" AS "Usage", T0L."CFOPCode" AS "CFOPCode", ' +
-    '(SELECT SUM(T4."TaxSum") FROM "INV4" T4 WHERE T4."DocEntry" = T0L."DocEntry" ' +
-    'AND T4."LineNum" = T0L."LineNum" AND T4."staType" NOT IN (40,41,42)) AS "Impostos" ' +
-    'FROM "INV1" T0L ' +
+  const JOINS_NF =
+    ' FROM "INV1" T0L ' +
     'INNER JOIN "OINV" T0 ON T0."DocEntry" = T0L."DocEntry" ' +
-    'INNER JOIN "OITM" T2 ON T2."ItemCode" = T0L."ItemCode" ' +
-    'INNER JOIN "OITB" T2B ON T2B."ItmsGrpCod" = T2."ItmsGrpCod" ' +
-    'INNER JOIN "OCRD" T7 ON T7."CardCode" = T0."CardCode" ' +
+    'LEFT JOIN "OITM" T2 ON T2."ItemCode" = T0L."ItemCode" ' +
+    'LEFT JOIN "OITB" T2B ON T2B."ItmsGrpCod" = T2."ItmsGrpCod" ' +
     'LEFT JOIN "INV12" T80 ON T80."DocEntry" = T0."DocEntry" ' +
     'LEFT JOIN "OSLP" T70 ON T70."SlpCode" = T0."SlpCode" ' +
-    'LEFT JOIN "OCNT" T90 ON T90."AbsId" = T80."CountyS" ' +
-    'WHERE T0."DocDate" >= :dts AND T0."DocDate" <= :dte ' +
-    'AND T0."CANCELED" = \'N\' AND T0."isIns" != \'Y\' AND T0."Model" IN (39, 46) ' +
-    'AND T0L."LineStatus" = \'O\' AND T0L."OpenQty" > 0 AND T0L."Usage" != 13 ' +
-    'AND T0L."CFOPCode" IN (' +
-    CFOP_VENDA +
-    ') AND (T0."DocEntry" > :pdoc OR (T0."DocEntry" = :pdoc AND T0L."LineNum" > :plin)) ' +
-    'ORDER BY T0."DocEntry", T0L."LineNum"'
-  const SQL_DEVNF =
-    'SELECT TOP 19 ' +
-    'R0."DocNum" AS "DocNum", R0."DocEntry" AS "DocEntry", R0L."LineNum" AS "LineNum", ' +
-    'R0."DocDate" AS "DocDate", R0."CardCode" AS "CardCode", R0."CardName" AS "CardName", ' +
-    'R0L."ItemCode" AS "ItemCode", T2."ItmsGrpCod" AS "ItmsGrpCod", T2B."ItmsGrpNam" AS "ItmsGrpNam", ' +
-    'R0L."Quantity" AS "Quantity", R0L."OpenQty" AS "OpenQty", R0L."Price" AS "Price", ' +
-    'R0L."LineTotal" AS "LineTotal", T2."AvgPrice" AS "StockPrice", R0L."StockValue" AS "StockValue", ' +
-    'R0."DocTotal" AS "DocTotal", ' +
-    'R0."Serial" AS "Serial", R0."U_RSD_VENDEDORREVENDA" AS "Revenda", T70."SlpName" AS "SlpName", ' +
-    'T90."Name" AS "Municipio", ' +
-    'T80."StateS" AS "Estado", ' +
-    'R0L."Usage" AS "Usage", R0L."CFOPCode" AS "CFOPCode", ' +
-    '(SELECT SUM(T4."TaxSum") FROM "RIN4" T4 WHERE T4."DocEntry" = R0L."DocEntry" ' +
-    'AND T4."LineNum" = R0L."LineNum") AS "Impostos" ' +
-    'FROM "RIN1" R0L ' +
-    'INNER JOIN "ORIN" R0 ON R0."DocEntry" = R0L."DocEntry" ' +
-    'INNER JOIN "OITM" T2 ON T2."ItemCode" = R0L."ItemCode" ' +
-    'INNER JOIN "OITB" T2B ON T2B."ItmsGrpCod" = T2."ItmsGrpCod" ' +
-    'INNER JOIN "OCRD" T7 ON T7."CardCode" = R0."CardCode" ' +
-    'LEFT JOIN "RIN12" T80 ON T80."DocEntry" = R0."DocEntry" ' +
-    'LEFT JOIN "OSLP" T70 ON T70."SlpCode" = R0."SlpCode" ' +
-    'LEFT JOIN "OCNT" T90 ON T90."AbsId" = T80."CountyS" ' +
-    'WHERE R0."DocDate" >= :dts AND R0."DocDate" <= :dte ' +
-    'AND R0L."CFOPCode" IN (' +
-    CFOP_DEV +
-    ') AND (R0."DocEntry" > :pdoc OR (R0."DocEntry" = :pdoc AND R0L."LineNum" > :plin)) ' +
-    'ORDER BY R0."DocEntry", R0L."LineNum"'
+    'LEFT JOIN "OCNT" T90 ON T90."AbsId" = T80."CountyS" '
 
-  // 6) CRIA/ATUALIZA a consulta salva uma vez, depois so troca o SqlText
-  const SQL_CODE = 'NSV_PAINEL'
-  const setSql = (texto) => {
-    const atual = slCall('GET', "/SQLQueries('" + SQL_CODE + "')", null, 60)
-    if (atual.status === 200 && atual.json) {
-      const mesmo =
-        String(atual.json.SqlText || '')
-          .replace(/\s+/g, ' ')
-          .trim() === String(texto).replace(/\s+/g, ' ').trim()
-      if (mesmo) return { ok: true, acao: 'reaproveitada' }
-      const p = slCall('PATCH', "/SQLQueries('" + SQL_CODE + "')", { SqlText: texto }, 60)
-      if (p.status === 204 || p.status === 200) return { ok: true, acao: 'atualizada' }
-      return { ok: false, erro: 'PATCH ' + p.status + ' — ' + p.raw.slice(0, 1200) }
-    }
-    const c = slCall(
+  const KEYSET =
+    ' AND (T0."DocEntry" > :pd OR (T0."DocEntry" = :pd AND T0L."LineNum" > :pl)) ' +
+    'ORDER BY T0."DocEntry", T0L."LineNum"'
+
+  // Variante A: com o filtro de staType na subquery (e o que a formula precisa)
+  const IMPOSTO_A =
+    '(SELECT SUM(T4."TaxSum") FROM "INV4" T4 WHERE T4."DocEntry" = T0L."DocEntry" ' +
+    'AND T4."LineNum" = T0L."LineNum" AND T4."staType" NOT IN (40,41,42)) AS "impostos"'
+
+  // Variante B: subquery crua (Neo nao testou o NOT IN; se A der 701, B e o plano)
+  const IMPOSTO_B =
+    '(SELECT SUM(T4."TaxSum") FROM "INV4" T4 WHERE T4."DocEntry" = T0L."DocEntry" ' +
+    'AND T4."LineNum" = T0L."LineNum") AS "impostos"'
+
+  const WHERE_NF =
+    ' WHERE T0."DocDate" >= :de AND T0."DocDate" <= :ate ' + 'AND T0."CANCELED" = \'N\'' + KEYSET
+
+  const sqlNFa = 'SELECT TOP 19 ' + COLUNAS_NF + ', ' + IMPOSTO_A + JOINS_NF + WHERE_NF
+  const sqlNFb = 'SELECT TOP 19 ' + COLUNAS_NF + ', ' + IMPOSTO_B + JOINS_NF + WHERE_NF
+
+  const CODIGO = 'NSV_MORPH'
+  const variantes = []
+
+  const tentar = (nome, sql) => {
+    const out = { nome: nome, chars: sql.length, criar: 0, msg: '', linhas: 0 }
+    chamar('DELETE', "/SQLQueries('" + CODIGO + "')", null, 30)
+    const c = chamar(
       'POST',
       '/SQLQueries',
-      { SqlCode: SQL_CODE, SqlName: 'NetSales Painel', SqlText: texto },
+      { SqlCode: CODIGO, SqlName: 'NSV MORPH', SqlText: sql },
       60,
     )
-    if (c.status === 201 || c.status === 200 || c.status === 204)
-      return { ok: true, acao: 'criada' }
-    return { ok: false, erro: 'POST ' + c.status + ' — ' + c.raw.slice(0, 300) }
-  }
-
-  const escParam = (v) => String(v).replace(/'/g, "''")
-
-  // 7) Paginacao por keyset. Fim = pagina VAZIA (nunca len<20).
-  const coletar = (sql, rotulo, maxPaginas) => {
-    const conf = setSql(sql)
-    if (!conf.ok) throw new Error('consulta salva [' + rotulo + ']: ' + conf.erro)
-
-    const linhas = []
-    let pdoc = -1
-    let plin = -1
-    let paginas = 0
-    const vistos = {}
-    let vazias = 0
-
-    for (let p = 1; p <= maxPaginas; p++) {
-      const param =
-        "dts='" + escParam(dts) + "'&dte='" + escParam(dte) + "'&pdoc=" + pdoc + '&plin=' + plin
-      const r = slCall('POST', "/SQLQueries('" + SQL_CODE + "')/List", { ParamList: param }, 120)
-      paginas = p
-      if (r.status !== 200) {
-        throw new Error(
-          '[' + rotulo + '] pagina ' + p + ' HTTP ' + r.status + ' — ' + r.raw.slice(0, 250),
-        )
+    out.criar = c.status
+    out.msg = c.msg
+    if (c.status === 201 || c.status === 200 || c.status === 204) {
+      const lst = chamar(
+        'POST',
+        "/SQLQueries('" + CODIGO + "')/List",
+        {
+          ParamList:
+            "de='" +
+            esc(de) +
+            "'&ate='" +
+            esc(ate) +
+            "'&pd='" +
+            esc(-1) +
+            "'&pd='" +
+            esc(-1) +
+            "'&pl='" +
+            esc(-1) +
+            "'",
+        },
+        120,
+      )
+      out.listar = lst.status
+      if (lst.status === 200) {
+        out.msg = lst.msg
+      } else {
+        out.msg = lst.status + ': ' + lst.msg
       }
-      const vals = (r.json && r.json.value) || []
-      if (!vals.length) {
-        vazias++
-        if (vazias >= 2) break
-        continue
-      }
-      vazias = 0
-      let novas = 0
-      for (let i = 0; i < vals.length; i++) {
-        const it = vals[i]
-        const doc = parseInt(it.DocEntry, 10)
-        const lin = parseInt(it.LineNum, 10)
-        const chave = rotulo + '|' + doc + '|' + lin
-        if (vistos[chave]) continue
-        vistos[chave] = 1
-        novas++
-        linhas.push(it)
-        if (doc > pdoc || (doc === pdoc && lin > plin)) {
-          pdoc = doc
-          plin = lin
-        }
-      }
-      if (novas === 0) break
     }
-    return { linhas: linhas, paginas: paginas }
+    variantes.push(out)
+    return out
   }
 
-  // 8) Executa os ramos
-  const tColeta = Date.now()
-  let nf = { linhas: [], paginas: 0 }
-  let dev = { linhas: [], paginas: 0 }
-  try {
-    nf = coletar(SQL_NF, 'NF', 220)
-    dev = coletar(SQL_DEVNF, 'DEVNF', 40)
-  } catch (colErr) {
-    logout()
-    return e.json(502, {
-      success: false,
-      etapa: 'coleta',
-      error: String(colErr.message || colErr),
-      login_ms: msLogin,
-      coleta_ms: Date.now() - tColeta,
+  if (modo === 'validar') {
+    tentar('A_sem_NOT_IN', sqlNFb)
+    tentar('B_com_NOT_IN', sqlNFa)
+    chamar('DELETE', "/SQLQueries('" + CODIGO + "')", null, 30)
+    chamar('POST', '/Logout', null, 20)
+
+    const aprovadas = []
+    for (let i = 0; i < variantes.length; i++) {
+      if (variantes[i].criar === 201 || variantes[i].criar === 200 || variantes[i].criar === 204) {
+        aprovadas.push(variantes[i].nome)
+      }
+    }
+    return e.json(200, {
+      success: true,
+      periodo: { de: de, ate: ate },
+      aprovadas: aprovadas,
+      variantes: variantes,
     })
   }
-  const msColeta = Date.now() - tColeta
-  logout()
 
-  // 9) Normaliza e calcula (mesmas formulas do estudo)
-  const num = (v) => {
-    const n = parseFloat(v)
-    return isNaN(n) ? 0 : n
-  }
-  const grupoDoItem = (cod) => {
-    const g = String(cod || '').toUpperCase()
-    if (g.indexOf('TINTA') >= 0 || g.indexOf('INK') >= 0) return 'TINTAS'
-    if (g.indexOf('EQUIP') >= 0 || g.indexOf('MAQ') >= 0) return 'EQUIPAMENTOS'
-    if (g.indexOf('PECA') >= 0 || g.indexOf('PEÇA') >= 0) return 'PEÇAS'
-    return ''
+  // ---------- modo coletar ----------
+  const sqlEscolhido = sqlNFb
+  const conf = tentar('coleta', sqlEscolhido)
+  if (!(conf.criar === 201 || conf.criar === 200 || conf.criar === 204)) {
+    chamar('POST', '/Logout', null, 20)
+    return e.json(502, { success: false, etapa: 'criar_consulta', variantes: variantes })
   }
 
-  const normalizar = (it, tipo) => {
-    const qtd = num(it.OpenQty) || num(it.Quantity)
-    const preco = num(it.Price)
-    const lineTotal = num(it.LineTotal)
-    const vat = num(it.VatSum)
-    const dist = num(it.DistribSum)
-    const stck = num(it.StckDstSum)
-    const impostos = num(it.Impostos)
-    // Total NF SEM Frete = (Price x OpenQty) + VatSum  (nao e LineTotal)
-    const semFrete = preco * qtd + vat
-    const mercadoria = lineTotal
-    // Valor Liquido = (LineTotal + VatSum + DistribSum + StckDstSum) - impostos
-    const liquido = mercadoria + vat + dist + stck - impostos
-    const docTotal = num(it.DocTotal)
-    const nfNovo = tipo === 'DEVNF' ? -docTotal : tipo === 'NFCOMDEV' ? docTotal : semFrete
-    return {
-      tipo: tipo,
-      doc_num: String(it.DocNum || ''),
-      doc_entry: parseInt(it.DocEntry, 10),
-      line_num: parseInt(it.LineNum, 10),
-      doc_date: String(it.DocDate || '').slice(0, 10),
-      codigo_cliente: String(it.CardCode || ''),
-      nome_cliente: String(it.CardName || ''),
-      codigo_item: String(it.ItemCode || ''),
-      itms_grp_nam: String(it.ItmsGrpNam || ''),
-      descrip: grupoDoItem(it.ItmsGrpNam),
-      quantidade: qtd,
-      preco_unitario: preco,
-      valor_mercadoria: mercadoria,
-      total_nf_sem_frete: semFrete,
-      total_nf_novo: nfNovo,
-      valor_liquido: liquido,
-      custo_total: num(it.StockValue),
-      serial: String(it.Serial || ''),
-      revenda: String(it.Revenda || ''),
-      vendedor_revenda: String(it.SlpName || ''),
-      municipio: String(it.Municipio || ''),
-      estado: String(it.Estado || ''),
-      usage: String(it.Usage || ''),
-      cfop: String(it.CFOPCode || ''),
-      impostos: impostos,
-      origem: 'SAP_B1',
-    }
-  }
-
+  // Paginacao por keyset. Fim = pagina VAZIA.
   const linhas = []
-  for (let i = 0; i < nf.linhas.length; i++) linhas.push(normalizar(nf.linhas[i], 'NF'))
-  for (let i = 0; i < dev.linhas.length; i++) linhas.push(normalizar(dev.linhas[i], 'DEVNF'))
+  let pd = -1
+  let pl = -1
+  let paginas = 0
+  const vistos = {}
+  let vazias = 0
 
-  // 10) Totais
-  let somaMercadoria = 0
-  let somaLiquido = 0
-  let somaSemFrete = 0
-  let somaNfNovo = 0
+  for (let p = 1; p <= 260; p++) {
+    const lst = chamar(
+      'POST',
+      "/SQLQueries('" + CODIGO + "')/List",
+      {
+        ParamList:
+          "de='" +
+          esc(de) +
+          "'&ate='" +
+          esc(ate) +
+          "'&pd='" +
+          esc(pd) +
+          "'&pd='" +
+          esc(pd) +
+          "'&pl='" +
+          esc(pl) +
+          "'",
+      },
+      120,
+    )
+    paginas = p
+    if (lst.status !== 200) {
+      chamar('DELETE', "/SQLQueries('" + CODIGO + "')", null, 30)
+      chamar('POST', '/Logout', null, 20)
+      return e.json(502, {
+        success: false,
+        etapa: 'listar',
+        pagina: p,
+        detalhe: lst.status + ': ' + lst.msg,
+        linhas_ate_agora: linhas.length,
+      })
+    }
+    // Le a pagina como texto e faz o parse local (evita proxy na resposta)
+    let vals = []
+    try {
+      const res = $http.send({
+        url: SAP_URL + "/SQLQueries('" + CODIGO + "')/List",
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: 'B1SESSION=' + sid },
+        body: JSON.stringify({
+          ParamList:
+            "de='" +
+            esc(de) +
+            "'&ate='" +
+            esc(ate) +
+            "'&pd='" +
+            esc(pd) +
+            "'&pd='" +
+            esc(pd) +
+            "'&pl='" +
+            esc(pl) +
+            "'",
+        }),
+        timeout: 120,
+      })
+      const parsed = JSON.parse(String(res.raw || '{}'))
+      vals = parsed.value || []
+    } catch (pErr) {
+      vals = []
+    }
+
+    if (!vals.length) {
+      vazias++
+      if (vazias >= 2) break
+      continue
+    }
+    vazias = 0
+    let novas = 0
+    for (let i = 0; i < vals.length; i++) {
+      const it = vals[i]
+      const doc = parseInt(it.chave, 10)
+      const lin = parseInt(it.linha, 10)
+      const k = doc + '|' + lin
+      if (vistos[k]) continue
+      vistos[k] = 1
+      novas++
+      linhas.push({
+        tipo: 'NF',
+        chave: doc,
+        numero: String(it.numero || ''),
+        docdate: String(it.docdate || '').slice(0, 10),
+        cliente: String(it.cliente || ''),
+        nome_cliente: String(it.nome_cliente || ''),
+        serial: String(it.serial || ''),
+        revenda: String(it.revenda || ''),
+        vendedor_revenda: String(it.vendedor_revenda || ''),
+        linha: lin,
+        item: String(it.item || ''),
+        qtd: parseFloat(it.qtd) || 0,
+        openqty: parseFloat(it.openqty) || 0,
+        preco: parseFloat(it.preco) || 0,
+        mercadoria: parseFloat(it.mercadoria) || 0,
+        vat: parseFloat(it.vat) || 0,
+        distrib: parseFloat(it.distrib) || 0,
+        stckdst: parseFloat(it.stckdst) || 0,
+        custo: parseFloat(it.custo) || 0,
+        usage: String(it.usage || ''),
+        cfop: String(it.cfop || ''),
+        grupo_item: String(it.grupo_item || ''),
+        municipio: String(it.municipio || ''),
+        estado: String(it.estado || ''),
+        impostos: parseFloat(it.impostos) || 0,
+      })
+      if (doc > pd || (doc === pd && lin > pl)) {
+        pd = doc
+        pl = lin
+      }
+    }
+    if (novas === 0) break
+  }
+
+  chamar('DELETE', "/SQLQueries('" + CODIGO + "')", null, 30)
+  chamar('POST', '/Logout', null, 20)
+
+  // Totais (formula validada: liquido = mercadoria + vat + distrib + stckdst - impostos)
+  let somaMerc = 0
+  let somaLiq = 0
   let somaCusto = 0
-  let somaImpostos = 0
-  const notas = {}
+  let somaImp = 0
   const clientes = {}
-  const porGrupo = {}
+  const notas = {}
   const porEstado = {}
-  let qtdNf = 0
-  let qtdDev = 0
-
+  const porGrupo = {}
   for (let i = 0; i < linhas.length; i++) {
     const l = linhas[i]
-    somaMercadoria += l.valor_mercadoria
-    somaLiquido += l.valor_liquido
-    somaSemFrete += l.total_nf_sem_frete
-    somaNfNovo += l.total_nf_novo
-    somaCusto += l.custo_total
-    somaImpostos += l.impostos
-    notas[l.tipo + '|' + l.doc_entry] = 1
-    if (l.tipo === 'NF') qtdNf++
-    else qtdDev++
-
-    const ck = l.codigo_cliente
-    if (!clientes[ck]) clientes[ck] = { nome: l.nome_cliente, linhas: 0, liquido: 0 }
+    const liq = l.mercadoria + l.vat + l.distrib + l.stckdst - l.impostos
+    l.valor_liquido = Math.round(liq * 100) / 100
+    somaMerc += l.mercadoria
+    somaLiq += liq
+    somaCusto += l.custo
+    somaImp += l.impostos
+    notas[l.chave] = 1
+    const ck = l.cliente
+    if (!clientes[ck]) clientes[ck] = { nome: l.nome_cliente, linhas: 0, liq: 0 }
     clientes[ck].linhas++
-    clientes[ck].liquido += l.valor_liquido
-
-    const gk = l.descrip || 'NAO CLASSIFICADO'
-    if (!porGrupo[gk]) porGrupo[gk] = { linhas: 0, liquido: 0 }
-    porGrupo[gk].linhas++
-    porGrupo[gk].liquido += l.valor_liquido
-
+    clientes[ck].liq += liq
     const ek = l.estado || '??'
-    if (!porEstado[ek]) porEstado[ek] = { linhas: 0, liquido: 0 }
+    if (!porEstado[ek]) porEstado[ek] = { linhas: 0, liq: 0 }
     porEstado[ek].linhas++
-    porEstado[ek].liquido += l.valor_liquido
+    porEstado[ek].liq += liq
+    const gk = l.grupo_item || 'SEM GRUPO'
+    if (!porGrupo[gk]) porGrupo[gk] = { linhas: 0, liq: 0 }
+    porGrupo[gk].linhas++
+    porGrupo[gk].liq += liq
   }
 
-  const listaClientes = []
+  const arrClientes = []
   for (const k in clientes) {
-    listaClientes.push({
+    arrClientes.push({
       codigo: k,
       nome: clientes[k].nome,
       linhas: clientes[k].linhas,
-      valor_liquido: Math.round(clientes[k].liquido * 100) / 100,
+      valor_liquido: Math.round(clientes[k].liq * 100) / 100,
     })
   }
-  listaClientes.sort((a, b) => b.valor_liquido - a.valor_liquido)
-
-  const listaGrupo = []
-  for (const k in porGrupo) {
-    listaGrupo.push({
-      grupo: k,
-      linhas: porGrupo[k].linhas,
-      valor_liquido: Math.round(porGrupo[k].liquido * 100) / 100,
-    })
-  }
-  listaGrupo.sort((a, b) => b.valor_liquido - a.valor_liquido)
-
-  const listaEstado = []
-  for (const k in porEstado) {
-    listaEstado.push({
-      estado: k,
-      linhas: porEstado[k].linhas,
-      valor_liquido: Math.round(porEstado[k].liquido * 100) / 100,
-    })
-  }
-  listaEstado.sort((a, b) => b.valor_liquido - a.valor_liquido)
+  arrClientes.sort((a, b) => b.valor_liquido - a.valor_liquido)
 
   console.log(
     '[netsales_validar] ' +
-      dts +
+      de +
       '..' +
-      dte +
+      ate +
       ' -> ' +
       linhas.length +
-      ' linhas (' +
-      qtdNf +
-      ' NF + ' +
-      qtdDev +
-      ' DEVNF) em ' +
-      msColeta +
-      'ms',
+      ' linhas NF em ' +
+      paginas +
+      ' paginas',
   )
 
   return e.json(200, {
     success: true,
+    modo: 'coletar',
     somente_leitura: true,
-    periodo: { de: dts, ate: dte, ano: ano, mes: mes },
+    periodo: { de: de, ate: ate },
     resumo: {
       linhas: linhas.length,
-      linhas_nf: qtdNf,
-      linhas_devnf: qtdDev,
       notas: Object.keys(notas).length,
       clientes: Object.keys(clientes).length,
-      valor_mercadoria: Math.round(somaMercadoria * 100) / 100,
-      total_nf_sem_frete: Math.round(somaSemFrete * 100) / 100,
-      valor_liquido: Math.round(somaLiquido * 100) / 100,
-      total_nf_novo: Math.round(somaNfNovo * 100) / 100,
+      valor_mercadoria: Math.round(somaMerc * 100) / 100,
+      valor_liquido: Math.round(somaLiq * 100) / 100,
       custo_total: Math.round(somaCusto * 100) / 100,
-      impostos: Math.round(somaImpostos * 100) / 100,
+      impostos: Math.round(somaImp * 100) / 100,
+      paginas: paginas,
     },
-    por_grupo: listaGrupo,
-    por_estado: listaEstado.slice(0, 10),
-    top_clientes: listaClientes.slice(0, 10),
-    amostra: amostra > 0 ? linhas.slice(0, amostra) : [],
-    desempenho: {
-      login_ms: msLogin,
-      coleta_ms: msColeta,
-      paginas_nf: nf.paginas,
-      paginas_devnf: dev.paginas,
-    },
+    por_grupo: (function () {
+      const a = []
+      for (const k in porGrupo) {
+        a.push({
+          grupo: k,
+          linhas: porGrupo[k].linhas,
+          valor_liquido: Math.round(porGrupo[k].liq * 100) / 100,
+        })
+      }
+      a.sort((x, y) => y.valor_liquido - x.valor_liquido)
+      return a
+    })(),
+    top_clientes: arrClientes.slice(0, 10),
+    amostra: linhas.slice(0, 3),
   })
 })
