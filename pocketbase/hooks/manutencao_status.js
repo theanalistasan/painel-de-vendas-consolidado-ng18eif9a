@@ -16,6 +16,15 @@
 //   GET  /backend/v1/manutencao/status  -> público, usado pela tela de aviso
 //   POST /backend/v1/manutencao/sap     -> admin|serviço|X-Sap-Sync-Key
 //                                          body {ativo:true|false, minutos:20}
+//   POST /backend/v1/manutencao/liberar-lock -> admin|serviço, libera na mão o
+//                                          lock de consolidação preso
+//
+// SALVAGUARDA PERMANENTE (incidentes 03/12 03:32 e 04/12 20:32 — 2x na semana):
+// o GET de status também AUTO-LIBERA um lock de consolidação sem progresso há
+// 30+ minutos. Medido em produção: cada lote grava a cada ~1s (updated_at
+// acompanha) e o swap inteiro leva ~1-2 min (RENAME, 48s medido em 04/12) —
+// 30 min sem progresso só acontece com o handler morto. Assim a tela volta
+// sozinha, sem migração manual, e o log registra a liberação.
 
 routerAdd('GET', '/backend/v1/manutencao/status', (e) => {
   let ativo = false
@@ -37,6 +46,7 @@ routerAdd('GET', '/backend/v1/manutencao/status', (e) => {
         total_registros: '',
         mensagem: '',
         started_at: '',
+        updated_at: '',
       }),
     )
     // Sem .bind(): o runtime recusou argumentos nomeados em COALESCE (medido em
@@ -49,30 +59,72 @@ routerAdd('GET', '/backend/v1/manutencao/status', (e) => {
           'COALESCE(lote_atual, 0) AS lote_atual, COALESCE(total_lotes, 0) AS total_lotes, ' +
           'COALESCE(registros_processados, 0) AS registros_processados, ' +
           'COALESCE(total_registros, 0) AS total_registros, ' +
-          "COALESCE(mensagem, '') AS mensagem, COALESCE(started_at, '') AS started_at " +
+          "COALESCE(mensagem, '') AS mensagem, COALESCE(started_at, '') AS started_at, " +
+          "COALESCE(updated_at, '') AS updated_at " +
           'FROM vendas_consolidacao_status WHERE id = 1',
       )
       .all(rows)
     if (rows.length > 0 && String(rows[0].status) === 'in_progress') {
-      ativo = true
-      tipo = 'consolidacao'
-      etapa = String(rows[0].etapa || '')
-      mensagem = String(rows[0].mensagem || '')
-      iniciado = String(rows[0].started_at || '')
-      const lotes = parseInt(rows[0].total_lotes, 10) || 0
-      const loteAtual = parseInt(rows[0].lote_atual, 10) || 0
-      const totalReg = parseInt(rows[0].total_registros, 10) || 0
-      const proc = parseInt(rows[0].registros_processados, 10) || 0
-      if (etapa.indexOf('swap_bloco_') === 0) {
-        // fase de swap: mostra o bloco
-        const partes = etapa.split('_')
-        const b = parseInt(partes[2], 10) || 0
-        const t = parseInt(partes[4], 10) || 1
-        percentual = Math.min(99, Math.round((b / t) * 100))
-      } else if (totalReg > 0) {
-        percentual = Math.min(99, Math.round((proc / totalReg) * 100))
-      } else if (lotes > 0) {
-        percentual = Math.min(99, Math.round((loteAtual / lotes) * 100))
+      // Salvaguarda: lock sem progresso há 30+ min = handler morto. Libera na
+      // hora (reset completo do registro + trava do swap) e responde livre
+      // já nesta chamada. Valores interpolados de propósito: timestamp ISO
+      // gerado aqui — o .bind() deste runtime recusou args nomeados.
+      const ultimoToque =
+        Date.parse(String(rows[0].updated_at || '')) ||
+        Date.parse(String(rows[0].started_at || '')) ||
+        0
+      const LIMITE_MIN = 30
+      const semProgressoMin = ultimoToque > 0 ? Math.round((Date.now() - ultimoToque) / 60000) : -1
+      if (ultimoToque > 0 && Date.now() - ultimoToque > LIMITE_MIN * 60 * 1000) {
+        try {
+          $app
+            .db()
+            .newQuery(
+              "UPDATE vendas_consolidacao_status SET status = 'idle', etapa = '', " +
+                'lote_atual = 0, total_lotes = 0, registros_processados = 0, total_registros = 0, ' +
+                "mensagem = '', erro = '', data_carga = '', started_at = '', finished_at = '', " +
+                "updated_at = '" +
+                new Date().toISOString() +
+                "' " +
+                "WHERE id = 1 AND status = 'in_progress'",
+            )
+            .execute()
+          try {
+            $app.db().newQuery('DELETE FROM consolidacao_swap_lock WHERE id = 1').execute()
+          } catch (_) {}
+          console.log(
+            '[manutencao_status] AUTO-LIBERACAO: lock de consolidacao preso em "' +
+              String(rows[0].etapa || '') +
+              '" sem progresso ha ' +
+              semProgressoMin +
+              ' min — resetado para idle (salvaguarda ' +
+              LIMITE_MIN +
+              ' min)',
+          )
+        } catch (errAuto) {
+          console.warn('[manutencao_status] auto-liberacao falhou: ' + String(errAuto))
+        }
+      } else {
+        ativo = true
+        tipo = 'consolidacao'
+        etapa = String(rows[0].etapa || '')
+        mensagem = String(rows[0].mensagem || '')
+        iniciado = String(rows[0].started_at || '')
+        const lotes = parseInt(rows[0].total_lotes, 10) || 0
+        const loteAtual = parseInt(rows[0].lote_atual, 10) || 0
+        const totalReg = parseInt(rows[0].total_registros, 10) || 0
+        const proc = parseInt(rows[0].registros_processados, 10) || 0
+        if (etapa.indexOf('swap_bloco_') === 0) {
+          // fase de swap: mostra o bloco
+          const partes = etapa.split('_')
+          const b = parseInt(partes[2], 10) || 0
+          const t = parseInt(partes[4], 10) || 1
+          percentual = Math.min(99, Math.round((b / t) * 100))
+        } else if (totalReg > 0) {
+          percentual = Math.min(99, Math.round((proc / totalReg) * 100))
+        } else if (lotes > 0) {
+          percentual = Math.min(99, Math.round((loteAtual / lotes) * 100))
+        }
       }
     }
   } catch (_) {}
@@ -198,4 +250,74 @@ routerAdd('POST', '/backend/v1/manutencao/sap', (e) => {
   }
 
   return e.json(200, { ok: true, ativo: ligar, expira_em: ligar ? expira : '' })
+})
+
+// POST /backend/v1/manutencao/liberar-lock — liberação MANUAL do lock de
+// consolidação preso (precedentes 03/12 03:32 e 04/12 20:32). Só admin|serviço.
+// Reset completo do registro de status + trava do swap + staging. NÃO reconstrói
+// o resumo do ano (faça nova consolidação ou use a migração de limpeza para
+// isso) — aqui o objetivo é devolver o painel ao usuário imediatamente.
+routerAdd('POST', '/backend/v1/manutencao/liberar-lock', (e) => {
+  let autorizado = false
+  try {
+    if (e.hasSuperuserAuth()) autorizado = true
+  } catch (_) {}
+  if (!autorizado && e.auth) {
+    try {
+      const r = String(e.auth.getString('role') || '').toLowerCase()
+      if (r === 'admin' || r === 'servico') autorizado = true
+    } catch (_) {}
+  }
+  if (!autorizado) {
+    return e.forbiddenError('Acesso restrito: admin do painel.')
+  }
+
+  const before = arrayOf(
+    new DynamicModel({ status: '', etapa: '', started_at: '', updated_at: '' }),
+  )
+  let estadoAnterior = 'sem_registro'
+  try {
+    $app
+      .db()
+      .newQuery(
+        "SELECT COALESCE(status, '') AS status, COALESCE(etapa, '') AS etapa, " +
+          "COALESCE(started_at, '') AS started_at, COALESCE(updated_at, '') AS updated_at " +
+          'FROM vendas_consolidacao_status WHERE id = 1',
+      )
+      .all(before)
+    if (before.length > 0) {
+      estadoAnterior =
+        'status=' + String(before[0].status || '') + ' etapa=' + String(before[0].etapa || '')
+    }
+  } catch (_) {}
+
+  try {
+    $app
+      .db()
+      .newQuery(
+        "UPDATE vendas_consolidacao_status SET status = 'idle', etapa = '', " +
+          'lote_atual = 0, total_lotes = 0, registros_processados = 0, total_registros = 0, ' +
+          "mensagem = '', erro = '', data_carga = '', started_at = '', finished_at = '', " +
+          "updated_at = '" +
+          new Date().toISOString() +
+          "' WHERE id = 1",
+      )
+      .execute()
+  } catch (errStatus) {
+    return e.json(500, { error: 'Falha ao resetar o status: ' + String(errStatus) })
+  }
+  try {
+    $app.db().newQuery('DELETE FROM consolidacao_swap_lock WHERE id = 1').execute()
+  } catch (_) {}
+  try {
+    $app.db().newQuery('DELETE FROM vendas_staging').execute()
+  } catch (_) {}
+
+  console.log(
+    '[manutencao_status] LIBERACAO MANUAL do lock de consolidacao (antes: ' +
+      estadoAnterior +
+      ') por ' +
+      (e.auth ? String(e.auth.getString('email') || 'desconhecido') : 'superuser'),
+  )
+  return e.json(200, { ok: true, liberado: true, estado_anterior: estadoAnterior })
 })
