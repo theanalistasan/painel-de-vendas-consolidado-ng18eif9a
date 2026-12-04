@@ -2,9 +2,9 @@
 //
 // ANTES: cinco crons espalhados (11:15, 11:45, 11:50, 11:55 e 19:00 UTC) e a
 // consolidacao dependia de alguem clicar na tela. Cada worker novo era uma
-// janela de disputa no SQLite da instancia.
+// janela de disputa por escrita no SQLite.
 //
-// AGORA: um cron as 11:15 UTC = 08:15 BRT, seg-sab, roda o processo INTEIRO
+// AGORA: um cron as 11:15 UTC = 08:15 BRT, seg-sab, que roda o processo INTEIRO
 // fim a fim, nesta ordem:
 //   1. NetSales (staging)     ~ 30s
 //   2. Consolidacao de vendas ~200s
@@ -15,27 +15,66 @@
 //
 // POR QUE ESSA ORDEM: a consolidacao grava muito e roda sozinha no inicio; as
 // coletas leves (estoque e pedidos) ficam no meio e a mais pesada (tipos, 114s)
-// fecha a fila, para nada disputar com ela.
+// fecha a fila, para nada disputar escrita com ela.
 //
 // HORARIO: 08:15 BRT fica fora da janela proibida do Silvio (nada entre 20h e
 // 08h BRT). Uma rodada por dia, de proposito: cada coleta ja SUBSTITUI a base
 // inteira, entao rodada extra so gera carga de escrita sem dado novo.
 //
-// AS ROTAS CONTINUAM EXISTINDO: cada etapa chama a rota admin correspondente por
-// 127.0.0.1, autenticada com X-Sap-Sync-Key. Isso mantem o botao manual da tela
-// funcionando e garante que cron e manual usem a MESMA logica (nada duplicado).
+// DUAS PORTAS PARA A MESMA LOGICA (sem duplicar):
+//   - POST /backend/v1/admin/pipeline/rodar  -> disparo manual (admin ou a
+//     chave X-Sap-Sync-Key). Serve para diagnostico e para o botao futuro.
+//   - cron 'sap_pipeline_diario'             -> chama essa MESMA rota por
+//     127.0.0.1 as 08:15 BRT.
+// A logica vive UMA vez, na rota. O cron so dispara.
 //
 // PRE-REQUISITO MEDIDO (04/12/2026): um cron ALCANCA as rotas por 127.0.0.1 —
-// o cron antigo do NetSales escreveu no cursor as 19:01 com o disparo das 19:00.
-// Nao e preciso nao poder chamar rota estatica de dentro de um callback.
+// o cron antigo do NetSales escreveu no cursor as 19:01 com disparo das 19:00.
 //
-// REGRA DE ESCOPO DO SKIP (PocketBase JSVM): tudo vive DENTRO do callback.
+// REGRA DE ESCOPO DO SKIP (PocketBase JSVM): tudo vive dentro de cada callback.
 // Nenhum helper, const ou function no topo (o deploy rejeita o arquivo).
-cronAdd('sap_pipeline_diario', '15 11 * * 1-6', () => {
+
+// ─── A LOGICA, uma vez ────────────────────────────────────────────────────
+routerAdd('POST', '/backend/v1/admin/pipeline/rodar', (e) => {
+  // Autorizacao: admin logado OU a chave de servico (cron e diagnostico).
+  let autorizado = false
+  try {
+    if (e.hasSuperuserAuth()) autorizado = true
+  } catch (_) {
+    autorizado = false
+  }
+  if (!autorizado && e.auth) {
+    try {
+      const papel = String(e.auth.getString('role') || '').toLowerCase()
+      if (papel === 'admin' || papel === 'servico') autorizado = true
+    } catch (_) {
+      autorizado = false
+    }
+  }
+  const chaveServico = $secrets.get('SAP_SYNC_KEY') || ''
+  const chaveRecebida = e.request.header.get('X-Sap-Sync-Key') || ''
+  const viaChave = !!chaveServico && chaveRecebida === chaveServico
+  if (viaChave) autorizado = true
+  if (!autorizado) {
+    return e.forbiddenError(
+      'Acesso restrito: admin do painel ou chave de sincronizacao (X-Sap-Sync-Key).',
+    )
+  }
+
+  let corpo = {}
+  try {
+    corpo = e.requestInfo().body || {}
+  } catch (_) {
+    corpo = {}
+  }
+  // Permite rodar so uma etapa (diagnostico): {"etapas":["estoque"]}
+  const somente = Array.isArray(corpo.etapas) && corpo.etapas.length ? corpo.etapas : null
+  const querEtapa = (nome) => !somente || somente.indexOf(nome) >= 0
+
   const startedAt = Date.now()
   const inicioIso = new Date().toISOString()
   const BASE = 'http://127.0.0.1:8090/backend/v1'
-  const CHAVE = $secrets.get('SAP_SYNC_KEY') || ''
+  const CHAVE = chaveServico
 
   // Teto de tempo do proprio job. O cron do Skip segura a instancia por ate
   // 30 min; paramos em 13 min para sobrar folga e nunca ser morto no meio de
@@ -60,13 +99,14 @@ cronAdd('sap_pipeline_diario', '15 11 * * 1-6', () => {
 
   // Uma chamada a rota local. Devolve { status, json } e NUNCA lanca: uma etapa
   // que falha nao pode impedir as seguintes (dado parcial e melhor que nada).
-  const chamar = (metodo, caminho, corpo, timeout) => {
+  const chamar = (metodo, caminho, corpoEtapa, timeout) => {
     try {
       const res = $http.send({
         url: BASE + caminho,
         method: metodo,
         headers: { 'Content-Type': 'application/json', 'X-Sap-Sync-Key': CHAVE },
-        body: corpo === null || corpo === undefined ? undefined : JSON.stringify(corpo),
+        body:
+          corpoEtapa === null || corpoEtapa === undefined ? undefined : JSON.stringify(corpoEtapa),
         timeout: timeout || 110,
       })
       let j = null
@@ -95,8 +135,9 @@ cronAdd('sap_pipeline_diario', '15 11 * * 1-6', () => {
     let estado = null
     for (let i = 0; i < 200; i++) {
       const s = chamar('POST', '/netsales/cursor', { acao: 'step' }, 110)
-      if (s.status !== 200)
+      if (s.status !== 200) {
         return { ok: false, etapa: 'coleta', http: s.status, erro: s.erro || null }
+      }
       estado = (s.json && s.json.estado) || estado
       if (s.json && s.json.concluido) break
       if (estado && estado.status === 'erro') {
@@ -161,7 +202,6 @@ cronAdd('sap_pipeline_diario', '15 11 * * 1-6', () => {
     return {
       ok: j.ok !== false,
       registros: j.gravados !== undefined ? j.gravados : j.linhas,
-      // eslint-disable-next-line no-nested-ternary
       detalhe:
         j.pedidos !== undefined
           ? j.pedidos + ' pedidos / ' + j.linhas + ' linhas'
@@ -182,6 +222,7 @@ cronAdd('sap_pipeline_diario', '15 11 * * 1-6', () => {
   }
 
   const cronometrar = (nome, fn) => {
+    if (!querEtapa(nome)) return
     if (semTempo()) {
       etapas.push({ etapa: nome, ok: false, pulada: true, motivo: 'teto de tempo' })
       return
@@ -203,9 +244,8 @@ cronAdd('sap_pipeline_diario', '15 11 * * 1-6', () => {
   // TIMEOUTS (medidos em 04/12/2026 — nao apertar sem medir de novo):
   //   Pedidos       32s  -> 300s de folga
   //   Estoque       62s  -> 300s
-  //   Tipos Cliente 114s -> 300S!! (com 110s esta etapa falhava SEMPRE: medido
-  //   no primeiro teste do pipeline, 114s > 110s de timeout. Era o defeito mais
-  //   caro, porque e' a base que alimenta o filtro de Tipo de Cliente.)
+  //   Tipos Cliente 114s -> 300s (com 110s esta etapa falhava SEMPRE: 114 > 110.
+  //   Era o defeito mais caro, porque e a base do filtro de Tipo de Cliente.)
   // O teto real e o TETO_MS acima; o timeout por chamada so precisa ser maior
   // que a etapa mais lenta vista.
   cronometrar('netsales', etapaNetsales)
@@ -224,15 +264,37 @@ cronAdd('sap_pipeline_diario', '15 11 * * 1-6', () => {
 
   logAction(
     falhas === 0 ? 'sap_pipeline_ok' : 'sap_pipeline_parcial',
-    'Pipeline diario em ' +
+    'Pipeline em ' +
       inicioIso +
       ': ' +
       resumo +
       '. Duracao ' +
       total +
       'ms. ' +
-      (falhas ? falhas + ' etapa(s) com falha.' : 'Todas as etapas concluidas.'),
+      (falhas ? falhas + ' etapa(s) com falha.' : 'Todas as etapas concluidas.') +
+      (viaChave ? ' (via chave de servico)' : ' (manual)'),
   )
 
-  return { ok: falhas === 0, total_ms: total, etapas: etapas }
+  return e.json(200, { ok: falhas === 0, total_ms: total, etapas: etapas })
+})
+
+// ─── O CRON: so dispara a rota acima, as 08:15 BRT (11:15 UTC), seg-sab ───
+cronAdd('sap_pipeline_diario', '15 11 * * 1-6', () => {
+  try {
+    const res = $http.send({
+      url: 'http://127.0.0.1:8090/backend/v1/admin/pipeline/rodar',
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Sap-Sync-Key': $secrets.get('SAP_SYNC_KEY') || '',
+      },
+      body: JSON.stringify({ source: 'cron' }),
+      // O pipeline inteiro leva ~7min hoje; 25 min de teto cobre com folga e
+      // fica abaixo do limite de 30 min que o Skip segura a instancia.
+      timeout: 1500,
+    })
+    console.log('[sap_pipeline_diario] HTTP ' + res.statusCode)
+  } catch (err) {
+    console.error('[sap_pipeline_diario] falhou: ' + String(err.message || err))
+  }
 })
