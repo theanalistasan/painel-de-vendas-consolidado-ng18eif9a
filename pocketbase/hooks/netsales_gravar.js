@@ -1,0 +1,395 @@
+// Grava o staging do coletor NetSales em `netsales` por UPSERT — NUNCA por
+// "apaga o periodo e regrava".
+//
+// POR QUE UPSERT E NAO PURGA (armadilha medida em 03/12/2026 pelo Matrix):
+// o painel guarda 7 colunas que NAO existem no SAP — elas vieram da planilha:
+//   grupo_cliente, tipo_cliente, tipo_pn, status_cadastro,
+//   serial_equipamento, usuario_emissor, mercado
+// Um "DELETE WHERE docdate BETWEEN" e reinsert devolve novembro com essas
+// colunas VAZIAS. Aqui elas nunca sao tocadas: so escrevemos as colunas que o
+// coletor realmente possui.
+//
+// CHAVE DE CASAMENTO: (chave_documento, numero_linha, codigo_item).
+//   - chave_documento = OINV.DocEntry
+//   - numero_linha    = INV1.LineNum
+//   - codigo_item     = INV1.ItemCode
+// Usar os tres reduz o risco de casar com a linha errada. Onde a planilha usou
+// numero_linha como "ocorrencia" e nao como LineNum, a linha NAO casa e vira um
+// registro novo — preferimos duplicata visivel a sobrescrever enriquecimento.
+//
+// POST /backend/v1/netsales/gravar
+//   {"acao":"preview"}  -> so conta o que faria (sem gravar nada)
+//   {"acao":"gravar"}   -> grava em lotes, com cursor resumivel
+//   {"acao":"status"}   -> estado do ultimo gravado
+routerAdd('POST', '/backend/v1/netsales/gravar', (e) => {
+  // ── autorizacao ──
+  let ok = false
+  try {
+    if (e.hasSuperuserAuth()) ok = true
+  } catch (_) {}
+  if (!ok && e.auth) {
+    const r = String(e.auth.get('role') || '').toLowerCase()
+    if (r === 'admin' || r === 'servico') ok = true
+  }
+  if (!ok) {
+    const k = $secrets.get('SAP_SYNC_KEY') || ''
+    if (k && (e.request.header.get('X-Sap-Sync-Key') || '') === k) ok = true
+  }
+  if (!ok) throw new ApiError(401, 'Autenticação obrigatória.')
+
+  let body = {}
+  try {
+    body = e.requestInfo().body || {}
+  } catch (_) {}
+  const acao = String(body.acao || 'preview')
+  const LIMITE_MS = 40000
+  const t0 = Date.now()
+
+  // Marca as linhas que vieram do SAP. `origem` ja existe na colecao.
+  const ORIGEM = 'SAP_B1'
+
+  $app
+    .db()
+    .newQuery(
+      'CREATE TABLE IF NOT EXISTS netsales_upsert_cursor (' +
+        'id INTEGER PRIMARY KEY CHECK (id = 1), ' +
+        "status TEXT NOT NULL DEFAULT 'idle', " +
+        'ultimo_doc INTEGER NOT NULL DEFAULT -1, ultimo_linha INTEGER NOT NULL DEFAULT -1, ' +
+        'inseridos INTEGER NOT NULL DEFAULT 0, atualizados INTEGER NOT NULL DEFAULT 0, ' +
+        'pulados INTEGER NOT NULL DEFAULT 0, ' +
+        "atualizado_em TEXT NOT NULL DEFAULT '', erro TEXT NOT NULL DEFAULT '')",
+    )
+    .execute()
+  $app
+    .db()
+    .newQuery("INSERT OR IGNORE INTO netsales_upsert_cursor (id, status) VALUES (1, 'idle')")
+    .execute()
+
+  const ler = () => {
+    const r = arrayOf(
+      new DynamicModel({
+        status: '',
+        ultimo_doc: '',
+        ultimo_linha: '',
+        inseridos: '',
+        atualizados: '',
+        pulados: '',
+        erro: '',
+      }),
+    )
+    $app
+      .db()
+      .newQuery(
+        'SELECT status, ultimo_doc, ultimo_linha, inseridos, atualizados, pulados, erro ' +
+          'FROM netsales_upsert_cursor WHERE id = 1',
+      )
+      .all(r)
+    if (!r.length) return { status: 'idle', inseridos: 0, atualizados: 0, pulados: 0 }
+    return {
+      status: String(r[0].status || 'idle'),
+      ultimo_doc: parseInt(r[0].ultimo_doc, 10) || -1,
+      ultimo_linha: parseInt(r[0].ultimo_linha, 10) || -1,
+      inseridos: parseInt(r[0].inseridos, 10) || 0,
+      atualizados: parseInt(r[0].atualizados, 10) || 0,
+      pulados: parseInt(r[0].pulados, 10) || 0,
+      erro: String(r[0].erro || ''),
+    }
+  }
+
+  if (acao === 'status') {
+    return e.json(200, { success: true, cursor: ler() })
+  }
+
+  // ── PREVIEW: conta sem gravar ──
+  if (acao === 'preview') {
+    const tot = arrayOf(new DynamicModel({ c: '', m: '', dmin: '', dmax: '' }))
+    $app
+      .db()
+      .newQuery(
+        'SELECT COUNT(*) AS c, COALESCE(SUM(mercadoria),0) AS m, ' +
+          'MIN(docdate) AS dmin, MAX(docdate) AS dmax FROM netsales_staging_cursor',
+      )
+      .all(tot)
+    const T = tot.length ? tot[0] : null
+
+    // Quantas ja existem em netsales com a mesma chave tripla
+    const ex = arrayOf(new DynamicModel({ c: '' }))
+    $app
+      .db()
+      .newQuery(
+        'SELECT COUNT(*) AS c FROM netsales_staging_cursor s WHERE EXISTS (' +
+          'SELECT 1 FROM netsales n WHERE n.chave_documento = CAST(s.chave AS TEXT) ' +
+          'AND n.numero_linha = s.linha AND n.codigo_item = s.item)',
+      )
+      .all(ex)
+    const jaExiste = ex.length ? parseInt(ex[0].c, 10) || 0 : 0
+    const totalStg = T ? parseInt(T.c, 10) || 0 : 0
+
+    // Quanto enriquecimento existe hoje no periodo do staging (para provar que nao se perde)
+    const enr = arrayOf(
+      new DynamicModel({ gc: '', sc: '', se: '', tc: '', ue: '', me: '', total: '' }),
+    )
+    $app
+      .db()
+      .newQuery(
+        'SELECT COUNT(*) AS total, ' +
+          "SUM(CASE WHEN grupo_cliente != '' THEN 1 ELSE 0 END) AS gc, " +
+          "SUM(CASE WHEN status_cadastro != '' THEN 1 ELSE 0 END) AS sc, " +
+          "SUM(CASE WHEN serial_equipamento != '' THEN 1 ELSE 0 END) AS se, " +
+          "SUM(CASE WHEN tipo_cliente != '' THEN 1 ELSE 0 END) AS tc, " +
+          "SUM(CASE WHEN usuario_emissor != '' THEN 1 ELSE 0 END) AS ue, " +
+          "SUM(CASE WHEN mercado != '' THEN 1 ELSE 0 END) AS me " +
+          'FROM netsales WHERE docdate >= ' +
+          '  (SELECT MIN(docdate) FROM netsales_staging_cursor) ' +
+          '  AND docdate <= ' +
+          "  (SELECT MAX(docdate) || ' 23:59:59' FROM netsales_staging_cursor)",
+      )
+      .all(enr)
+    const E = enr.length ? enr[0] : null
+
+    return e.json(200, {
+      success: true,
+      staging: {
+        linhas: totalStg,
+        mercadoria: T ? Math.round((parseFloat(T.m) || 0) * 100) / 100 : 0,
+        data_min: T ? T.dmin : null,
+        data_max: T ? T.dmax : null,
+      },
+      vao_inserir: totalStg - jaExiste,
+      vao_atualizar: jaExiste,
+      enriquecimento_no_periodo: E
+        ? {
+            registros: parseInt(E.total, 10) || 0,
+            grupo_cliente: parseInt(E.gc, 10) || 0,
+            status_cadastro: parseInt(E.sc, 10) || 0,
+            serial_equipamento: parseInt(E.se, 10) || 0,
+            tipo_cliente: parseInt(E.tc, 10) || 0,
+            usuario_emissor: parseInt(E.ue, 10) || 0,
+            mercado: parseInt(E.me, 10) || 0,
+            aviso: 'estas colunas NUNCA sao tocadas pelo UPSERT',
+          }
+        : null,
+    })
+  }
+
+  if (acao !== 'gravar') {
+    return e.json(400, { success: false, error: 'acao invalida: preview | gravar | status' })
+  }
+
+  // ── GRAVAR ──
+  let cur = ler()
+  if (cur.status !== 'andamento') {
+    // Nova rodada: zera contadores
+    $app
+      .db()
+      .newQuery(
+        "UPDATE netsales_upsert_cursor SET status = 'andamento', ultimo_doc = -1, " +
+          "ultimo_linha = -1, inseridos = 0, atualizados = 0, pulados = 0, erro = '' WHERE id = 1",
+      )
+      .execute()
+    cur = {
+      status: 'andamento',
+      ultimo_doc: -1,
+      ultimo_linha: -1,
+      inseridos: 0,
+      atualizados: 0,
+      pulados: 0,
+    }
+  }
+
+  const col = $app.findCollectionByNameOrId('netsales')
+  let doc = cur.ultimo_doc
+  let linha = cur.ultimo_linha
+  let ins = cur.inseridos
+  let atu = cur.atualizados
+  let pul = cur.pulados
+  let erro = ''
+  let processados = 0
+  let acabou = false
+
+  while (Date.now() - t0 < LIMITE_MS) {
+    const lote = arrayOf(
+      new DynamicModel({
+        chave: '',
+        linha: '',
+        numero: '',
+        docdate: '',
+        cliente: '',
+        nome_cliente: '',
+        serial: '',
+        revenda: '',
+        vendedor_revenda: '',
+        item: '',
+        qtd: '',
+        openqty: '',
+        preco: '',
+        mercadoria: '',
+        vat: '',
+        distrib: '',
+        stckdst: '',
+        custo: '',
+        usage: '',
+        cfop: '',
+        grupo_item: '',
+        municipio: '',
+        estado: '',
+        impostos: '',
+      }),
+    )
+    $app
+      .db()
+      .newQuery(
+        'SELECT chave, linha, numero, docdate, cliente, nome_cliente, serial, revenda, ' +
+          'vendedor_revenda, item, qtd, openqty, preco, mercadoria, vat, distrib, stckdst, ' +
+          'custo, usage, cfop, grupo_item, municipio, estado, impostos ' +
+          'FROM netsales_staging_cursor ' +
+          'WHERE (chave > {:d} OR (chave = {:d} AND linha > {:l})) ' +
+          'ORDER BY chave, linha LIMIT 60',
+      )
+      .bind({ d: doc, l: linha })
+      .all(lote)
+
+    if (!lote.length) {
+      acabou = true
+      break
+    }
+
+    for (let i = 0; i < lote.length; i++) {
+      const r = lote[i]
+      const chv = String(r.chave || '')
+      const lin = parseInt(r.linha, 10) || 0
+      const itm = String(r.item || '')
+
+      // Valores calculados (formula validada)
+      const merc = parseFloat(r.mercadoria) || 0
+      const vat = parseFloat(r.vat) || 0
+      const dist = parseFloat(r.distrib) || 0
+      const stck = parseFloat(r.stckdst) || 0
+      const impRaw = parseFloat(r.impostos) || 0
+      const imp = impRaw > 0 ? impRaw : 0
+      const liq = merc + vat + dist + stck - imp
+      const semFrete = (parseFloat(r.preco) || 0) * (parseFloat(r.openqty) || 0) + vat
+
+      const dados = {
+        tipo: 'NF',
+        codigo_cliente: String(r.cliente || ''),
+        nome_cliente: String(r.nome_cliente || ''),
+        usuario_emissor: '',
+        chave_documento: chv,
+        itms_grp_nam: String(r.grupo_item || ''),
+        codigo_item: itm,
+        numero_documento: String(r.numero || ''),
+        quantidade: parseFloat(r.qtd) || 0,
+        preco_unitario: parseFloat(r.preco) || 0,
+        valor_mercadoria: merc,
+        total_nf_sem_frete: Math.round(semFrete * 100) / 100,
+        total_nf_novo: Math.round(semFrete * 100) / 100,
+        valor_liquido: Math.round(liq * 100) / 100,
+        serial: String(r.serial || ''),
+        custo_total: parseFloat(r.custo) || 0,
+        usage: String(r.usage || ''),
+        classificacao: String(r.grupo_item || ''),
+        revenda: String(r.revenda || ''),
+        vendedor_revenda: String(r.vendedor_revenda || ''),
+        municipio: String(r.municipio || ''),
+        estado: String(r.estado || ''),
+        origem: ORIGEM,
+        data_carga: new Date().toISOString(),
+        numero_linha: lin,
+      }
+
+      // Casamento pela chave tripla
+      let existente = null
+      try {
+        existente = $app.findFirstRecordByFilter(
+          'netsales',
+          'chave_documento = {:ch} && numero_linha = {:nl} && codigo_item = {:ci}',
+          { ch: chv, nl: lin, ci: itm },
+        )
+      } catch (_) {
+        existente = null
+      }
+
+      try {
+        if (existente) {
+          // Atualiza SO as colunas do coletor. As 7 de enriquecimento ficam intocadas.
+          existente.set('tipo', dados.tipo)
+          existente.set('nome_cliente', dados.nome_cliente)
+          existente.set('quantidade', dados.quantidade)
+          existente.set('preco_unitario', dados.preco_unitario)
+          existente.set('valor_mercadoria', dados.valor_mercadoria)
+          existente.set('total_nf_sem_frete', dados.total_nf_sem_frete)
+          existente.set('total_nf_novo', dados.total_nf_novo)
+          existente.set('valor_liquido', dados.valor_liquido)
+          existente.set('custo_total', dados.custo_total)
+          existente.set('usage', dados.usage)
+          existente.set('revenda', dados.revenda)
+          existente.set('vendedor_revenda', dados.vendedor_revenda)
+          existente.set('municipio', dados.municipio)
+          existente.set('estado', dados.estado)
+          existente.set('numero_documento', dados.numero_documento)
+          existente.set('itms_grp_nam', dados.itms_grp_nam)
+          existente.set('data_carga', dados.data_carga)
+          // docdate: so preenche se estiver vazio
+          if (!existente.getString('docdate')) existente.set('docdate', String(r.docdate || ''))
+          $app.save(existente)
+          atu++
+        } else {
+          const novo = new Record(col)
+          for (const k in dados) novo.set(k, dados[k])
+          novo.set('docdate', String(r.docdate || ''))
+          $app.save(novo)
+          ins++
+        }
+      } catch (saveErr) {
+        pul++
+        if (!erro)
+          erro =
+            'chave ' + chv + '/' + lin + ': ' + String(saveErr.message || saveErr).slice(0, 160)
+      }
+
+      doc = parseInt(r.chave, 10) || doc
+      linha = lin
+      processados++
+    }
+
+    $app
+      .db()
+      .newQuery(
+        'UPDATE netsales_upsert_cursor SET ultimo_doc = {:d}, ultimo_linha = {:l}, ' +
+          'inseridos = {:i}, atualizados = {:a}, pulados = {:p}, atualizado_em = {:ag} WHERE id = 1',
+      )
+      .bind({
+        d: doc,
+        l: linha,
+        i: ins,
+        a: atu,
+        p: pul,
+        ag: new Date().toISOString(),
+      })
+      .execute()
+  }
+
+  if (acabou) {
+    $app
+      .db()
+      .newQuery(
+        "UPDATE netsales_upsert_cursor SET status = 'concluido', erro = {:e}, " +
+          'atualizado_em = {:ag} WHERE id = 1',
+      )
+      .bind({ e: erro, ag: new Date().toISOString() })
+      .execute()
+  }
+
+  return e.json(200, {
+    success: !erro,
+    concluido: acabou,
+    inseridos: ins,
+    atualizados: atu,
+    pulados: pul,
+    processados_nesta_chamada: processados,
+    erro: erro || undefined,
+    ms: Date.now() - t0,
+    cursor: ler(),
+  })
+})
