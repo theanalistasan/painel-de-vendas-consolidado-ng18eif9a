@@ -9,6 +9,10 @@
 // em relação a `vendas`, as telas divergem.
 //
 // Esta rota só LÊ e compara as duas fontes, ano a ano. REMOVER depois do uso.
+//
+// NOTA DE JSVM (erro pego na 0.0.650): `arrayOf(...)` devolve um array do Go e
+// NAO tem `.map()` — chamar isso derruba a rota com 400 opaco. Aqui os laços
+// são explícitos.
 routerAdd('GET', '/backend/v1/diag/net', (e) => {
   let autorizado = false
   try {
@@ -23,108 +27,111 @@ routerAdd('GET', '/backend/v1/diag/net', (e) => {
   if (!autorizado && k && (e.request.header.get('X-Sap-Sync-Key') || '') === k) autorizado = true
   if (!autorizado) return e.forbiddenError('Acesso restrito.')
 
-  const q = (sql) => {
-    const r = arrayOf(
-      new DynamicModel({
-        ano: '',
-        liquido: '',
-        bruto: '',
-        mercadoria: '',
-        sem_frete: '',
-        custo: '',
-        itens: '',
-        docs: '',
-      }),
-    )
-    $app.db().newQuery(sql).all(r)
-    return r.map((x) => ({
-      ano: String(x.ano || ''),
-      liquido: parseFloat(x.liquido) || 0,
-      bruto: parseFloat(x.bruto) || 0,
-      mercadoria: parseFloat(x.mercadoria) || 0,
-      sem_frete: parseFloat(x.sem_frete) || 0,
-      custo: parseFloat(x.custo) || 0,
-      itens: parseFloat(x.itens) || 0,
-      docs: parseFloat(x.docs) || 0,
-    }))
+  const tryQuery = (sql) => {
+    const r = arrayOf(new DynamicModel({ a: '', b: '', c: '', d: '', e: '' }))
+    try {
+      $app.db().newQuery(sql).all(r)
+    } catch (err) {
+      return { erro: String(err && err.message ? err.message : err).slice(0, 300), rows: [] }
+    }
+    const out = []
+    for (let i = 0; i < r.length; i++) {
+      out.push({
+        rotulo: String(r[i].a || ''),
+        net: parseFloat(r[i].b) || 0,
+        mercadoria: parseFloat(r[i].c) || 0,
+        itens: parseFloat(r[i].d) || 0,
+        docs: parseFloat(r[i].e) || 0,
+      })
+    }
+    return { erro: null, rows: out }
   }
 
-  // Base bruta: uma linha por item de NF.
-  const vendas = q(
-    'SELECT substr(docdate,1,4) AS ano, ' +
-      'COALESCE(SUM(COALESCE(valor_liquido,0)),0) AS liquido, ' +
-      'COALESCE(SUM(COALESCE(total_nf_novo,0)),0) AS bruto, ' +
-      'COALESCE(SUM(COALESCE(total_linha,0)),0) AS mercadoria, ' +
-      'COALESCE(SUM(COALESCE(total_nf_sem_frete,0)),0) AS sem_frete, ' +
-      'COALESCE(SUM(COALESCE(custo_total,0)),0) AS custo, ' +
-      'COALESCE(SUM(COALESCE(quantidade,0)),0) AS itens, ' +
-      'COUNT(DISTINCT numero_nfe) AS docs ' +
-      "FROM vendas WHERE docdate >= '2019-01-01' " +
-      "AND (codigo_item IS NULL OR codigo_item <> 'SERVICOS') " +
-      'GROUP BY substr(docdate,1,4) ORDER BY 1',
+  // A) Base bruta `vendas` — mesma regra do JP-Class/resumo: exclui SERVICOS.
+  const vendas = tryQuery(
+    'SELECT substr(data_lancamento,1,4) AS a, ' +
+      'COALESCE(SUM(COALESCE(valor_liquido,0)),0) AS b, ' +
+      'COALESCE(SUM(COALESCE(total_linha,0)),0) AS c, ' +
+      'COALESCE(SUM(COALESCE(quantidade,0)),0) AS d, ' +
+      'COUNT(DISTINCT numero_nfe) AS e ' +
+      'FROM vendas ' +
+      "WHERE data_lancamento >= '2019-01-01' " +
+      "AND UPPER(TRIM(COALESCE(codigo_item,''))) <> 'SERVICOS' " +
+      'GROUP BY substr(data_lancamento,1,4) ORDER BY 1',
   )
 
-  // Resumo pre-calculado (o que o dashboard_stats usa sem busca/dia).
-  const resumo = q(
-    'SELECT ano AS ano, ' +
-      'COALESCE(SUM(COALESCE(valor_liquido,0)),0) AS liquido, ' +
-      '0 AS bruto, ' +
-      'COALESCE(SUM(COALESCE(total_linha,0)),0) AS mercadoria, ' +
-      '0 AS sem_frete, ' +
-      '0 AS custo, ' +
-      'COALESCE(SUM(COALESCE(quantidade,0)),0) AS itens, ' +
-      'COALESCE(SUM(COALESCE(qtd_documentos,0)),0) AS docs ' +
+  // B) Resumo pre-calculado (fonte dos KPIs sem busca/dia).
+  const resumo = tryQuery(
+    'SELECT CAST(ano AS TEXT) AS a, ' +
+      'COALESCE(SUM(COALESCE(valor_liquido,0)),0) AS b, ' +
+      'COALESCE(SUM(COALESCE(total_linha,0)),0) AS c, ' +
+      'COALESCE(SUM(COALESCE(quantidade,0)),0) AS d, ' +
+      'COALESCE(SUM(COALESCE(qtd_documentos,0)),0) AS e ' +
       'FROM resumo_vendas_mensal WHERE ano >= 2019 GROUP BY ano ORDER BY ano',
   )
 
-  // Diferenca por ano: resumo - vendas (liquido).
-  const mapa = {}
-  for (const v of vendas) mapa[v.ano] = { vendas: v, resumo: null }
-  for (const r of resumo) {
-    if (!mapa[r.ano]) mapa[r.ano] = { vendas: null, resumo: r }
-    else mapa[r.ano].resumo = r
+  // C) Bruto/NET por NF na base bruta (a Visao Geral usa SUM linha a linha).
+  const totalVendas = tryQuery(
+    "SELECT 'TOTAL' AS a, " +
+      'COALESCE(SUM(COALESCE(valor_liquido,0)),0) AS b, ' +
+      'COALESCE(SUM(COALESCE(total_linha,0)),0) AS c, ' +
+      'COALESCE(SUM(COALESCE(quantidade,0)),0) AS d, ' +
+      'COUNT(DISTINCT numero_nfe) AS e ' +
+      "FROM vendas WHERE data_lancamento >= '2019-01-01' " +
+      "AND UPPER(TRIM(COALESCE(codigo_item,''))) <> 'SERVICOS'",
+  )
+
+  // Comparacao por ano, montada em laco (sem .map).
+  const mapaAnos = {}
+  for (let i = 0; i < vendas.rows.length; i++) {
+    const v = vendas.rows[i]
+    mapaAnos[v.rotulo] = { ano: v.rotulo, vendas: v, resumo: null }
+  }
+  for (let i = 0; i < resumo.rows.length; i++) {
+    const r = resumo.rows[i]
+    if (!mapaAnos[r.rotulo]) mapaAnos[r.rotulo] = { ano: r.rotulo, vendas: null, resumo: r }
+    else mapaAnos[r.rotulo].resumo = r
   }
   const comparacao = []
-  for (const ano in mapa) {
-    const v = mapa[ano].vendas
-    const r = mapa[ano].resumo
+  for (const ano in mapaAnos) {
+    const m = mapaAnos[ano]
+    const vn = m.vendas ? m.vendas.net : null
+    const rn = m.resumo ? m.resumo.net : null
     comparacao.push({
-      ano: ano,
-      liquido_vendas: v ? v.liquido : null,
-      liquido_resumo: r ? r.liquido : null,
-      diferenca: v && r ? r.liquido - v.liquido : null,
-      mercadoria_vendas: v ? v.mercadoria : null,
-      mercadoria_resumo: r ? r.mercadoria : null,
-      itens_vendas: v ? v.itens : null,
-      itens_resumo: r ? r.itens : null,
+      ano: m.ano,
+      net_resumo: rn,
+      net_vendas: vn,
+      diferenca: vn !== null && rn !== null ? rn - vn : null,
+      mercadoria_resumo: m.resumo ? m.resumo.mercadoria : null,
+      mercadoria_vendas: m.vendas ? m.vendas.mercadoria : null,
+      itens_resumo: m.resumo ? m.resumo.itens : null,
+      itens_vendas: m.vendas ? m.vendas.itens : null,
     })
   }
+  comparacao.sort((x, y) => String(x.ano).localeCompare(String(y.ano)))
 
-  // Ultima data de carga de cada lado (o resumo e reconstruido quando?).
-  let ultimaVenda = ''
-  let ultimoResumo = ''
-  try {
-    const a = arrayOf(new DynamicModel({ d: '' }))
-    $app
-      .db()
-      .newQuery(
-        "SELECT COALESCE(MAX(data_carga),'') AS d FROM vendas WHERE data_carga IS NOT NULL AND data_carga != ''",
-      )
-      .all(a)
-    ultimaVenda = a.length ? String(a[0].d || '') : ''
-  } catch (_) {}
-  try {
-    const b = arrayOf(new DynamicModel({ d: '' }))
-    $app.db().newQuery("SELECT COALESCE(MAX(updated), '') AS d FROM resumo_vendas_mensal").all(b)
-    ultimoResumo = b.length ? String(b[0].d || '') : ''
-  } catch (_) {}
+  // Ultimas cargas de cada lado.
+  const lerUm = (sql) => {
+    const r = arrayOf(new DynamicModel({ a: '' }))
+    try {
+      $app.db().newQuery(sql).all(r)
+      return r.length ? String(r[0].a || '') : ''
+    } catch (_) {
+      return ''
+    }
+  }
+  const ultimaVenda = lerUm(
+    "SELECT COALESCE(MAX(data_carga),'') AS a FROM vendas WHERE data_carga IS NOT NULL AND data_carga != ''",
+  )
+  const ultimoResumo = lerUm("SELECT COALESCE(MAX(updated),'') AS a FROM resumo_vendas_mensal")
 
   return e.json(200, {
     ok: true,
     ultima_carga_vendas: ultimaVenda,
     ultimo_resumo: ultimoResumo,
+    erro_vendas: vendas.erro,
+    erro_resumo: resumo.erro,
+    total_vendas: totalVendas.rows.length ? totalVendas.rows[0] : null,
     comparacao: comparacao,
-    vendas_por_ano: vendas,
-    resumo_por_ano: resumo,
   })
 })
