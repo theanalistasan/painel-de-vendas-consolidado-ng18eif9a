@@ -50,9 +50,9 @@ routerAdd('GET', '/backend/v1/netsales/comparar', (e) => {
   $app
     .db()
     .newQuery(
-      'SELECT substr(docdate,7,2) AS d, COUNT(*) AS l, ' +
+      'SELECT substr(docdate,9,2) AS d, COUNT(*) AS l, ' +
         'COALESCE(SUM(mercadoria),0) AS m FROM netsales_staging_cursor ' +
-        'WHERE docdate >= {:i} AND docdate <= {:c} GROUP BY substr(docdate,7,2) ORDER BY d',
+        'WHERE docdate >= {:i} AND docdate < {:c} GROUP BY substr(docdate,9,2) ORDER BY d',
     )
     .bind({ i: inicio, c: corte })
     .all(ds)
@@ -62,9 +62,9 @@ routerAdd('GET', '/backend/v1/netsales/comparar', (e) => {
   $app
     .db()
     .newQuery(
-      'SELECT substr(docdate,7,2) AS d, COUNT(*) AS l, ' +
+      'SELECT substr(docdate,9,2) AS d, COUNT(*) AS l, ' +
         'COALESCE(SUM(valor_mercadoria),0) AS m FROM netsales ' +
-        'WHERE docdate >= {:i} AND docdate <= {:c} GROUP BY substr(docdate,7,2) ORDER BY d',
+        'WHERE docdate >= {:i} AND docdate < {:c} GROUP BY substr(docdate,9,2) ORDER BY d',
     )
     .bind({ i: inicio, c: corte })
     .all(dn)
