@@ -50,6 +50,29 @@ routerAdd('POST', '/backend/v1/netsales/cursor', (e) => {
   } catch (_) {}
   const acao = String(body.acao || 'status')
 
+  // Os 16 codigos de imposto (StaType) que existem na base — medido em
+  // 05/12/2026 no ano inteiro pela rota /backend/v1/netsales/diag_codigos:
+  // 10, 13, 16, 19, 21, 24, 25, 26, 27, 28, 29, 30, 39, 40, 41, 42.
+  // PRECISA estar declarado ANTES do DDL abaixo, que usa IMP_CODIGOS.
+  const IMP_CODIGOS = [
+    '10',
+    '13',
+    '16',
+    '19',
+    '21',
+    '24',
+    '25',
+    '26',
+    '27',
+    '28',
+    '29',
+    '30',
+    '39',
+    '40',
+    '41',
+    '42',
+  ]
+
   // ── DDL: tabelas do cursor (idempotente) ──
   $app
     .db()
@@ -82,6 +105,23 @@ routerAdd('POST', '/backend/v1/netsales/cursor', (e) => {
         'PRIMARY KEY (chave, linha))',
     )
     .execute()
+
+  // Colunas de imposto POR CODIGO (migration 1742900402). O staging ja guardava
+  // o TOTAL em `impostos`, mas o tipo (staType) era descartado — por isso nao
+  // havia como abrir por tributo no relatorio. O ALTER e idempotente: a tabela
+  // pode ja existir de rodadas anteriores sem estas colunas.
+  for (let ci = 0; ci < IMP_CODIGOS.length; ci++) {
+    try {
+      $app
+        .db()
+        .newQuery(
+          'ALTER TABLE netsales_staging_cursor ADD COLUMN imp_' +
+            IMP_CODIGOS[ci] +
+            ' REAL DEFAULT 0',
+        )
+        .execute()
+    } catch (_) {}
+  }
 
   // ── leitura do estado ──
   const lst = arrayOf(
@@ -280,10 +320,11 @@ routerAdd('POST', '/backend/v1/netsales/cursor', (e) => {
   // Uma chamada por documento (DocEntry e unico) — nao multiplica linha.
   const COD_INV4 = 'NSV_CT7'
   const sqlT =
-    'SELECT T4."LineNum" AS "linha", SUM(T4."TaxSum") AS "impostos" ' +
+    'SELECT T4."LineNum" AS "linha", T4."StaType" AS "tipo", ' +
+    'SUM(T4."TaxSum") AS "valor" ' +
     'FROM "INV4" T4 WHERE T4."DocEntry" = :pd ' +
-    'AND T4."staType" NOT IN (40,41,42) ' +
-    'GROUP BY T4."LineNum"'
+    'GROUP BY T4."LineNum", T4."StaType" ' +
+    'ORDER BY T4."LineNum", T4."StaType"'
 
   const sqlP =
     'SELECT TOP 19 ' +
@@ -505,81 +546,15 @@ routerAdd('POST', '/backend/v1/netsales/cursor', (e) => {
   const pp = lst2.length ? parseInt(lst2[0].p, 10) || 0 : 0
   const ii = lst2.length ? parseInt(lst2[0].i, 10) || 0 : 0
 
-  // ── FASE 2: impostos (so depois do principal) ──
-  if (false && pp === 1 && ii !== 1) {
-    let idD = lst2.length ? parseInt(lst2[0].id, 10) || -1 : -1
-    let idL = lst2.length ? parseInt(lst2[0].il, 10) || -1 : -1
-    let pagI = 0
-    while (Date.now() - t0 < LIMITE_MS) {
-      const param =
-        "de='" +
-        esc(E.de) +
-        "'&ate='" +
-        esc(E.ate) +
-        "'&pd='" +
-        esc(idD) +
-        "'&pd='" +
-        esc(idD) +
-        "'&pl='" +
-        esc(idL) +
-        "'"
-      const r = sl("/SQLQueries('" + COD_I + "')/List", { ParamList: param }, 40)
-      pagI++
-      if (r.status !== 200) {
-        erro = 'impostos p' + pagI + ' HTTP ' + r.status + ' ' + r.raw.slice(0, 120)
-        break
-      }
-      let vals = []
-      try {
-        vals = JSON.parse(r.raw || '{}').value || []
-      } catch (_) {}
-      if (!vals.length) {
-        $app.db().newQuery('UPDATE netsales_cursor SET impostos_feitos = 1 WHERE id = 1').execute()
-        break
-      }
-      $app.runInTransaction((tx) => {
-        for (let i = 0; i < vals.length; i++) {
-          tx.db()
-            .newQuery(
-              'UPDATE netsales_staging_cursor SET impostos = {:im} WHERE chave = {:ch} AND linha = {:li}',
-            )
-            .bind({
-              im: parseFloat(vals[i].impostos) || 0,
-              ch: parseInt(vals[i].chave, 10) || 0,
-              li: parseInt(vals[i].linha, 10) || 0,
-            })
-            .execute()
-        }
-      })
-      for (let i = 0; i < vals.length; i++) {
-        const d = parseInt(vals[i].chave, 10)
-        const l = parseInt(vals[i].linha, 10)
-        if (d > idD || (d === idD && l > idL)) {
-          idD = d
-          idL = l
-        }
-      }
-      $app
-        .db()
-        .newQuery(
-          'UPDATE netsales_cursor SET imposto_doc = {:d}, imposto_linha = {:l}, ' +
-            'atualizado_em = {:a} WHERE id = 1',
-        )
-        .bind({ d: idD, l: idL, a: new Date().toISOString() })
-        .execute()
-    }
-  }
-
   // ── FASE 2 (OData): imposto por documento ──
-  // GET /Invoices(DocEntry) ja traz DocumentLines[].TaxTotal calculado pelo SAP
-  // (medido: 17,58 e 35,43 em notas de dezembro). O keyset por SQL nao servia:
-  // o INV4 nao tem data e o INNER JOIN com OINV multiplica linha e trava o cursor.
+  // O INV4 nao tem data e o INNER JOIN com OINV multiplica linha e trava o
+  // cursor, entao a leitura e por documento: uma chamada por DocEntry.
   if (pp === 1 && ii !== 1) {
     const pend = arrayOf(new DynamicModel({ chave: '' }))
     $app
       .db()
       .newQuery(
-        'SELECT DISTINCT chave FROM netsales_staging_cursor WHERE impostos = 0 ORDER BY chave ASC',
+        'SELECT DISTINCT chave FROM netsales_staging_cursor WHERE impostos = 0 OR imp_10 IS NULL ORDER BY chave ASC',
       )
       .all(pend)
 
@@ -587,10 +562,6 @@ routerAdd('POST', '/backend/v1/netsales/cursor', (e) => {
       if (Date.now() - t0 > LIMITE_MS) break
       const doc = parseInt(pend[i2].chave, 10) || 0
       if (!doc) continue
-      // Imposto REAL: SUM do INV4 por linha, todos os staType exceto 40/41/42.
-      // NAO usar TaxTotal do OData: ele e igual ao VatSum, entao somar VatSum e
-      // subtrair TaxTotal anula e o Liquido vira a mercadoria (medido 04/12).
-      // Uma chamada por DocEntry nao multiplica linha: filtra por chave unica.
       const rd = sl(
         "/SQLQueries('" + COD_INV4 + "')/List",
         { ParamList: "pd='" + esc(doc) + "'" },
@@ -604,18 +575,39 @@ routerAdd('POST', '/backend/v1/netsales/cursor', (e) => {
         lns = []
       }
       $app.runInTransaction((tx) => {
+        // O SQL devolve UMA LINHA POR (linha, staType). Cada tributo vai para a
+        // sua coluna imp_<codigo>; `impostos` recebe a soma dos que entram na
+        // formula do liquido (todos menos 40/41/42 — a formula NAO muda aqui).
+        tx.db()
+          .newQuery('UPDATE netsales_staging_cursor SET impostos = 0 WHERE chave = {:ch}')
+          .bind({ ch: doc })
+          .execute()
         for (let k2 = 0; k2 < lns.length; k2++) {
-          tx.db()
-            .newQuery(
-              'UPDATE netsales_staging_cursor SET impostos = {:im} WHERE chave = {:ch} AND linha = {:li}',
-            )
-            .bind({
-              im: parseFloat(lns[k2].impostos) || 0,
-              ch: doc,
-              li: parseInt(lns[k2].linha, 10) || 0,
-            })
-            .execute()
+          const ln = parseInt(lns[k2].linha, 10) || 0
+          const tipo = String(lns[k2].tipo || '').trim()
+          const valor = parseFloat(lns[k2].valor) || 0
+          if (tipo && IMP_CODIGOS.indexOf(tipo) >= 0) {
+            tx.db()
+              .newQuery(
+                'UPDATE netsales_staging_cursor SET imp_' +
+                  tipo +
+                  ' = {:v} WHERE chave = {:ch} AND linha = {:li}',
+              )
+              .bind({ v: valor, ch: doc, li: ln })
+              .execute()
+          }
+          if (tipo !== '40' && tipo !== '41' && tipo !== '42') {
+            tx.db()
+              .newQuery(
+                'UPDATE netsales_staging_cursor SET impostos = COALESCE(impostos,0) + {:v} ' +
+                  'WHERE chave = {:ch} AND linha = {:li}',
+              )
+              .bind({ v: valor, ch: doc, li: ln })
+              .execute()
+          }
         }
+        // Marca -1 em quem continuou sem imposto nenhum: impede que a linha
+        // seja reprocessada para sempre (era o comportamento anterior).
         tx.db()
           .newQuery(
             'UPDATE netsales_staging_cursor SET impostos = -1 WHERE chave = {:ch} AND impostos = 0',
@@ -645,11 +637,8 @@ routerAdd('POST', '/backend/v1/netsales/cursor', (e) => {
   } catch (_) {}
 
   // ── conclusao ──
-  const lst3 = arrayOf(new DynamicModel({ i: '', n: '' }))
-  $app
-    .db()
-    .newQuery('SELECT impostos_feitos AS i, linhas_lidas AS n FROM netsales_cursor WHERE id = 1')
-    .all(lst3)
+  const lst3 = arrayOf(new DynamicModel({ i: '' }))
+  $app.db().newQuery('SELECT impostos_feitos AS i FROM netsales_cursor WHERE id = 1').all(lst3)
   const imFeitos = lst3.length ? parseInt(lst3[0].i, 10) || 0 : 0
 
   if (imFeitos === 1) {

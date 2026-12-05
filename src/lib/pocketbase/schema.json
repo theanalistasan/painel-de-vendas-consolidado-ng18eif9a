@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-05T05:39:18.913Z",
+  "generatedAt": "2026-12-05T16:13:25.015Z",
   "collections": [
     {
       "name": "users",
@@ -29,21 +29,30 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         },
         {
           "name": "role",
           "type": "select",
           "required": false,
           "system": false,
-          "selectValues": ["admin", "user", "servico"]
+          "selectValues": [
+            "admin",
+            "user",
+            "servico"
+          ]
         },
         {
           "name": "active",
@@ -109,14 +118,19 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         }
       ],
       "indexes": [
@@ -308,14 +322,19 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         },
         {
           "name": "status_cadastro",
@@ -344,6 +363,102 @@
         {
           "name": "serial_equipamento",
           "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "imp_10",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "imp_13",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "imp_16",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "imp_19",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "imp_21",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "imp_24",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "imp_25",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "imp_26",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "imp_27",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "imp_28",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "imp_29",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "imp_30",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "imp_39",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "imp_40",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "imp_41",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "imp_42",
+          "type": "number",
           "required": false,
           "system": false
         }
@@ -656,14 +771,19 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         },
         {
           "name": "tem_racnew",
@@ -698,6 +818,102 @@
         {
           "name": "serial_equipamento",
           "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "imp_10",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "imp_13",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "imp_16",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "imp_19",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "imp_21",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "imp_24",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "imp_25",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "imp_26",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "imp_27",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "imp_28",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "imp_29",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "imp_30",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "imp_39",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "imp_40",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "imp_41",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "imp_42",
+          "type": "number",
           "required": false,
           "system": false
         }
@@ -779,14 +995,19 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         },
         {
           "name": "user_agent",
@@ -883,14 +1104,19 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         },
         {
           "name": "segmento",
@@ -1036,14 +1262,19 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         }
       ],
       "indexes": [
@@ -1218,14 +1449,19 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         },
         {
           "name": "status_cadastro",
@@ -1348,17 +1584,24 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         }
       ],
-      "indexes": ["CREATE UNIQUE INDEX idx_sync_state_chave ON canais_sync_state (chave)"]
+      "indexes": [
+        "CREATE UNIQUE INDEX idx_sync_state_chave ON canais_sync_state (chave)"
+      ]
     },
     {
       "name": "estoque_sap",
@@ -1418,14 +1661,19 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         },
         {
           "name": "descricao_ingles",
@@ -1546,14 +1794,19 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         }
       ],
       "indexes": [
@@ -1889,18 +2142,119 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         },
         {
           "name": "serial_equipamento",
           "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "imp_10",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "imp_13",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "imp_16",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "imp_19",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "imp_21",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "imp_24",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "imp_25",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "imp_26",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "imp_27",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "imp_28",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "imp_29",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "imp_30",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "imp_39",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "imp_40",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "imp_41",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "imp_42",
+          "type": "number",
           "required": false,
           "system": false
         }
