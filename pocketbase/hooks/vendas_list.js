@@ -1100,6 +1100,22 @@ var __vendasListHandler = (e) => {
         cofins: '',
         ipi: '',
         icms_partilha: '',
+        imp_10: '',
+        imp_13: '',
+        imp_16: '',
+        imp_19: '',
+        imp_21: '',
+        imp_24: '',
+        imp_25: '',
+        imp_26: '',
+        imp_27: '',
+        imp_28: '',
+        imp_29: '',
+        imp_30: '',
+        imp_39: '',
+        imp_40: '',
+        imp_41: '',
+        imp_42: '',
         total_linha: '',
         utilizacao: '',
         nome_vendedor: '',
@@ -1153,6 +1169,14 @@ var __vendasListHandler = (e) => {
           'CAST(COALESCE(cofins, 0.0) AS REAL) AS cofins, ' +
           'CAST(COALESCE(ipi, 0.0) AS REAL) AS ipi, ' +
           'CAST(COALESCE(icms_partilha, 0.0) AS REAL) AS icms_partilha, ' +
+          'CAST(COALESCE(imp_10,0) AS REAL) AS imp_10, CAST(COALESCE(imp_13,0) AS REAL) AS imp_13, ' +
+          'CAST(COALESCE(imp_16,0) AS REAL) AS imp_16, CAST(COALESCE(imp_19,0) AS REAL) AS imp_19, ' +
+          'CAST(COALESCE(imp_21,0) AS REAL) AS imp_21, CAST(COALESCE(imp_24,0) AS REAL) AS imp_24, ' +
+          'CAST(COALESCE(imp_25,0) AS REAL) AS imp_25, CAST(COALESCE(imp_26,0) AS REAL) AS imp_26, ' +
+          'CAST(COALESCE(imp_27,0) AS REAL) AS imp_27, CAST(COALESCE(imp_28,0) AS REAL) AS imp_28, ' +
+          'CAST(COALESCE(imp_29,0) AS REAL) AS imp_29, CAST(COALESCE(imp_30,0) AS REAL) AS imp_30, ' +
+          'CAST(COALESCE(imp_39,0) AS REAL) AS imp_39, CAST(COALESCE(imp_40,0) AS REAL) AS imp_40, ' +
+          'CAST(COALESCE(imp_41,0) AS REAL) AS imp_41, CAST(COALESCE(imp_42,0) AS REAL) AS imp_42, ' +
           'CAST(COALESCE(total_linha, 0.0) AS REAL) AS total_linha, ' +
           'utilizacao, nome_vendedor, ' +
           'CAST(COALESCE(custo_item, 0.0) AS REAL) AS custo_item, ' +
@@ -1298,6 +1322,22 @@ var __vendasListHandler = (e) => {
         cofins: toNum(r.cofins),
         ipi: toNum(r.ipi),
         icms_partilha: toNum(r.icms_partilha),
+        imp_10: toNum(r.imp_10),
+        imp_13: toNum(r.imp_13),
+        imp_16: toNum(r.imp_16),
+        imp_19: toNum(r.imp_19),
+        imp_21: toNum(r.imp_21),
+        imp_24: toNum(r.imp_24),
+        imp_25: toNum(r.imp_25),
+        imp_26: toNum(r.imp_26),
+        imp_27: toNum(r.imp_27),
+        imp_28: toNum(r.imp_28),
+        imp_29: toNum(r.imp_29),
+        imp_30: toNum(r.imp_30),
+        imp_39: toNum(r.imp_39),
+        imp_40: toNum(r.imp_40),
+        imp_41: toNum(r.imp_41),
+        imp_42: toNum(r.imp_42),
         total_linha: toNum(r.total_linha),
         utilizacao: r.utilizacao,
         nome_vendedor: r.nome_vendedor,
