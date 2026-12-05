@@ -79,7 +79,7 @@ routerAdd('GET', '/backend/v1/netsales/diag_notas', (e) => {
 })
 
 // ─────────────────────────────────────────────────────────────────────────
-// GET/POST /backend/v1/netsales/diag_impostos
+// POST /backend/v1/netsales/diag_impostos
 //
 // DIAGNOSTICO READ-ONLY (pedido do Silvio, 05/12/2026). NAO grava nada.
 //
@@ -90,14 +90,6 @@ routerAdd('GET', '/backend/v1/netsales/diag_notas', (e) => {
 // e qual o nome de cada um — e, sobretudo, se a soma dos codigos EXCLUIDOS
 // hoje (40, 41, 42) estava mesmo fora do liquido, ou se aquilo era tributo
 // de verdade que ficou faltando.
-//
-// O que ele devolve, para uma amostra de notas:
-//   - cada codigo de imposto (staType), o nome (se OSTA for legivel) e quanto
-//     vale naquela linha do item;
-//   - a soma de TODOS os codigos x a soma SEM os excluidos (40/41/42), para
-//     comparar com o `impostos` que esta gravado hoje;
-//   - o cabecalho da nota (DocTotal, VatSum, TotalExpenses, linhas) para
-//     localizar de onde sairia o frete.
 //
 // Body opcional: {"docs":[12345,12346]} (DocEntry). Sem body, pega 4 notas
 // recentes da base.
@@ -229,14 +221,14 @@ routerAdd('POST', '/backend/v1/netsales/diag_impostos', (e) => {
     'SELECT T0."StaType" AS "codigo", T0."StaTypeName" AS "nome" ' +
     'FROM "OSTA" T0 ORDER BY T0."StaType"'
 
+  // Cria a consulta salva e devolve a resposta crua do SAP (para diagnostico).
   const criarConsulta = (cod, nome, sql) => {
-    // Remove se ja existir, para nao dar -2035 'entry already exists'.
     try {
       slCall('DELETE', "/SQLQueries('" + cod + "')", null, 25)
     } catch (_) {}
-    const c = slCall('POST', '/SQLQueries', { SqlCode: cod, SqlName: nome, SqlText: sql }, 40)
-    return c.status === 201 || c.status === 200 || c.status === 204
+    return slCall('POST', '/SQLQueries', { SqlCode: cod, SqlName: nome, SqlText: sql }, 40)
   }
+  const criou = (r) => r.status === 201 || r.status === 200 || r.status === 204
   const apagarConsulta = (cod) => {
     try {
       slCall('DELETE', "/SQLQueries('" + cod + "')", null, 25)
@@ -244,7 +236,9 @@ routerAdd('POST', '/backend/v1/netsales/diag_impostos', (e) => {
   }
   const listar = (cod, param) => {
     const r = slCall('POST', "/SQLQueries('" + cod + "')/List", { ParamList: param }, 45)
-    if (r.status !== 200) return { ok: false, http: r.status, raw: r.raw.slice(0, 200) }
+    if (r.status !== 200) {
+      return { ok: false, http: r.status, raw: String(r.raw || '').slice(0, 300) }
+    }
     try {
       return { ok: true, value: JSON.parse(r.raw || '{}').value || [] }
     } catch (_) {
@@ -256,9 +250,10 @@ routerAdd('POST', '/backend/v1/netsales/diag_impostos', (e) => {
   const avisos = []
 
   // Nomes: best-effort, nao interrompe.
-  let nomes = {}
+  const nomes = {}
   let nomesOk = false
-  if (criarConsulta(COD_NOME, 'NetSales Diag Nomes', SQL_NOME)) {
+  const rcN = criarConsulta(COD_NOME, 'NetSales Diag Nomes', SQL_NOME)
+  if (criou(rcN)) {
     const nr = listar(COD_NOME, '')
     if (nr.ok) {
       nomesOk = true
@@ -271,17 +266,34 @@ routerAdd('POST', '/backend/v1/netsales/diag_impostos', (e) => {
     }
     apagarConsulta(COD_NOME)
   } else {
-    avisos.push('nao foi possivel criar a consulta de nomes (OSTA)')
+    avisos.push(
+      'consulta de nomes recusada (HTTP ' +
+        rcN.status +
+        '): ' +
+        String(rcN.raw || '').slice(0, 160),
+    )
   }
 
-  if (!criarConsulta(COD_TRIB, 'NetSales Diag Tributos', SQL_TRIB)) {
+  const rcT = criarConsulta(COD_TRIB, 'NetSales Diag Tributos', SQL_TRIB)
+  if (!criou(rcT)) {
     logout()
-    return e.json(502, { success: false, etapa: 'consulta_tributos' })
+    return e.json(502, {
+      success: false,
+      etapa: 'consulta_tributos',
+      http: rcT.status,
+      sap: String(rcT.raw || '').slice(0, 300),
+    })
   }
-  if (!criarConsulta(COD_HEAD, 'NetSales Diag Cabecalho', SQL_HEAD)) {
+  const rcH = criarConsulta(COD_HEAD, 'NetSales Diag Cabecalho', SQL_HEAD)
+  if (!criou(rcH)) {
     apagarConsulta(COD_TRIB)
     logout()
-    return e.json(502, { success: false, etapa: 'consulta_cabecalho' })
+    return e.json(502, {
+      success: false,
+      etapa: 'consulta_cabecalho',
+      http: rcH.status,
+      sap: String(rcH.raw || '').slice(0, 300),
+    })
   }
 
   for (let n = 0; n < docs.length; n++) {
@@ -294,7 +306,6 @@ routerAdd('POST', '/backend/v1/netsales/diag_impostos', (e) => {
     const porLinha = {}
     let somaTodos = 0
     let somaSem = 0
-    const tiposVistos = {}
 
     if (tr.ok) {
       for (let i = 0; i < tr.value.length; i++) {
@@ -308,7 +319,6 @@ routerAdd('POST', '/backend/v1/netsales/diag_impostos', (e) => {
           valor: r2(valor),
         })
         somaTodos += valor
-        tiposVistos[tipo] = true
         // Os tres codigos excluidos hoje pela formula do liquido.
         if (tipo !== '40' && tipo !== '41' && tipo !== '42') somaSem += valor
       }
@@ -356,9 +366,10 @@ routerAdd('POST', '/backend/v1/netsales/diag_impostos', (e) => {
     out.notas.push({
       doc: doc,
       consulta_tributos_ok: tr.ok,
+      consulta_tributos_erro: tr.ok ? null : tr,
       consulta_cabecalho_ok: hr.ok,
       cabecalho: cabecalho,
-      linhas: linhasOut.slice(0, 8),
+      linhas: linhasOut.slice(0, 6),
       total_linhas_com_tributo: linhasOut.length,
       soma_todos_os_codigos: r2(somaTodos),
       soma_sem_40_41_42: r2(somaSem),
@@ -372,9 +383,9 @@ routerAdd('POST', '/backend/v1/netsales/diag_impostos', (e) => {
   for (let i = 0; i < out.notas.length; i++) {
     const ln = out.notas[i].linhas || []
     for (let j = 0; j < ln.length; j++) {
-      const tr = ln[j].tributos || []
-      for (let k = 0; k < tr.length; k++) {
-        const t = tr[k]
+      const tribs = ln[j].tributos || []
+      for (let k = 0; k < tribs.length; k++) {
+        const t = tribs[k]
         if (!tiposGlobais[t.tipo]) tiposGlobais[t.tipo] = { nome: t.nome, ocorrencias: 0, soma: 0 }
         tiposGlobais[t.tipo].ocorrencias++
         tiposGlobais[t.tipo].soma = r2(tiposGlobais[t.tipo].soma + t.valor)
