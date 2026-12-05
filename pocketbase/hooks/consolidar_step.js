@@ -901,4 +901,206 @@ var __consolidarStepHandler = (e) => {
                   '  {:now}, {:now}, {:now}' +
                   ')',
               )
-__P5__
+              .bind({
+                id: row.id,
+                tipo_documento: row.tipo_documento || '',
+                nf_entrega_futura: row.nf_entrega_futura || '',
+                numero_sap: row.numero_sap || '',
+                numero_nfe: row.numero_nfe || '',
+                data_lancamento: dataLanc,
+                ultima_data_vencimento: row.ultima_data_vencimento || '',
+                docto_origem_destino: row.docto_origem_destino || '',
+                data_origem_destino: row.data_origem_destino || '',
+                condicao_pagamento: row.condicao_pagamento || '',
+                codigo_cliente: row.codigo_cliente || '',
+                nome_cliente: row.nome_cliente || '',
+                numero_linha: toNum(row.numero_linha),
+                codigo_item: row.codigo_item || '',
+                descricao_item: row.descricao_item || '',
+                quantidade: toNum(row.quantidade),
+                qty_kg_lt: toNum(row.qty_kg_lt),
+                preco_item: toNum(row.preco_item),
+                desconto_linha: toNum(row.desconto_linha),
+                icms: toNum(row.icms),
+                pis: toNum(row.pis),
+                cofins: toNum(row.cofins),
+                ipi: toNum(row.ipi),
+                icms_partilha: toNum(row.icms_partilha),
+                total_linha: toNum(row.total_linha),
+                utilizacao: row.utilizacao || '',
+                nome_vendedor: row.nome_vendedor || '',
+                custo_item: toNum(row.custo_item),
+                nome_filial: row.nome_filial || '',
+                conta: row.conta || '',
+                estado: row.estado || '',
+                cidade: row.cidade || '',
+                grupo_cliente: row.grupo_cliente || '',
+                mercado: row.mercado || '',
+                usuario_emissor_pedido: row.usuario_emissor_pedido || '',
+                itms_grp_nam: row.itms_grp_nam || '',
+                numero_documento_netsales: row.numero_documento_netsales || '',
+                serial_equipamento: row.serial_equipamento || '',
+                preco_unitario: toNum(row.preco_unitario),
+                total_nf_sem_frete: toNum(row.total_nf_sem_frete),
+                total_nf_novo: toNum(row.total_nf_novo),
+                valor_liquido: toNum(row.valor_liquido),
+                custo_total: toNum(row.custo_total),
+                classificacao: row.classificacao || '',
+                vendedor_revenda: row.vendedor_revenda || '',
+                grupo_item: row.grupo_item || 'Não Categorizado',
+                vendedor_cliente: row.vendedor_cliente || '',
+                origem: 'Consolidado',
+                tem_netsales: toInt(row.tem_netsales),
+                status_cadastro: row.status_cadastro || '',
+                tipo_pn: row.tipo_pn || '',
+                tipo_cliente: row.tipo_cliente || '',
+                imp_10: toNum(row.imp_10),
+                imp_13: toNum(row.imp_13),
+                imp_16: toNum(row.imp_16),
+                imp_19: toNum(row.imp_19),
+                imp_21: toNum(row.imp_21),
+                imp_24: toNum(row.imp_24),
+                imp_25: toNum(row.imp_25),
+                imp_26: toNum(row.imp_26),
+                imp_27: toNum(row.imp_27),
+                imp_28: toNum(row.imp_28),
+                imp_29: toNum(row.imp_29),
+                imp_30: toNum(row.imp_30),
+                imp_39: toNum(row.imp_39),
+                imp_40: toNum(row.imp_40),
+                imp_41: toNum(row.imp_41),
+                imp_42: toNum(row.imp_42),
+                now: nowIso,
+              })
+              .execute()
+          }
+        }
+      })
+
+      console.log(
+        '[consolidar_step] lote ' +
+          (batchIdx + 1) +
+          '/' +
+          totalBatches +
+          ' gravado em ' +
+          (Date.now() - stepStartMs) +
+          'ms (' +
+          calculatedRows.length +
+          ' linhas)',
+      )
+    } catch (insertErr) {
+      const dbErrMsg = String(insertErr && insertErr.message ? insertErr.message : insertErr)
+      if (dbErrMsg.indexOf('no rows in result set') >= 0) {
+        const processedNowNoRows = Math.min((batchIdx + 1) * BATCH_SIZE, totalRegistros)
+        setStatus({
+          lote_atual: batchIdx + 1,
+          registros_processados: processedNowNoRows,
+          mensagem:
+            'Lote ' +
+            (batchIdx + 1) +
+            ' de ' +
+            totalBatches +
+            ' concluído (~' +
+            processedNowNoRows +
+            ' registros).',
+        })
+        return e.json(200, {
+          success: true,
+          done: false,
+          batch_processed: batchIdx + 1,
+          total_batches: totalBatches,
+          registros_processados: processedNowNoRows,
+          total_registros: totalRegistros,
+          status: getStatus(),
+        })
+      }
+      console.error(
+        '[consolidar_step] Erro ao gravar lote ' +
+          (batchIdx + 1) +
+          ' (offset ' +
+          offset +
+          '): ' +
+          dbErrMsg,
+      )
+      throw new Error(
+        'Falha ao gravar lote ' +
+          (batchIdx + 1) +
+          ' no staging (offset ' +
+          offset +
+          '): ' +
+          dbErrMsg,
+      )
+    }
+
+    const processedNow = Math.min((batchIdx + 1) * BATCH_SIZE, totalRegistros)
+    setStatus({
+      lote_atual: batchIdx + 1,
+      registros_processados: processedNow,
+      mensagem:
+        'Lote ' +
+        (batchIdx + 1) +
+        ' de ' +
+        totalBatches +
+        ' concluído (~' +
+        processedNow +
+        ' registros).',
+    })
+
+    return e.json(200, {
+      success: true,
+      done: false,
+      batch_processed: batchIdx + 1,
+      total_batches: totalBatches,
+      registros_processados: processedNow,
+      total_registros: totalRegistros,
+      status: getStatus(),
+    })
+  } catch (err) {
+    const errorMsg = String(err && err.message ? err.message : err)
+    console.error('[consolidar_step] Exceção capturada:', errorMsg)
+    try {
+      consolidarLockRelease('error')
+    } catch (_) {}
+    let cur
+    try {
+      cur = getStatus()
+    } catch (_) {
+      cur = {
+        status: 'error',
+        etapa: 'desconhecida',
+        lote_atual: 0,
+        total_lotes: 0,
+        registros_processados: 0,
+        total_registros: 0,
+        mensagem: '',
+        erro: '',
+      }
+    }
+    const curEtapa = cur.etapa || 'processamento'
+    const curLote = (cur.lote_atual || 0) + 1
+    const detailedError = 'Falha na etapa [' + curEtapa + '] (Lote ' + curLote + '): ' + errorMsg
+    try {
+      setStatus({ status: 'error', erro: detailedError, mensagem: detailedError })
+    } catch (saveErr) {
+      console.error('[consolidar_step] Não foi possível salvar status de erro:', saveErr)
+    }
+    let finalStatus
+    try {
+      finalStatus = getStatus()
+    } catch (_) {
+      finalStatus = cur
+    }
+    return e.json(500, {
+      success: false,
+      error: detailedError,
+      message: detailedError,
+      stage: curEtapa,
+      lote: curLote,
+      status: finalStatus,
+    })
+  }
+}
+
+globalThis.__consolidarStepHandler = __consolidarStepHandler
+
+routerAdd('POST', '/backend/v1/vendas/consolidar/step', __consolidarStepHandler)
