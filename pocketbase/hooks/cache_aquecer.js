@@ -1,0 +1,391 @@
+// AQUECIMENTO DE CACHE DO DASHBOARD — gatilhos automáticos (pedido do Silvio,
+// 05/12/2026).
+//
+// PROBLEMA QUE RESOLVE
+// O `dashboard/stats` guarda a resposta em memoria por 5 min (com periodo) ou
+// 30 min (sem periodo). Toda vez que o processo do backend reinicia — o que
+// acontece a CADA PUBLICAÇÃO — esse cache em memoria some. A primeira pessoa
+// que abre o painel depois disso paga a carga inteira:
+//   - sem periodo: 7,9 s a frio contra 0,03 s quente
+//   - mes corrente: 10,1 s a frio
+// O cliente aborta em 45 s (services/sales.ts) e a tela cai no "A consulta
+// demorou demais".
+//
+// Os dois eventos que esvaziam o cache:
+//   1. PUBLICAÇÃO (o deploy reinicia o processo)
+//   2. CARGA DE DADOS (consolidação/importação limpam __skipDashboardCache
+//      de propósito, para não servir número velho)
+//
+// GATILHOS
+//   a) cron `cache_aquecer_painel` — a cada 10 min, das 11h às 21h UTC
+//      (08:00–18:00 BRT, dentro da janela do Silvio). Cobre publicação feita
+//      por qualquer pessoa (eu, o time do Skip, rollback). Custa quase nada
+//      quando o cache já está quente: a SONDA abaixo responde em ~50 ms.
+//   b) `consolidar_step.js` — dispara ao CONCLUIR a consolidação, ponto em que
+//      o dado do NetSales fica visível. Fire-and-forget.
+//   c) `import_netsales_v4.js` — dispara ao concluir a importação de planilha.
+//   d) `sap_pipeline_diario.js` — já aquece ao fim do pipeline (intocado).
+//
+// COMO SEI SE ESTÁ QUENTE SEM FAZER O TRABALHO? (a SONDA)
+// Chamo o alvo mais provável (mês corrente completo) e meço o tempo:
+//   - < 2500 ms  => cache quente, nada a fazer (1 chamada, ~50-700 ms)
+//   - >= 2500 ms => cache frio, aqueço os demais alvos
+// Medido em 05/12/2026: quente 0,03–0,74 s; frio 7,9–10,2 s. A diferença é de
+// uma ordem de grandeza, então o limiar de 2,5 s é folgado dos dois lados.
+//
+// POR QUE A LISTA É EXATAMENTE ESTA
+// Cada tela pede uma combinação diferente de `filters` (a chave do cache inclui
+// o objeto INTEIRO) e de `parts`:
+//   - DashboardCanais  -> sem `parts` (ALL) e depois 'charts'
+//   - DashboardGeral   -> 'core' e depois 'charts'
+//   - FiltrosGlobais   -> ALL com includeVendedorCliente (lista de 81,8 KB)
+// Aquecer só 'all' deixava 'core' e a montagem do Setup frios.
+//
+// REGRA DE ESCOPO DO SKIP (PocketBase JSVM): nenhum helper no topo do arquivo —
+// tudo vive DENTRO de cada callback. O deploy rejeita o arquivo se houver
+// helper compartilhado.
+
+// ─── A ROTA: aquece o cache do dashboard ──────────────────────────────────
+routerAdd('POST', '/backend/v1/cache/aquecer', (e) => {
+  // Autorização: admin|servico logado OU a chave de serviço (cron e hooks).
+  let autorizado = false
+  try {
+    if (e.hasSuperuserAuth()) autorizado = true
+  } catch (_) {}
+  if (!autorizado && e.auth) {
+    try {
+      const papel = String(e.auth.getString('role') || '').toLowerCase()
+      if (papel === 'admin' || papel === 'servico') autorizado = true
+    } catch (_) {}
+  }
+  const chaveServico = $secrets.get('SAP_SYNC_KEY') || ''
+  const chaveRecebida = e.request.header.get('X-Sap-Sync-Key') || ''
+  if (!autorizado && chaveServico && chaveRecebida === chaveServico) autorizado = true
+  if (!autorizado) {
+    throw new ApiError(401, 'Acesso restrito: admin do painel ou X-Sap-Sync-Key.')
+  }
+
+  let corpo = {}
+  try {
+    corpo = e.requestInfo().body || {}
+  } catch (_) {}
+  const origem = String(corpo.origem || 'manual').slice(0, 40)
+  const BASE = 'https://painel-de-vendas-consolidado-41ef1.shrd03.internal.goskip.dev/backend/v1'
+  const inicio = Date.now()
+
+  // ── GUARDA: nunca aquecer durante a consolidação ────────────────────────
+  // Aquecer no meio do swap serviria a tabela em troca e ainda disputaria o
+  // lock de leitura do SQLite com o consolidador. O chamador recebe 409 e
+  // simplesmente tenta de novo depois (o cron dos 10 min garante isso).
+  try {
+    const stRows = arrayOf(new DynamicModel({ status: '' }))
+    $app
+      .db()
+      .newQuery("SELECT COALESCE(status,'') AS status FROM vendas_consolidacao_status WHERE id = 1")
+      .all(stRows)
+    if (stRows.length > 0 && String(stRows[0].status) === 'in_progress') {
+      return e.json(409, { ok: false, motivo: 'consolidacao em andamento', etapa: 'aguardar' })
+    }
+  } catch (_) {
+    // Sem a tabela de status, segue: a sonda abaixo já mostra se dá para ler.
+  }
+
+  // Uma chamada a rota local. NUNCA lança: um alvo que falha não impede os
+  // outros, e o chamador precisa da resposta rápida.
+  const chamar = (metodo, caminho, corpoChamada, timeout) => {
+    try {
+      const res = $http.send({
+        url: BASE + caminho,
+        method: metodo,
+        headers: { 'Content-Type': 'application/json', 'X-Sap-Sync-Key': chaveServico },
+        body:
+          corpoChamada === null || corpoChamada === undefined
+            ? undefined
+            : JSON.stringify(corpoChamada),
+        timeout: timeout || 100,
+      })
+      return { status: Number(res.statusCode) || 0 }
+    } catch (err) {
+      return { status: -1, erro: String((err && err.message) || err).slice(0, 200) }
+    }
+  }
+
+  // ── Os filtros exatamente como o front os envia ─────────────────────────
+  // DEFAULT_FILTERS (src/lib/filter-persistence.ts) + as utilizações que a
+  // tela seleciona por padrão (todas as que começam com "VENDA").
+  let utilVenda = []
+  try {
+    const uRows = arrayOf(new DynamicModel({ u: '' }))
+    $app
+      .db()
+      .newQuery(
+        "SELECT DISTINCT utilizacao AS u FROM vendas WHERE utilizacao LIKE 'VENDA%' AND utilizacao != ''",
+      )
+      .all(uRows)
+    for (let i = 0; i < uRows.length; i++) {
+      if (uRows[i].u) utilVenda.push(String(uRows[i].u))
+    }
+  } catch (_) {
+    utilVenda = []
+  }
+  if (utilVenda.length === 0) {
+    utilVenda = [
+      'VENDA CONSUMO',
+      'VENDA DE MERCADORIA',
+      'VENDA ENTREGA FUTURA',
+      'VENDA LEASING',
+      'VENDA NAO CONTRIBUIN',
+      'VENDA P/ INDUSTRIAL.',
+    ]
+  }
+
+  const fs = (ano, mes) => ({
+    dataDe: '',
+    dataAte: '',
+    vendedorCliente: [],
+    vendedor: [],
+    grupoItem: [],
+    estado: [],
+    utilizacao: utilVenda,
+    tipoDocumento: ['NF'],
+    canal: [],
+    canalClientes: [],
+    deploy: [],
+    inside: [],
+    tipoCliente: [],
+    search: '',
+    ano: ano,
+    mes: mes,
+    dia: [],
+  })
+
+  const hoje = new Date()
+  const anoAtual = hoje.getFullYear()
+  // A tela escolhe ano/mês pelo relógio do NAVEGADOR. Na virada do mês em BRT
+  // isso difere de UTC, então aqueço as duas leituras quando diferem.
+  const mesLocal = hoje.getMonth() + 1
+  const mesUtc = hoje.getUTCMonth() + 1
+  const meses = mesLocal === mesUtc ? [mesLocal] : [mesLocal, mesUtc]
+
+  // 1º alvo = a SONDA: é a combinação que a DashboardCanais pede ao abrir
+  // (sem `parts`, mês corrente). É também a carga mais cara quando fria.
+  const alvos = []
+  for (let m = 0; m < meses.length; m++) {
+    alvos.push({
+      rotulo: 'mes-atual:all:' + meses[m],
+      filtros: fs([String(anoAtual)], [String(meses[m])]),
+      parts: null,
+      vc: false,
+    })
+    alvos.push({
+      rotulo: 'mes-atual:core:' + meses[m],
+      filtros: fs([String(anoAtual)], [String(meses[m])]),
+      parts: 'core',
+      vc: false,
+    })
+    alvos.push({
+      rotulo: 'mes-atual:charts:' + meses[m],
+      filtros: fs([String(anoAtual)], [String(meses[m])]),
+      parts: 'charts',
+      vc: false,
+    })
+  }
+  // Ano corrente: o recorte mais usado depois do mês.
+  alvos.push({
+    rotulo: 'ano-atual:all',
+    filtros: fs([String(anoAtual)], []),
+    parts: null,
+    vc: false,
+  })
+  alvos.push({
+    rotulo: 'ano-atual:core',
+    filtros: fs([String(anoAtual)], []),
+    parts: 'core',
+    vc: false,
+  })
+  alvos.push({
+    rotulo: 'ano-atual:charts',
+    filtros: fs([String(anoAtual)], []),
+    parts: 'charts',
+    vc: false,
+  })
+  // Ano anterior: comparativo Mês x Mês.
+  alvos.push({
+    rotulo: 'ano-anterior:all',
+    filtros: fs([String(anoAtual - 1)], []),
+    parts: null,
+    vc: false,
+  })
+  // Sem período: Visão Geral e a abertura de quem não escolheu recorte.
+  alvos.push({ rotulo: 'sem-periodo:all', filtros: fs([], []), parts: null, vc: false })
+  alvos.push({ rotulo: 'sem-periodo:core', filtros: fs([], []), parts: 'core', vc: false })
+  alvos.push({ rotulo: 'sem-periodo:charts', filtros: fs([], []), parts: 'charts', vc: false })
+  // Setup (Filtros Globais): pede ALL COM a lista vendedor>cliente.
+  alvos.push({ rotulo: 'setup:all+vc', filtros: fs([], []), parts: null, vc: true })
+
+  const montaCorpo = (alvo) => {
+    const body = { filters: alvo.filtros }
+    if (alvo.parts) body.parts = alvo.parts
+    if (alvo.vc) body.includeVendedorCliente = true
+    return body
+  }
+
+  // ── SONDA: o primeiro alvo, cronometrado ────────────────────────────────
+  const sonda = alvos[0]
+  const tSonda = Date.now()
+  const rSonda = chamar('POST', '/dashboard/stats', montaCorpo(sonda), 100)
+  const msSonda = Date.now() - tSonda
+
+  // Cache quente: a sonda respondeu rápido. Não há o que aquecer.
+  // (Ela própria já gravou a entrada dela, então a tela do mês fica pronta.)
+  if (rSonda.status === 200 && msSonda < 2500) {
+    return e.json(200, {
+      ok: true,
+      ja_quente: true,
+      origem: origem,
+      ms_sonda: msSonda,
+      aquecidos: 0,
+      total: alvos.length,
+      ms: Date.now() - inicio,
+    })
+  }
+
+  // ── FRIO: aquece todos os alvos restantes ───────────────────────────────
+  let aquecidos = rSonda.status === 200 ? 1 : 0
+  let falhas = rSonda.status === 200 ? 0 : 1
+  let ultimoErro =
+    rSonda.status === 200
+      ? ''
+      : sonda.rotulo + ' -> HTTP ' + rSonda.status + (rSonda.erro ? ' ' + rSonda.erro : '')
+
+  for (let i = 1; i < alvos.length; i++) {
+    const alvo = alvos[i]
+    // 100 s por chamada: o corredor HTTP interno corta em 120 s e a carga mais
+    // cara medida (sem período) levou 9,5 s.
+    const r = chamar('POST', '/dashboard/stats', montaCorpo(alvo), 100)
+    if (r.status === 200) {
+      aquecidos++
+    } else {
+      falhas++
+      if (!ultimoErro) {
+        ultimoErro = alvo.rotulo + ' -> HTTP ' + r.status + (r.erro ? ' ' + r.erro : '')
+      }
+    }
+  }
+
+  const duracao = Date.now() - inicio
+  // Rastro no audit: sem isso não dá para saber depois se o aquecimento rodou
+  // e quanto custou. Só grava quando realmente aqueceu (o caso "já quente"
+  // sairia ~66x por dia no log e afogaria o que importa).
+  try {
+    const aCol = $app.findCollectionByNameOrId('audit_logs')
+    const aRec = new Record(aCol)
+    aRec.set('user_email', 'sistema@cache-aquecer')
+    aRec.set('user_name', 'Aquecimento de Cache')
+    aRec.set('action', falhas === 0 ? 'cache_aquecido' : 'cache_aquecido_parcial')
+    aRec.set(
+      'details',
+      'Aquecimento (' +
+        origem +
+        '): ' +
+        aquecidos +
+        '/' +
+        alvos.length +
+        ' alvos em ' +
+        duracao +
+        ' ms (sonda ' +
+        msSonda +
+        ' ms).' +
+        (falhas ? ' ' + falhas + ' falha(s): ' + ultimoErro : ''),
+    )
+    $app.save(aRec)
+  } catch (logErr) {
+    console.warn('[cache_aquecer] audit falhou: ' + String(logErr))
+  }
+
+  return e.json(200, {
+    ok: falhas === 0,
+    ja_quente: false,
+    origem: origem,
+    ms_sonda: msSonda,
+    aquecidos: aquecidos,
+    total: alvos.length,
+    falhas: falhas,
+    erro: ultimoErro || undefined,
+    ms: duracao,
+  })
+})
+
+// ─── O CRON: cobre a publicação feita por qualquer um ─────────────────────
+//
+// Por que a cada 10 min: o cache em memória some quando o processo reinicia,
+// e o deploy reinicia. Não existe gancho de "acabou de publicar" disponível
+// para um hook (onBootstrap não pode fazer rede — trava o boot), então quem
+// detecta é este job: chama a rota, que SONDA primeiro. Se o cache está
+// quente, custa uma chamada de ~50 ms; se o processo acabou de subir, aquece.
+//
+// JANELA: 11h–21h UTC = 08:00–18:00 BRT, seg–sáb. Fora disso o painel não está
+// em uso e acordar a instância só gastaria recurso — regra do Silvio de nada
+// rodando entre 20h e 08h BRT.
+cronAdd('cache_aquecer_painel', '*/10 11-21 * * 1-6', () => {
+  const INICIO = new Date().toISOString()
+  let statusCode = 0
+  let jaQuente = false
+  let corpo = null
+
+  try {
+    const res = $http.send({
+      url: 'https://painel-de-vendas-consolidado-41ef1.shrd03.internal.goskip.dev/backend/v1/cache/aquecer',
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Sap-Sync-Key': $secrets.get('SAP_SYNC_KEY') || '',
+      },
+      body: JSON.stringify({ origem: 'cron' }),
+      // 120 s: a rota é síncrona e a carga completa medida levou ~57 s.
+      timeout: 120,
+    })
+    statusCode = Number(res.statusCode) || 0
+    try {
+      corpo = res.json
+    } catch (_) {
+      corpo = null
+    }
+    jaQuente = !!(corpo && corpo.ja_quente)
+  } catch (err) {
+    // Timeout/transporte: a rota pode estar aquecendo. Não é falha do job —
+    // o resultado real fica no audit_logs (cache_aquecido).
+    const msg = String((err && err.message) || err)
+    console.log('[cache_aquecer] cron sem resposta conclusiva: ' + msg.slice(0, 200))
+    return
+  }
+
+  if (statusCode === 409) {
+    // Consolidação em andamento: esperado. O próximo tick pega.
+    return
+  }
+  if (statusCode !== 200) {
+    // Falha de verdade: deixa rastro e marca o job como falho.
+    try {
+      const aCol = $app.findCollectionByNameOrId('audit_logs')
+      const aRec = new Record(aCol)
+      aRec.set('user_email', 'sistema@cache-aquecer')
+      aRec.set('user_name', 'Aquecimento de Cache')
+      aRec.set('action', 'cache_aquecer_falhou')
+      aRec.set('details', 'Cron as ' + INICIO + ': HTTP ' + statusCode)
+      $app.save(aRec)
+    } catch (_) {}
+    throw new Error('aquecimento de cache recusado: HTTP ' + statusCode)
+  }
+
+  // 200 com ja_quente=true é o caminho comum: nada a registrar.
+  if (!jaQuente) {
+    console.log(
+      '[cache_aquecer] cron: ' +
+        ((corpo && corpo.aquecidos) || 0) +
+        '/' +
+        ((corpo && corpo.total) || 0) +
+        ' alvos aquecidos',
+    )
+  }
+})

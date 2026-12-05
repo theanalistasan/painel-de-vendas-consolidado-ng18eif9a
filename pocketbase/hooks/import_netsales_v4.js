@@ -653,6 +653,29 @@ routerAdd(
       console.warn('import_netsales_v4: falha ao invalidar cache do dashboard:', dashCacheErr)
     }
 
+    // ── AQUECIMENTO DE CACHE (pedido do Silvio, 05/12/2026) ────────────────
+    // Mesmo motivo da consolidacao: o clear() acima deixa as visoes frias e a
+    // proxima pessoa paga 7,9-10,2 s. Aqui a carga de planilha acabou de
+    // mudar o dado, entao aquece em seguida.
+    //
+    // FIRE-AND-FORGET: dispara e desiste em 3 s. Aquecer leva ~57 s e esperar
+    // atrasaria a resposta da importacao sem nada em troca. Se morrer no meio,
+    // o cron `cache_aquecer_painel` pega no tick seguinte.
+    try {
+      $http.send({
+        url: 'https://painel-de-vendas-consolidado-41ef1.shrd03.internal.goskip.dev/backend/v1/cache/aquecer',
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Sap-Sync-Key': $secrets.get('SAP_SYNC_KEY') || '',
+        },
+        body: JSON.stringify({ origem: 'importacao' }),
+        timeout: 3,
+      })
+    } catch (_) {
+      // Timeout de 3 s e' o caminho esperado (a rota segue em background).
+    }
+
     // Audit com origem (0.0.509): action 'import_netsales_v4' com ip + user_agent.
     ;(globalThis.__ROUTE_GUARDS__ || {}).auditComOrigem(
       $app,

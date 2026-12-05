@@ -583,6 +583,32 @@ var __consolidarStepHandler = (e) => {
           }
         } catch (_) {}
 
+        // ── AQUECIMENTO DE CACHE (pedido do Silvio, 05/12/2026) ────────────
+        // O clear() acima deixa TODAS as visoes frias: a proxima pessoa paga
+        // 7,9-10,2 s (medido em 05/12) e o cliente aborta em 45 s. Aqui e' o
+        // ponto exato em que o dado do NetSales fica visivel, entao aquece
+        // em seguida.
+        //
+        // FIRE-AND-FORGET de proposito: a chamada dispara a rota e desiste.
+        // Aquecer leva ~57 s a frio e este handler esta no fim do ultimo lote;
+        // esperar a resposta atrasaria a consolidacao sem nada em troca. Se a
+        // rota morrer no meio, o cron `cache_aquecer_painel` (10 em 10 min)
+        // pega no tick seguinte.
+        try {
+          $http.send({
+            url: 'https://painel-de-vendas-consolidado-41ef1.shrd03.internal.goskip.dev/backend/v1/cache/aquecer',
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Sap-Sync-Key': $secrets.get('SAP_SYNC_KEY') || '',
+            },
+            body: JSON.stringify({ origem: 'consolidacao' }),
+            timeout: 3,
+          })
+        } catch (_) {
+          // Timeout de 3 s e' o caminho esperado (a rota segue em background).
+        }
+
         setStatus({
           status: 'completed',
           etapa: 'concluido',
