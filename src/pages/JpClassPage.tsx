@@ -647,13 +647,15 @@ export default function JpClassPage() {
                   className="px-2 py-0.5 rounded-md bg-white border border-sky-200 shadow-2xs font-medium"
                 >
                   <strong className="text-slate-900">{s.nome}:</strong> {s.inicioFormatado} a{' '}
-                  {s.fimFormatado} ({s.dias} dias)
+                  {s.fimFormatado}
                 </span>
               ))}
             </div>
             <p className="text-[10px] text-slate-500">
-              * Vendas anteriores a {semanas[0]?.inicioFormatado} ficam fora da contagem das
-              semanas. Cada semana vai de segunda a domingo.
+              * Cada semana vai de segunda a domingo e pertence ao mês onde está o dia 1 dela: a
+              semana que contém o dia 1 é a Semana 1 deste mês, mesmo que comece no mês anterior
+              (ex.: 26/10 a 01/11 = Semana 1 de novembro). Dias do fim do mês que caem na mesma
+              semana do dia 1 do mês seguinte contam na Semana 1 dele.
             </p>
           </div>
         </div>

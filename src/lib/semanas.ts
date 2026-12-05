@@ -1,45 +1,42 @@
 /**
- * Calendário de semanas de vendas — JP-Class
+ * Calendário de semanas — JP-Class
  *
- * REGRA DO USUÁRIO (05/12/2026, substitui a regra anterior):
+ * ESPECIFICAÇÃO VIGENTE (05/12/2026, substitui a regra da "maioria dos dias"):
  *
- * - Toda semana começa na SEGUNDA e termina no DOMINGO.
- * - A numeração reinicia em cada mês e é organizada pelo MÊS DE REFERÊNCIA.
- * - Uma semana pertence ao mês em que ela tem a MAIORIA dos seus dias.
- *   Logo, a semana que contém o dia 1º pertence ao mês novo, contando como
- *   Semana 1 dele — mesmo tendo começado no mês anterior.
- * - NUNCA rotular como "Semana 5 do mês anterior" só porque a semana começou
- *   no último dia útil desse mês.
+ * 1. A semana vai de SEGUNDA a DOMINGO e tem exatamente 7 dias.
+ * 2. A Semana 1 de um mês é a semana que CONTÉM o dia 1 daquele mês.
+ * 3. Os sete dias da semana recebem o MESMO mês de referência: o mês que contém
+ *    o dia 1 daquela semana. Se 01/11 cair num domingo, a semana 26/10 a 01/11
+ *    é integralmente NOVEMBRO — Semana 1.
+ * 4. A semana que contém o dia 1 é sempre a Semana 1; as seguintes são
+ *    sequenciais; a numeração reinicia em 1 a cada mês.
+ * 5. Nunca dividir uma semana entre dois meses. NÃO usar a maioria dos dias,
+ *    NÃO usar o mês da segunda-feira, NÃO usar a semana ISO do ano.
  *
- * Exemplo canônico (nov/dez de 2026):
- *   Semana 1 de novembro: 02/11 a 08/11
- *   Semana 2 de novembro: 09/11 a 15/11
- *   Semana 3 de novembro: 16/11 a 22/11
- *   Semana 4 de novembro: 23/11 a 29/11
- *   Semana 1 de dezembro: 30/11 a 06/12   <- 5 dias em dez, 2 em nov
+ * COMO ISSO SE CALCULA (duas identidades que simplificam tudo):
  *
- * POR QUE "MAIORIA DOS DIAS" E NÃO "O DIA 1º PERTENCE A ELA":
- *   A segunda formulação quebra quando o dia 1º cai num FIM de semana.
- *   Ex.: setembro/2026 tem 1º numa terça — a semana 31/08..06/09 fica com
- *   5 dias em setembro e 2 em agosto, e as duas regras concordam.
- *   Mas se o dia 1º cair num sábado, essa semana teria só 2 dias no mês novo
- *   e 5 no antigo: pela contagem de dias ela é do mês antigo, e não há como
- *   ser a "Semana 1". A regra da maioria dos dias é a única que se sustenta no
- *   calendário inteiro e reproduz exatamente todos os exemplos pedidos.
+ * a) MÊS DA SEMANA = MÊS DO DOMINGO da semana.
+ *    A Semana 1 de M contém M/01, e o domingo dessa semana está entre o dia 1
+ *    e o dia 7 de M — logo cai sempre em M. E toda semana posterior de M tem o
+ *    domingo 7 dias depois do anterior, também em M, até a última semana de M
+ *    (a que termina antes do domingo... ver abaixo). Assim, olhar o domingo da
+ *    semana decide o mês sem ambiguidade e sem consultar o mês da segunda.
  *
- * CONSEQUÊNCIAS (todas verificadas em ./semanas.spec pelo comentário abaixo):
- *   - Mês cujo primeiro dia cai numa SEGUNDA: a semana do dia 1º tem 7 dias
- *     nele -> Semana 1 começa no dia 1º.
- *   - Mês cujo primeiro dia cai de TERÇA a QUINTA: Semana 1 começa na segunda
- *     anterior (no mês anterior) e termina 6 dias depois.
- *   - Mês cujo primeiro dia cai de SEXTA a DOMINGO: a semana que contém o dia
- *     1º tem 3 dias ou menos nele, então pertence ao mês anterior; a Semana 1
- *     é a semana seguinte, começando já dentro do mês.
- *   - O mês pode ter 4 ou 5 semanas; a última pode terminar no mês seguinte
- *     (ex.: Semana 4 de nov = 23/11 a 29/11).
- *   - Um dia do mês pode não pertencer a nenhuma semana do próprio mês
- *     (ex.: 31/10 num mês cuja Semana 1 começa em 02/11). Esses dias ficam de
- *     fora do quadro, por desenho — é o que a regra da maioria dos dias diz.
+ * b) NÚMERO DA SEMANA = floor((dia_do_domingo - 1) / 7) + 1.
+ *    Os domingos das semanas de M são s1, s1+7, s1+14… com s1 entre 1 e 7.
+ *    A fórmula devolve k exatamente para o k-ésimo domingo dessa sequência.
+ *
+ * Consequências (intencionais, decorrem das regras acima):
+ *  - Os dias do fim do mês anterior que caem na semana que contém o dia 1
+ *    passam a pertencer ao mês novo (26 a 31/10 numa Semana 1 de novembro).
+ *  - Os últimos dias de um mês podem pertencer à Semana 1 do mês seguinte
+ *    (28 a 31/12 quando 01/01 cai na mesma semana).
+ *  - Um mês tem de 4 a 5 semanas.
+ *
+ * Exemplos canônicos em 2026:
+ *   Dezembro: 01/12 é terça -> Semana 1 = 30/11 a 06/12 (igual à regra anterior)
+ *   Fevereiro: 01/02 é domingo -> Semana 1 = 26/01 a 01/02
+ *   Agosto:    01/08 é sábado -> Semana 1 = 27/07 a 02/08
  */
 
 export interface SemanaMes {
@@ -50,9 +47,9 @@ export interface SemanaMes {
   inicioFormatado: string // "DD/MM"
   fimFormatado: string // "DD/MM"
   label: string // "Semana 1 (30/11 a 06/12)"
-  dias: number // dias da semana que caem no mês de referência
-  ano: number // mês de referência (para desambiguar multi-mês)
-  mes: number // 1..12
+  dias: number // dias da semana que caem no mês de referência (informativo)
+  ano: number // ano do mês de referência
+  mes: number // mês de referência (1..12)
 }
 
 function pad2(n: number): string {
@@ -60,16 +57,11 @@ function pad2(n: number): string {
 }
 
 function toDateStr(d: Date): string {
-  const y = d.getUTCFullYear()
-  const m = pad2(d.getUTCMonth() + 1)
-  const day = pad2(d.getUTCDate())
-  return `${y}-${m}-${day}`
+  return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`
 }
 
 function toShortDateStr(d: Date): string {
-  const m = pad2(d.getUTCMonth() + 1)
-  const day = pad2(d.getUTCDate())
-  return `${day}/${m}`
+  return `${pad2(d.getUTCDate())}/${pad2(d.getUTCMonth() + 1)}`
 }
 
 function addDaysUTC(date: Date, days: number): Date {
@@ -81,26 +73,17 @@ function addDaysUTC(date: Date, days: number): Date {
 /** Segunda-feira da semana que contém `d` (a própria segunda se já for). */
 function segundaDaSemana(d: Date): Date {
   const dow = d.getUTCDay() // 0=dom, 1=seg … 6=sáb
-  // Dom volta 6 dias (para a segunda anterior), não avança.
-  const delta = dow === 0 ? -6 : 1 - dow
-  return addDaysUTC(d, delta)
+  return addDaysUTC(d, dow === 0 ? -6 : 1 - dow)
+}
+
+/** Domingo da semana que contém `d`. */
+function domingoDaSemana(d: Date): Date {
+  const dow = d.getUTCDay()
+  return addDaysUTC(d, dow === 0 ? 0 : 7 - dow)
 }
 
 /**
- * Quantos dias da semana [seg..dom] caem no mês (ano/mes) de referência.
- * Sempre entre 0 e 7.
- */
-function diasNoMes(seg: Date, ano: number, mes: number): number {
-  let n = 0
-  for (let i = 0; i < 7; i++) {
-    const d = addDaysUTC(seg, i)
-    if (d.getUTCFullYear() === ano && d.getUTCMonth() === mes - 1) n++
-  }
-  return n
-}
-
-/**
- * Calcula as semanas de um mês de referência.
+ * As semanas de um mês de referência, conforme a especificação acima.
  *
  * @param ano Ano com 4 dígitos (ex: 2026)
  * @param mes Mês de 1 a 12 (ex: 12 para Dezembro)
@@ -111,42 +94,58 @@ export function getSemanasDoMes(ano: number, mes: number): SemanaMes[] {
   }
 
   const primeiroDia = new Date(Date.UTC(ano, mes - 1, 1))
-  const ultimoDia = new Date(Date.UTC(ano, mes, 0))
 
-  // Candidatas: toda segunda cuja semana toca o mês — da segunda da semana que
-  // contém o dia 1º até a segunda da semana que contém o último dia.
+  // Semana 1 = semana que contém o dia 1º (pode começar no mês anterior).
   let seg = segundaDaSemana(primeiroDia)
-  const ultimaSegunda = segundaDaSemana(ultimoDia)
 
   const semanas: SemanaMes[] = []
   let numero = 0
 
-  while (seg.getTime() <= ultimaSegunda.getTime()) {
+  // Todas as semanas cujo DOMINGO cai neste mês pertencem a ele. Paramos na
+  // primeira cujo domingo já é do mês seguinte.
+  while (true) {
     const dom = addDaysUTC(seg, 6)
-    const noMes = diasNoMes(seg, ano, mes)
+    if (dom.getUTCFullYear() !== ano || dom.getUTCMonth() !== mes - 1) break
 
-    // A semana é DESTE mês apenas se a maioria dos 7 dias cai nele.
-    // 4 dias ou mais = maioria (7 dias, não há empate possível).
-    if (noMes >= 4) {
-      numero++
-      semanas.push({
-        numero,
-        nome: `Semana ${numero}`,
-        inicioStr: toDateStr(seg),
-        fimStr: toDateStr(dom),
-        inicioFormatado: toShortDateStr(seg),
-        fimFormatado: toShortDateStr(dom),
-        label: `Semana ${numero} (${toShortDateStr(seg)} a ${toShortDateStr(dom)})`,
-        dias: noMes,
-        ano,
-        mes,
-      })
+    numero++
+    // Dias da semana que caem no mês — apenas informativo (a regra NÃO usa a
+    // maioria; a semana pertence ao mês pelo critério do domingo).
+    let diasNoMes = 0
+    for (let i = 0; i < 7; i++) {
+      const d = addDaysUTC(seg, i)
+      if (d.getUTCFullYear() === ano && d.getUTCMonth() === mes - 1) diasNoMes++
     }
+
+    semanas.push({
+      numero,
+      nome: `Semana ${numero}`,
+      inicioStr: toDateStr(seg),
+      fimStr: toDateStr(dom),
+      inicioFormatado: toShortDateStr(seg),
+      fimFormatado: toShortDateStr(dom),
+      label: `Semana ${numero} (${toShortDateStr(seg)} a ${toShortDateStr(dom)})`,
+      dias: diasNoMes,
+      ano,
+      mes,
+    })
 
     seg = addDaysUTC(seg, 7)
   }
 
   return semanas
+}
+
+/**
+ * Qual (ano, mês, número) de semana uma data pertence.
+ * Implementa diretamente as identidades (a) e (b) do cabeçalho.
+ */
+export function semanaDaData(data: Date): { ano: number; mes: number; numero: number } {
+  const dom = domingoDaSemana(data)
+  return {
+    ano: dom.getUTCFullYear(),
+    mes: dom.getUTCMonth() + 1,
+    numero: Math.floor((dom.getUTCDate() - 1) / 7) + 1,
+  }
 }
 
 /**
@@ -161,7 +160,7 @@ export function extrairDataISO(dataRaw: string | null | undefined): string | nul
 
 /**
  * Identifica a qual semana pertence uma data (pela data_lancamento).
- * Dias que a regra deixa fora (ex.: início do mês anterior à Semana 1)
+ * Considera apenas as semanas da lista recebida; datas de outras semanas
  * retornam null.
  */
 export function encontrarSemanaDaData(
@@ -194,17 +193,11 @@ export interface SemanaValores {
 }
 
 /**
- * Agrega os valores monetários de vendas por semana do calendário do mês.
- * Soma (a) Valor Total (Bruto) (total_nf_novo), (b) Valor Mercadoria
- * (campo Valor Mercadoria, gravado como total_linha), (c) Valor Líquido Total
- * (valor_liquido), (d) Valor Total NF sem frete (total_nf_sem_frete) e
- * (e) Custo Total (custo_total), classificando cada registro na semana pela
- * data de lançamento (regra seg–dom).
+ * Agrega os valores monetários de vendas por semana do calendário.
  *
  * ATENÇÃO à chave do agrupamento: usa o ÍNDICE da semana, não o `numero`.
- * Com a regra nova o número da semana REINICIA a cada mês, então em multi-mês
- * (ex.: nov+dez) existem duas "Semana 1". Agrupar por `numero` somaria as duas
- * numa linha só. O índice é único por construção.
+ * Como a numeração reinicia em cada mês, em multi-mês existem duas "Semana 1";
+ * agrupar por `numero` somaria as duas numa linha só.
  *
  * REGRA DO USUÁRIO: TODOS os valores são SUM linha a linha — nunca MAX/MIN.
  * Na base real total_nf_novo e total_nf_sem_frete VARIA linha a linha dentro
@@ -266,10 +259,7 @@ export function normalizarParaDataISO(dataRaw: string | null | undefined): strin
   // Fallback via Date
   const d = new Date(str)
   if (!isNaN(d.getTime())) {
-    const y = d.getUTCFullYear()
-    const m = String(d.getUTCMonth() + 1).padStart(2, '0')
-    const day = String(d.getUTCDate()).padStart(2, '0')
-    return `${y}-${m}-${day}`
+    return toDateStr(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())))
   }
   return null
 }
