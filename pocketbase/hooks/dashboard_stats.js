@@ -18,14 +18,28 @@ var __dashboardStatsHandler = (e) => {
   // GUARDA INLINE (0.0.515): no JSVM do PocketBase o escopo de arquivo NÃO é
   // visível dentro do callback em runtime (ReferenceError: requireAuthRoute is
   // not defined) — a guarda vive DENTRO do corpo do handler. 401 sem token.
+  //
+  // CHAVE DE SERVIÇO (2026-12-05): além de usuário autenticado, aceita
+  // `X-Sap-Sync-Key` igual a `SAP_SYNC_KEY`. Motivo: o AQUECIMENTO DE CACHE
+  // rodava de dentro do pipeline e mandava só essa chave — a rota respondia
+  // 401 a todas as chamadas e o cache nunca era aquecido (o audit registrava
+  // "cache: nao aquecido" sem dizer que o motivo era 401). É a MESMA chave que
+  // já autoriza `/backend/v1/admin/pipeline/rodar`, rota mais poderosa que
+  // esta, portanto não amplia a superfície de acesso. O token do usuário
+  // continua sendo o caminho normal do painel.
   const requireAuthRoute = (e) => {
-    if (!e.auth) {
-      throw new ApiError(401, 'Autenticação obrigatória.')
+    if (e.auth) return null
+    let chaveServico = ''
+    try {
+      chaveServico = $secrets.get('SAP_SYNC_KEY') || ''
+    } catch (_) {
+      chaveServico = ''
     }
-    return null
+    const chaveRecebida = e.request.header.get('X-Sap-Sync-Key') || ''
+    if (chaveServico && chaveRecebida === chaveServico) return null
+    throw new ApiError(401, 'Autenticação obrigatória.')
   }
   requireAuthRoute(e)
-
   const startTime = Date.now()
   const MAX_EXEC_TIME_MS = 25000 // Teto reduzido para 25s
 

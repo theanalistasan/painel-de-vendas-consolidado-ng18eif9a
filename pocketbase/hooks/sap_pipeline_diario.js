@@ -257,7 +257,6 @@ routerAdd('POST', '/backend/v1/admin/pipeline/rodar', (e) => {
             : '',
     }
   }
-
   // ── ETAPA 5: Tipos de Cliente — EMBUTIDA (ver o cabecalho do arquivo) ────
   // Mesma logica da rota /admin/tipos-cliente/coletar-sap, rodando aqui dentro
   // para nao passar pelo corte de 120s do caminho HTTP entre workers.
@@ -593,21 +592,105 @@ routerAdd('POST', '/backend/v1/admin/pipeline/rodar', (e) => {
     if (falhas > 0) {
       return { ok: false, motivo: 'pipeline com falha; cache nao aquecido' }
     }
-    // Combinacoes que o painel pede ao abrir: sem periodo (padrao do painel)
-    // e os anos mais recentes. `parts` separa KPIs de graficos, como o front
-    // faz — cada parte tem sua propria entrada de cache.
-    const alvos = [
-      { rotulo: 'tudo:sem-periodo', filtros: {}, parts: null },
-      { rotulo: 'core:sem-periodo', filtros: {}, parts: 'core' },
-      { rotulo: 'charts:sem-periodo', filtros: {}, parts: 'charts' },
-    ]
-    const anoAtual = new Date().getFullYear()
-    for (let d = 0; d < 2; d++) {
-      const ano = anoAtual - d
-      alvos.push({ rotulo: 'tudo:' + ano, filtros: { ano: [String(ano)] }, parts: null })
-      alvos.push({ rotulo: 'core:' + ano, filtros: { ano: [String(ano)] }, parts: 'core' })
-      alvos.push({ rotulo: 'charts:' + ano, filtros: { ano: [String(ano)] }, parts: 'charts' })
+    // ── O QUE AQUECER (reescrito em 2026-12-05) ────────────────────────────
+    // A chave de cache do dashboard/stats e' montada a partir do objeto
+    // `filters` INTEIRO que a tela envia. Aquecer com `{}` (como estava) nao
+    // aquece nada que o painel use: o front sempre manda o DEFAULT_FILTERS
+    // completo, com ano e mes preenchidos. Medido em 05/12: aquecido {},
+    // a tela pedia {...,ano:['2026'],mes:['12'],tipoDocumento:['NF']} e
+    // pagava 5,65 s + 7,25 s a frio.
+    //
+    // E ha DOIS motivos, nao um: o `chamar` manda apenas `X-Sap-Sync-Key` e a
+    // rota exigia `e.auth` — TODAS as chamadas voltavam 401. A rota agora
+    // aceita a mesma chave de servico que ja dispara o pipeline.
+    const fs = (ano, mes, tipoDoc, utilizacao) => ({
+      dataDe: '',
+      dataAte: '',
+      vendedorCliente: [],
+      vendedor: [],
+      grupoItem: [],
+      estado: [],
+      utilizacao: utilizacao,
+      tipoDocumento: tipoDoc,
+      canal: [],
+      canalClientes: [],
+      deploy: [],
+      inside: [],
+      tipoCliente: [],
+      search: '',
+      ano: ano,
+      mes: mes,
+      dia: [],
+    })
+
+    const hoje = new Date()
+    const anoAtual = hoje.getFullYear()
+    // O front escolhe ano/mes pelo relogio do NAVEGADOR. Em BRT isso difere de
+    // UTC na virada do mes; por isso as duas leituras.
+    const mesAnoAtual = hoje.getMonth() + 1
+    const mesUtc = hoje.getUTCMonth() + 1
+    const mesesAtuais = mesAnoAtual === mesUtc ? [mesAnoAtual] : [mesAnoAtual, mesUtc]
+
+    // As utilizacoes que a tela seleciona por padrao: todas as que comecam com
+    // "VENDA" na lista que o backend devolve em filterOptions. NAO existe o
+    // valor 'VENDA' puro na base — escrever ['VENDA'] produzia uma chave que
+    // nenhuma tela pede. Lido da propria base para nao envelhecer.
+    let utilVenda = []
+    try {
+      const uRows = arrayOf(new DynamicModel({ u: '' }))
+      $app
+        .db()
+        .newQuery(
+          "SELECT DISTINCT utilizacao AS u FROM vendas WHERE utilizacao LIKE 'VENDA%' AND utilizacao != ''",
+        )
+        .all(uRows)
+      for (let i = 0; i < uRows.length; i++) {
+        if (uRows[i].u) utilVenda.push(String(uRows[i].u))
+      }
+    } catch (utilErr) {
+      utilVenda = []
     }
+    if (utilVenda.length === 0) {
+      // Sem a leitura, cai na lista conhecida da base (medida em 05/12/2026).
+      utilVenda = [
+        'VENDA CONSUMO',
+        'VENDA DE MERCADORIA',
+        'VENDA ENTREGA FUTURA',
+        'VENDA LEASING',
+        'VENDA NAO CONTRIBUIN',
+        'VENDA P/ INDUSTRIAL.',
+      ]
+    }
+
+    const alvos = []
+    // 1. Padrao de abertura de TODAS as visoes (DEFAULT_FILTERS): ano+mes
+    //    correntes, tipoDocumento NF, utilizacao = as que comecam com VENDA.
+    //    E' a combinacao que a maioria dos usuarios ve ao entrar.
+    for (let m = 0; m < mesesAtuais.length; m++) {
+      const mes = String(mesesAtuais[m])
+      const fMes = fs([String(anoAtual)], [mes], ['NF'], utilVenda)
+      alvos.push({ rotulo: 'mes-atual:all:' + mes, filtros: fMes, parts: null })
+      alvos.push({ rotulo: 'mes-atual:charts:' + mes, filtros: fMes, parts: 'charts' })
+    }
+    // 2. Ano corrente inteiro (mes vazio) — recorte mais usado depois do mes.
+    const fAno = fs([String(anoAtual)], [], ['NF'], utilVenda)
+    alvos.push({ rotulo: 'ano-atual:all', filtros: fAno, parts: null })
+    alvos.push({ rotulo: 'ano-atual:charts', filtros: fAno, parts: 'charts' })
+    // 3. Ano anterior, para o comparativo Mes x Mes Ano Anterior.
+    const fAnoAnt = fs([String(anoAtual - 1)], [], ['NF'], utilVenda)
+    alvos.push({ rotulo: 'ano-anterior:all', filtros: fAnoAnt, parts: null })
+    alvos.push({ rotulo: 'ano-anterior:charts', filtros: fAnoAnt, parts: 'charts' })
+    // 4. Sem periodo (todos os anos) — usado por quem esta na Visao Geral.
+    //    E' a carga mais cara (17 s medidos a frio), entao vale manter quente.
+    const fTudo = fs([], [], ['NF'], utilVenda)
+    alvos.push({ rotulo: 'sem-periodo:all', filtros: fTudo, parts: null })
+    alvos.push({ rotulo: 'sem-periodo:charts', filtros: fTudo, parts: 'charts' })
+    // 5. Formato antigo (filtros vazios) — o cron/scripts e a Visao Geral em
+    //    modo legado ainda podem pedir; era o unico alvo do aquecimento antigo.
+    alvos.push({ rotulo: 'legado:sem-filtro', filtros: {}, parts: null })
+
+    // Ordem: do mais provavel ao menos provavel. Se o tempo estourar, o que
+    // fica de fora e o menos usado.
 
     let aquecidos = 0
     let ultimoErro = ''
@@ -615,9 +698,10 @@ routerAdd('POST', '/backend/v1/admin/pipeline/rodar', (e) => {
       const alvo = alvos[i]
       const corpo = { filters: alvo.filtros }
       if (alvo.parts) corpo.parts = alvo.parts
-      // 110s por chamada: o caminho HTTP interno corta em 120s e a carga sem
-      // periodo ja chegou a 8s. Folga suficiente sem estourar.
-      const r = chamar('POST', '/dashboard/stats', corpo, 110)
+      // 100s por chamada: o caminho HTTP interno corta em 120s. A carga "sem
+      // periodo" mediu 17,4s a frio em 05/12 e as demais ficam entre 1 e 8s,
+      // entao 100s da folga larga sem risco de estourar o corredor.
+      const r = chamar('POST', '/dashboard/stats', corpo, 100)
       if (r.status === 200) {
         aquecidos++
       } else {
