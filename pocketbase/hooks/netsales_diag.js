@@ -219,7 +219,6 @@ routerAdd('POST', '/backend/v1/netsales/diag_impostos', (e) => {
   const SQL_NOME =
     'SELECT T0."StaType" AS "codigo", T0."StaTypeName" AS "nome" ' +
     'FROM "OSTA" T0 ORDER BY T0."StaType"'
-
   // Cria a consulta salva e devolve a resposta crua do SAP (para diagnostico).
   const criarConsulta = (cod, nome, sql) => {
     try {
