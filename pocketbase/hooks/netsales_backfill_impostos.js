@@ -143,7 +143,12 @@ routerAdd('POST', '/backend/v1/netsales/backfill_impostos', (e) => {
       const doc = String(dv[i].d || '')
       if (!doc) continue
 
-      const rr = sl("/SQLQueries('" + COD + "')/List", { ParamList: "pd='" + doc + "'" }, 40)
+      const rr = sl(
+        'POST',
+        "/SQLQueries('" + COD + "')/List",
+        { ParamList: "pd='" + doc + "'" },
+        40,
+      )
       if (rr.status !== 200) {
         falhas++
         if (erros.length < 3) erros.push('doc ' + doc + ': HTTP ' + rr.status)
