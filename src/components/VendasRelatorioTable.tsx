@@ -107,6 +107,13 @@ export const RELATORIO_COLUMNS: ColumnDef[] = [
   },
   { key: 'quantidade', label: 'Qtde', type: 'number', sortKey: 'quantidade', align: 'center' },
   {
+    key: 'total_linha',
+    label: 'Valor Mercadoria',
+    type: 'currency',
+    sortKey: 'total_linha',
+    align: 'right',
+  },
+  {
     key: 'total_nf_novo',
     label: 'Valor Total (Bruto)',
     type: 'currency',
@@ -199,13 +206,6 @@ export const RELATORIO_COLUMNS: ColumnDef[] = [
   // diferença entre Total NF Novo e Total NF SEM Frete (o "SEM Frete" é
   // LineTotal + VatSum + DistribSum + StckDstSum, sem despesas acessórias).
   // Por isso as duas colunas abaixo: a diferença entre elas é o frete.
-  {
-    key: 'total_linha',
-    label: 'Valor Mercadoria',
-    type: 'currency',
-    sortKey: 'total_linha',
-    align: 'right',
-  },
   {
     key: 'frete_calculado',
     label: 'Frete / Desp. Acessórias',
