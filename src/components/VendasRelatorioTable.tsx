@@ -279,10 +279,6 @@ export const DEFAULT_COLUMN_WIDTHS: Record<string, number> = {
   valor_liquido: 150,
   utilizacao: 180,
   // Bloco fiscal / frete (fim da tabela, 2026-12-05)
-  icms: 120,
-  pis: 110,
-  cofins: 120,
-  ipi: 110,
   icms_partilha: 140,
   total_linha: 150,
   frete_calculado: 160,
