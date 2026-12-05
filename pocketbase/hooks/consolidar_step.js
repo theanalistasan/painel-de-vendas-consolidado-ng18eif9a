@@ -405,6 +405,11 @@ var __consolidarStepHandler = (e) => {
           // A tabela nova nasce do schema de `vendas` e o INSERT nomeia as
           // colunas: a ordem difere (PocketBase pos tem_racnew/serial_equipamento
           // no fim). Nada de SELECT *.
+          // Imposto POR CODIGO (migration 1742900402): as 16 colunas imp_*.
+          // Lista literal (e nao derivada) para o SQL continuar legivel.
+          const IMPOSTOS_COLS =
+            'imp_10, imp_13, imp_16, imp_19, imp_21, imp_24, imp_25, imp_26, ' +
+            'imp_27, imp_28, imp_29, imp_30, imp_39, imp_40, imp_41, imp_42'
           const COLS_SQL =
             'id, tipo_documento, nf_entrega_futura, numero_sap, numero_nfe, ' +
             'data_lancamento, ultima_data_vencimento, docto_origem_destino, ' +
@@ -417,7 +422,8 @@ var __consolidarStepHandler = (e) => {
             'numero_documento_netsales, serial_equipamento, preco_unitario, total_nf_sem_frete, ' +
             'total_nf_novo, valor_liquido, custo_total, classificacao, ' +
             'vendedor_revenda, grupo_item, vendedor_cliente, origem, ' +
-            'tem_netsales, status_cadastro, tipo_pn, tipo_cliente, data_carga, created, updated'
+            'tem_netsales, status_cadastro, tipo_pn, tipo_cliente, data_carga, created, updated' +
+            (IMPOSTOS_COLS ? ', ' + IMPOSTOS_COLS : '')
           $app.runInTransaction((txApp) => {
             const db = txApp.db()
             const rac = arrayOf(new DynamicModel({ c: '' }))
@@ -512,10 +518,6 @@ var __consolidarStepHandler = (e) => {
         // reconstruido as 11:39 do mesmo dia -> o NET de 2026 aparecia 381.122,87
         // MENOR na tela do que a soma real em `vendas` (que e o que o JP-Class
         // usa). Era exatamente a divergencia que o Silvio viu.
-        //
-        // Agora o resumo do ano corrente e reconstruido aqui, no fim do swap,
-        // com a MESMA regra do resumo (janela >= 2015, SEM exclusao de SERVICOS —
-        // decisao Silvio: servicos entram na consolidacao e nos resumos).
         try {
           const anoAtual = new Date().getFullYear()
           $app
@@ -567,8 +569,6 @@ var __consolidarStepHandler = (e) => {
             .execute()
           console.log('[consolidar_step] resumo do ano ' + anoAtual + ' reconstruido')
         } catch (resumoErr) {
-          // Nao derruba a consolidacao: o dado de `vendas` ja esta correto e o
-          // cron das 22:00 reconstroi o resumo de qualquer forma.
           console.warn('[consolidar_step] resumo pos-consolidacao: ' + String(resumoErr))
         }
 
@@ -639,6 +639,14 @@ var __consolidarStepHandler = (e) => {
       "  COALESCE(n.serial_equipamento, '') AS serial_equipamento, COALESCE(n.preco_unitario, 0.0) AS preco_unitario, " +
       '  COALESCE(n.total_nf_sem_frete, 0.0) AS total_nf_sem_frete, COALESCE(n.total_nf_novo, 0.0) AS total_nf_novo, ' +
       '  COALESCE(n.valor_liquido, 0.0) AS valor_liquido, COALESCE(n.custo_total, 0.0) AS custo_total, ' +
+      '  COALESCE(n.imp_10,0) AS imp_10, COALESCE(n.imp_13,0) AS imp_13, ' +
+      '  COALESCE(n.imp_16,0) AS imp_16, COALESCE(n.imp_19,0) AS imp_19, ' +
+      '  COALESCE(n.imp_21,0) AS imp_21, COALESCE(n.imp_24,0) AS imp_24, ' +
+      '  COALESCE(n.imp_25,0) AS imp_25, COALESCE(n.imp_26,0) AS imp_26, ' +
+      '  COALESCE(n.imp_27,0) AS imp_27, COALESCE(n.imp_28,0) AS imp_28, ' +
+      '  COALESCE(n.imp_29,0) AS imp_29, COALESCE(n.imp_30,0) AS imp_30, ' +
+      '  COALESCE(n.imp_39,0) AS imp_39, COALESCE(n.imp_40,0) AS imp_40, ' +
+      '  COALESCE(n.imp_41,0) AS imp_41, COALESCE(n.imp_42,0) AS imp_42, ' +
       "  COALESCE(n.classificacao, '') AS classificacao, COALESCE(n.vendedor_revenda, '') AS vendedor_revenda, " +
       "  COALESCE(NULLIF(p.grupo_item, ''), NULLIF(n.itms_grp_nam, ''), 'Não Categorizado') AS grupo_item, " +
       "  (COALESCE(NULLIF(TRIM(n.revenda), ''), n.nome_cliente) || ' > ' || n.nome_cliente) AS vendedor_cliente, " +
@@ -714,6 +722,22 @@ var __consolidarStepHandler = (e) => {
           status_cadastro: '',
           tipo_pn: '',
           tipo_cliente: '',
+          imp_10: '',
+          imp_13: '',
+          imp_16: '',
+          imp_19: '',
+          imp_21: '',
+          imp_24: '',
+          imp_25: '',
+          imp_26: '',
+          imp_27: '',
+          imp_28: '',
+          imp_29: '',
+          imp_30: '',
+          imp_39: '',
+          imp_40: '',
+          imp_41: '',
+          imp_42: '',
         }),
       )
       $app
@@ -854,6 +878,8 @@ var __consolidarStepHandler = (e) => {
                   '  vendedor_revenda, grupo_item, vendedor_cliente, origem, ' +
                   '  tem_netsales, ' +
                   '  status_cadastro, tipo_pn, tipo_cliente, ' +
+                  '  imp_10, imp_13, imp_16, imp_19, imp_21, imp_24, imp_25, imp_26, ' +
+                  '  imp_27, imp_28, imp_29, imp_30, imp_39, imp_40, imp_41, imp_42, ' +
                   '  data_carga, created, updated' +
                   ') VALUES (' +
                   '  {:id}, {:tipo_documento}, {:nf_entrega_futura}, {:numero_sap}, {:numero_nfe}, ' +
@@ -869,193 +895,10 @@ var __consolidarStepHandler = (e) => {
                   '  {:vendedor_revenda}, {:grupo_item}, {:vendedor_cliente}, {:origem}, ' +
                   '  {:tem_netsales}, ' +
                   '  {:status_cadastro}, {:tipo_pn}, {:tipo_cliente}, ' +
+                  '  {:imp_10}, {:imp_13}, {:imp_16}, {:imp_19}, {:imp_21}, {:imp_24}, ' +
+                  '  {:imp_25}, {:imp_26}, {:imp_27}, {:imp_28}, {:imp_29}, {:imp_30}, ' +
+                  '  {:imp_39}, {:imp_40}, {:imp_41}, {:imp_42}, ' +
                   '  {:now}, {:now}, {:now}' +
                   ')',
               )
-              .bind({
-                id: row.id,
-                tipo_documento: row.tipo_documento || '',
-                nf_entrega_futura: row.nf_entrega_futura || '',
-                numero_sap: row.numero_sap || '',
-                numero_nfe: row.numero_nfe || '',
-                data_lancamento: dataLanc,
-                ultima_data_vencimento: row.ultima_data_vencimento || '',
-                docto_origem_destino: row.docto_origem_destino || '',
-                data_origem_destino: row.data_origem_destino || '',
-                condicao_pagamento: row.condicao_pagamento || '',
-                codigo_cliente: row.codigo_cliente || '',
-                nome_cliente: row.nome_cliente || '',
-                numero_linha: toNum(row.numero_linha),
-                codigo_item: row.codigo_item || '',
-                descricao_item: row.descricao_item || '',
-                quantidade: toNum(row.quantidade),
-                qty_kg_lt: toNum(row.qty_kg_lt),
-                preco_item: toNum(row.preco_item),
-                desconto_linha: toNum(row.desconto_linha),
-                icms: toNum(row.icms),
-                pis: toNum(row.pis),
-                cofins: toNum(row.cofins),
-                ipi: toNum(row.ipi),
-                icms_partilha: toNum(row.icms_partilha),
-                total_linha: toNum(row.total_linha),
-                utilizacao: row.utilizacao || '',
-                nome_vendedor: row.nome_vendedor || '',
-                custo_item: toNum(row.custo_item),
-                nome_filial: row.nome_filial || '',
-                conta: row.conta || '',
-                estado: row.estado || '',
-                cidade: row.cidade || '',
-                grupo_cliente: row.grupo_cliente || '',
-                mercado: row.mercado || '',
-                usuario_emissor_pedido: row.usuario_emissor_pedido || '',
-                itms_grp_nam: row.itms_grp_nam || '',
-                numero_documento_netsales: row.numero_documento_netsales || '',
-                serial_equipamento: row.serial_equipamento || '',
-                preco_unitario: toNum(row.preco_unitario),
-                total_nf_sem_frete: toNum(row.total_nf_sem_frete),
-                total_nf_novo: toNum(row.total_nf_novo),
-                valor_liquido: toNum(row.valor_liquido),
-                custo_total: toNum(row.custo_total),
-                classificacao: row.classificacao || '',
-                vendedor_revenda: row.vendedor_revenda || '',
-                grupo_item: row.grupo_item || 'Não Categorizado',
-                vendedor_cliente: row.vendedor_cliente || '',
-                origem: 'Consolidado',
-                tem_netsales: toInt(row.tem_netsales),
-                status_cadastro: row.status_cadastro || '',
-                tipo_pn: row.tipo_pn || '',
-                tipo_cliente: row.tipo_cliente || '',
-                now: nowIso,
-              })
-              .execute()
-          }
-        }
-      })
-
-      console.log(
-        '[consolidar_step] lote ' +
-          (batchIdx + 1) +
-          '/' +
-          totalBatches +
-          ' gravado em ' +
-          (Date.now() - stepStartMs) +
-          'ms (' +
-          calculatedRows.length +
-          ' linhas)',
-      )
-    } catch (insertErr) {
-      const dbErrMsg = String(insertErr && insertErr.message ? insertErr.message : insertErr)
-      if (dbErrMsg.indexOf('no rows in result set') >= 0) {
-        const processedNowNoRows = Math.min((batchIdx + 1) * BATCH_SIZE, totalRegistros)
-        setStatus({
-          lote_atual: batchIdx + 1,
-          registros_processados: processedNowNoRows,
-          mensagem:
-            'Lote ' +
-            (batchIdx + 1) +
-            ' de ' +
-            totalBatches +
-            ' concluído (~' +
-            processedNowNoRows +
-            ' registros).',
-        })
-        return e.json(200, {
-          success: true,
-          done: false,
-          batch_processed: batchIdx + 1,
-          total_batches: totalBatches,
-          registros_processados: processedNowNoRows,
-          total_registros: totalRegistros,
-          status: getStatus(),
-        })
-      }
-      console.error(
-        '[consolidar_step] Erro ao gravar lote ' +
-          (batchIdx + 1) +
-          ' (offset ' +
-          offset +
-          '): ' +
-          dbErrMsg,
-      )
-      throw new Error(
-        'Falha ao gravar lote ' +
-          (batchIdx + 1) +
-          ' no staging (offset ' +
-          offset +
-          '): ' +
-          dbErrMsg,
-      )
-    }
-
-    const processedNow = Math.min((batchIdx + 1) * BATCH_SIZE, totalRegistros)
-    setStatus({
-      lote_atual: batchIdx + 1,
-      registros_processados: processedNow,
-      mensagem:
-        'Lote ' +
-        (batchIdx + 1) +
-        ' de ' +
-        totalBatches +
-        ' concluído (~' +
-        processedNow +
-        ' registros).',
-    })
-
-    return e.json(200, {
-      success: true,
-      done: false,
-      batch_processed: batchIdx + 1,
-      total_batches: totalBatches,
-      registros_processados: processedNow,
-      total_registros: totalRegistros,
-      status: getStatus(),
-    })
-  } catch (err) {
-    const errorMsg = String(err && err.message ? err.message : err)
-    console.error('[consolidar_step] Exceção capturada:', errorMsg)
-    try {
-      consolidarLockRelease('error')
-    } catch (_) {}
-    let cur
-    try {
-      cur = getStatus()
-    } catch (_) {
-      cur = {
-        status: 'error',
-        etapa: 'desconhecida',
-        lote_atual: 0,
-        total_lotes: 0,
-        registros_processados: 0,
-        total_registros: 0,
-        mensagem: '',
-        erro: '',
-      }
-    }
-    const curEtapa = cur.etapa || 'processamento'
-    const curLote = (cur.lote_atual || 0) + 1
-    const detailedError = 'Falha na etapa [' + curEtapa + '] (Lote ' + curLote + '): ' + errorMsg
-    try {
-      setStatus({ status: 'error', erro: detailedError, mensagem: detailedError })
-    } catch (saveErr) {
-      console.error('[consolidar_step] Não foi possível salvar status de erro:', saveErr)
-    }
-    let finalStatus
-    try {
-      finalStatus = getStatus()
-    } catch (_) {
-      finalStatus = cur
-    }
-    return e.json(500, {
-      success: false,
-      error: detailedError,
-      message: detailedError,
-      stage: curEtapa,
-      lote: curLote,
-      status: finalStatus,
-    })
-  }
-}
-
-globalThis.__consolidarStepHandler = __consolidarStepHandler
-
-routerAdd('POST', '/backend/v1/vendas/consolidar/step', __consolidarStepHandler)
+__P5__
