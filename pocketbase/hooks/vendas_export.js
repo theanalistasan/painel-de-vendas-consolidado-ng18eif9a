@@ -96,6 +96,28 @@ var __vendasExportHandler = (e) => {
       tem_netsales: 'tem_netsales',
       created: 'created',
       updated: 'updated',
+      // Colunas que entraram no CSV em 2026-12-05: sem elas na allowlist,
+      // clicar no cabeçalho descartava a ordenação em silêncio (o export caía
+      // no padrão data_lancamento DESC e o CSV saía em ordem diferente da tela).
+      icms: 'icms',
+      pis: 'pis',
+      cofins: 'cofins',
+      ipi: 'ipi',
+      icms_partilha: 'icms_partilha',
+      desconto_linha: 'desconto_linha',
+      custo_item: 'custo_item',
+      qty_kg_lt: 'qty_kg_lt',
+      numero_linha: 'numero_linha',
+      condicao_pagamento: 'condicao_pagamento',
+      nf_entrega_futura: 'nf_entrega_futura',
+      ultima_data_vencimento: 'ultima_data_vencimento',
+      docto_origem_destino: 'docto_origem_destino',
+      data_origem_destino: 'data_origem_destino',
+      nome_filial: 'nome_filial',
+      conta: 'conta',
+      vendedor_revenda: 'vendedor_revenda',
+      data_carga: 'data_carga',
+      id: 'id',
     }
 
     let sortClause = 'data_lancamento DESC'
