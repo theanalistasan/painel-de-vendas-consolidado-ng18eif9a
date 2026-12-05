@@ -96,14 +96,78 @@ routerAdd('POST', '/backend/v1/netsales/backfill_impostos', (e) => {
     }
     sid = loginRes.json && loginRes.json.SessionId ? String(loginRes.json.SessionId) : ''
 
+    // SEM join: o INNER JOIN com OINV nesta consulta trava o Service Layer
+    // (medido 05/12: 20 linhas em vez de 23.352). Buscamos primeiro os DocEntry
+    // do periodo por OData e depois lemos a INV4 deles pelo SQL (IN com lista),
+    // que e o caminho que ja funciona.
     const SQL =
       'SELECT T4."DocEntry" AS "chave", T4."LineNum" AS "linha", T4."StaType" AS "tipo", ' +
       'SUM(T4."TaxSum") AS "valor" FROM "INV4" T4 ' +
-      'INNER JOIN "OINV" T5 ON T5."DocEntry" = T4."DocEntry" ' +
-      'WHERE T5."DocDate" >= :de AND T5."DocDate" <= :ate ' +
-      'AND T5."CANCELED" = \'N\' ' +
+      'WHERE T4."DocEntry" IN (:lista) ' +
       'GROUP BY T4."DocEntry", T4."LineNum", T4."StaType"'
 
+    // 1) DocEntry do periodo via OData (paginado, sem SQL).
+    const docEntries = []
+    let skipOd = 0
+    for (let pg = 0; pg < 40; pg++) {
+      const urlOd =
+        SAP_URL +
+        '/Invoices?$select=DocEntry&$filter=DocDate ge ' +
+        "datetime'" +
+        de +
+        "'" +
+        " and DocDate le datetime'" +
+        ate +
+        "T23:59:59'" +
+        '&$top=500&$skip=' +
+        skipOd
+      let lote = []
+      try {
+        const res = $http.send({
+          url: urlOd,
+          method: 'GET',
+          headers: { 'Content-Type': 'application/json', Cookie: 'B1SESSION=' + sid },
+          timeout: 60,
+        })
+        if (res.statusCode === 200) {
+          const j = JSON.parse(String(res.raw || '{}'))
+          lote = j.value || []
+        }
+      } catch (_) {
+        lote = []
+      }
+      if (!lote.length) break
+      for (let i = 0; i < lote.length; i++) {
+        const d = parseInt(lote[i].DocEntry, 10) || 0
+        if (d > 0) docEntries.push(d)
+      }
+      if (lote.length < 500) break
+      skipOd += 500
+    }
+
+    if (!docEntries.length) {
+      try {
+        sl('POST', '/Logout', null, 15)
+      } catch (_) {}
+      return e.json(200, {
+        success: true,
+        periodo: { de: de, ate: ate },
+        linhas_sap: 0,
+        notas_com_imposto: 0,
+        linhas_atualizadas: 0,
+        notas_restantes: 0,
+        aviso: 'nenhuma fatura no periodo pelo OData',
+      })
+    }
+
+    // O SQL vai com a lista literal de DocEntry (o validador do SL nao aceita
+    // parametro que vira lista). Sao inteiros, sem risco de injecao.
+    let listaSql = ''
+    for (let i = 0; i < docEntries.length; i++) {
+      if (i) listaSql += ','
+      listaSql += String(docEntries[i])
+    }
+    const SQLF = SQL.split(':lista').join(listaSql)
     // Rotacao de codigos: um orfao preso nao bloqueia a rodada.
     let codUsado = ''
     let sapErro = ''
@@ -112,7 +176,7 @@ routerAdd('POST', '/backend/v1/netsales/backfill_impostos', (e) => {
       try {
         slDel("/SQLQueries('" + cand + "')", 20)
       } catch (_) {}
-      const cr = sl('POST', '/SQLQueries', { SqlCode: cand, SqlName: cand, SqlText: SQL }, 40)
+      const cr = sl('POST', '/SQLQueries', { SqlCode: cand, SqlName: cand, SqlText: SQLF }, 40)
       if (cr.status === 201 || cr.status === 200 || cr.status === 204) codUsado = cand
       else sapErro = String(cr.raw).slice(0, 200)
     }
@@ -123,8 +187,8 @@ routerAdd('POST', '/backend/v1/netsales/backfill_impostos', (e) => {
       return e.json(502, { success: false, etapa: 'criar_consulta', sap: sapErro })
     }
 
-    const param = "de='" + de + "'&ate='" + ate + " 23:59:59'"
-    const rr = sl('POST', "/SQLQueries('" + codUsado + "')/List", { ParamList: param }, 240)
+    // Sem :placeholder nesta consulta (a lista ja vai literal).
+    const rr = sl('POST', "/SQLQueries('" + codUsado + "')/List", {}, 240)
     try {
       slDel("/SQLQueries('" + codUsado + "')", 20)
       sl('POST', '/Logout', null, 15)
