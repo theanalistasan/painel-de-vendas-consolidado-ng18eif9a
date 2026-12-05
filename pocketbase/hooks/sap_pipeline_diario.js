@@ -31,8 +31,8 @@
 // DUAS PORTAS PARA A MESMA LOGICA:
 //   - POST /backend/v1/admin/pipeline/rodar -> disparo manual (admin ou a
 //     chave X-Sap-Sync-Key). Serve para diagnostico.
-//   - cron 'sap_pipeline_diario'           -> chama essa MESMA rota por
-//     127.0.0.1 as 08:15 BRT.
+//   - cron 'sap_pipeline_diario'           -> chama essa MESMA rota pelo
+//     hostname interno do backend as 08:15 BRT.
 //
 // HORARIO: 08:15 BRT fica fora da janela proibida do Silvio (nada entre 20h e
 // 08h BRT). Uma rodada por dia: cada coleta ja SUBSTITUI a base inteira.
@@ -587,23 +587,104 @@ routerAdd('POST', '/backend/v1/admin/pipeline/rodar', (e) => {
   return e.json(200, { ok: falhas === 0, total_ms: total, etapas: etapas })
 })
 
-// ─── O CRON: so dispara a rota acima, as 08:15 BRT (11:15 UTC), seg-sab ───
+// ─── O CRON: dispare a rota e NAO espere a resposta ───────────────────────
+//
+// O QUE ESTAVA ERRADO (medido em 04 e 05/12/2026):
+//
+//   1) URL: chamava `http://127.0.0.1:8090`. O loopback NAO responde de dentro
+//      do hook — `dial tcp 127.0.0.1:8090: i/o timeout`. Nenhuma rodada
+//      automatica executou etapa alguma desde que o cron foi criado. As bases
+//      so estavam quentes porque o pipeline era disparado a mao.
+//
+//   2) SILENCIO: o `try/catch` engolia o erro e o cron terminava "ok" mesmo
+//      sem fazer nada. O log de cron mostrava sucesso; a base, parada.
+//
+//   3) ESPERA: o pipeline leva ~7min (432s medidos em 04/12). O caminho HTTP
+//      interno entre workers corta em 120s, entao esperar a resposta 200 e'
+//      impossivel: o cron morreria em 2min e o trabalho continuaria no
+//      servidor, sem ninguem para registrar o resultado.
+//
+// A CORRECAO: dispara pelo hostname interno com timeout CURTO e trata a
+// resposta como aceite, nao como conclusao.
+//   - 200/202 -> disparado e rodando em background (o pipeline se registra no
+//                audit_logs no fim, com sap_pipeline_ok / sap_pipeline_parcial)
+//   - -1 (timeout de 60s) -> o disparo chegou, o pipeline seguiu; tambem e'
+//                aceite, porque o backend continua processando a requisicao
+//                depois que o cliente desiste
+//   - 4xx/5xx -> falha de verdade: LANCA, e o Skip registra o cron como `failed`
+//
+// O acompanhamento e' pelo audit_logs (`sap_pipeline_ok`), que ja gravava o
+// resultado de cada execucao. O cron nao tenta mais ser o relatorio.
+//
+// NAO aumentar esse timeout para >60s: nao serve para esperar o pipeline, so
+// para confirmar que o disparo foi aceito. O cron do Skip segura a instancia
+// por 30min e matar o callback no meio nao interrompe o trabalho em background
+// — mas mantem o log limpo.
 cronAdd('sap_pipeline_diario', '15 11 * * 1-6', () => {
+  const INICIO = new Date().toISOString()
+  let statusCode = 0
+  let aceito = false
+  let motivo = ''
+
   try {
     const res = $http.send({
-      url: 'http://127.0.0.1:8090/backend/v1/admin/pipeline/rodar',
+      url: 'https://painel-de-vendas-consolidado-41ef1.shrd03.internal.goskip.dev/backend/v1/admin/pipeline/rodar',
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'X-Sap-Sync-Key': $secrets.get('SAP_SYNC_KEY') || '',
       },
       body: JSON.stringify({ source: 'cron' }),
-      // O pipeline inteiro leva ~7min hoje; 25 min de teto cobre com folga e
-      // fica abaixo do limite de 30 min que o Skip segura a instancia.
-      timeout: 1500,
+      // So confirma o ACEITE do disparo (ver o bloco acima).
+      timeout: 60,
     })
-    console.log('[sap_pipeline_diario] HTTP ' + res.statusCode)
+    statusCode = Number(res.statusCode) || 0
+    if (statusCode === 200 || statusCode === 202) {
+      aceito = true
+      motivo = 'HTTP ' + statusCode
+    } else {
+      motivo = 'HTTP ' + statusCode
+    }
   } catch (err) {
-    console.error('[sap_pipeline_diario] falhou: ' + String(err.message || err))
+    // Timeout de 60s com o pipeline rodando: o disparo FOI aceito.
+    // Qualquer outra falha de transporte (DNS, conexao recusada) nao e'.
+    const msg = String((err && err.message) || err)
+    if (/timeout|deadline|i\/o timeout|context/i.test(msg)) {
+      aceito = true
+      motivo = 'disparo aceito (pipeline segue em background; cliente desistiu de esperar)'
+    } else {
+      motivo = msg.slice(0, 300)
+    }
   }
+
+  // Registra nos DOIS casos: o disparo precisa deixar rastro legivel no audit.
+  try {
+    const aCol = $app.findCollectionByNameOrId('audit_logs')
+    const aRec = new Record(aCol)
+    aRec.set('user_email', 'sistema@pipeline-diario')
+    aRec.set('user_name', 'Pipeline Diario de Coletas')
+    aRec.set('action', aceito ? 'sap_pipeline_disparado' : 'sap_pipeline_disparo_falhou')
+    aRec.set(
+      'details',
+      'Cron as ' +
+        INICIO +
+        ': ' +
+        motivo +
+        (aceito
+          ? '. Resultado sera registrado como sap_pipeline_ok/sap_pipeline_parcial ao terminar.'
+          : '. NENHUMA etapa rodou — disparar manualmente.'),
+    )
+    $app.save(aRec)
+  } catch (logErr) {
+    console.warn('[sap_pipeline_diario] audit do disparo falhou: ' + String(logErr))
+  }
+
+  if (!aceito) {
+    // Lancar faz o Skip marcar o cron como `failed` — sem isto, uma falha de
+    // disparo aparece como `ok` no log e ninguem descobre.
+    console.error('[sap_pipeline_diario] disparo NAO aceito: ' + motivo)
+    throw new Error('pipeline nao aceitou o disparo: ' + motivo)
+  }
+
+  console.log('[sap_pipeline_diario] ' + motivo)
 })
