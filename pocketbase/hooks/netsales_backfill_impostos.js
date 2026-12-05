@@ -106,44 +106,25 @@ routerAdd('POST', '/backend/v1/netsales/backfill_impostos', (e) => {
       'WHERE T4."DocEntry" IN (:lista) ' +
       'GROUP BY T4."DocEntry", T4."LineNum", T4."StaType"'
 
-    // 1) DocEntry do periodo via OData (paginado, sem SQL).
+    // 1) DocEntry do periodo pela PROPRIA BASE (`netsales.chave_documento`).
+    //    O OData com filtro de data voltou vazio nas tentativas de 05/12 e nao
+    //    vale gastar rodada investigando o formato: a base ja tem o DocEntry de
+    //    cada linha do periodo, que e exatamente o que a INV4 precisa.
+    const dv = arrayOf(new DynamicModel({ d: '' }))
+    $app
+      .db()
+      .newQuery(
+        'SELECT DISTINCT chave_documento AS d FROM netsales ' +
+          'WHERE docdate >= {:de} AND docdate <= {:ate} ' +
+          'AND (imp_10 IS NULL OR imp_10 = 0) ORDER BY chave_documento ASC',
+      )
+      .bind({ de: de, ate: ate + ' 23:59:59' })
+      .all(dv)
+
     const docEntries = []
-    let skipOd = 0
-    for (let pg = 0; pg < 40; pg++) {
-      // O filtro de data do Service Layer quer o formato YYYY-MM-DDTHH:MM:SS
-      // SEM 'datetime'. Com 'datetime' ele devolve lista vazia (medido 05/12).
-      const urlOd =
-        SAP_URL +
-        '/Invoices?$select=DocEntry&$filter=' +
-        'DocDate ge ' +
-        de +
-        'T00:00:00 and DocDate le ' +
-        ate +
-        'T23:59:59' +
-        '&$top=500&$skip=' +
-        skipOd
-      let lote = []
-      try {
-        const res = $http.send({
-          url: urlOd,
-          method: 'GET',
-          headers: { 'Content-Type': 'application/json', Cookie: 'B1SESSION=' + sid },
-          timeout: 60,
-        })
-        if (res.statusCode === 200) {
-          const j = JSON.parse(String(res.raw || '{}'))
-          lote = j.value || []
-        }
-      } catch (_) {
-        lote = []
-      }
-      if (!lote.length) break
-      for (let i = 0; i < lote.length; i++) {
-        const d = parseInt(lote[i].DocEntry, 10) || 0
-        if (d > 0) docEntries.push(d)
-      }
-      if (lote.length < 500) break
-      skipOd += 500
+    for (let i = 0; i < dv.length; i++) {
+      const d = parseInt(dv[i].d, 10) || 0
+      if (d > 0) docEntries.push(d)
     }
 
     if (!docEntries.length) {
