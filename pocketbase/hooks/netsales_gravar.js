@@ -252,6 +252,22 @@ routerAdd('POST', '/backend/v1/netsales/gravar', (e) => {
         municipio: '',
         estado: '',
         impostos: '',
+        imp_10: '',
+        imp_13: '',
+        imp_16: '',
+        imp_19: '',
+        imp_21: '',
+        imp_24: '',
+        imp_25: '',
+        imp_26: '',
+        imp_27: '',
+        imp_28: '',
+        imp_29: '',
+        imp_30: '',
+        imp_39: '',
+        imp_40: '',
+        imp_41: '',
+        imp_42: '',
       }),
     )
     $app
@@ -259,7 +275,9 @@ routerAdd('POST', '/backend/v1/netsales/gravar', (e) => {
       .newQuery(
         'SELECT chave, linha, numero, docdate, cliente, nome_cliente, serial, revenda, ' +
           'vendedor_revenda, item, qtd, openqty, preco, mercadoria, vat, distrib, stckdst, ' +
-          'custo, usage, cfop, grupo_item, municipio, estado, impostos ' +
+          'custo, usage, cfop, grupo_item, municipio, estado, impostos, ' +
+          'imp_10, imp_13, imp_16, imp_19, imp_21, imp_24, imp_25, imp_26, ' +
+          'imp_27, imp_28, imp_29, imp_30, imp_39, imp_40, imp_41, imp_42 ' +
           'FROM netsales_staging_cursor ' +
           'WHERE (chave > {:d} OR (chave = {:d} AND linha > {:l})) ' +
           'ORDER BY chave, linha LIMIT 60',
