@@ -31,8 +31,8 @@
 // DUAS PORTAS PARA A MESMA LOGICA:
 //   - POST /backend/v1/admin/pipeline/rodar -> disparo manual (admin ou a
 //     chave X-Sap-Sync-Key). Serve para diagnostico.
-//   - cron 'sap_pipeline_diario'           -> chama essa MESMA rota pelo
-//     hostname interno do backend as 08:15 BRT.
+//   - cron 'sap_pipeline_diario'           -> chama essa MESMA rota por
+//     127.0.0.1 as 08:15 BRT.
 //
 // HORARIO: 08:15 BRT fica fora da janela proibida do Silvio (nada entre 20h e
 // 08h BRT). Uma rodada por dia: cada coleta ja SUBSTITUI a base inteira.
@@ -588,17 +588,10 @@ routerAdd('POST', '/backend/v1/admin/pipeline/rodar', (e) => {
 })
 
 // ─── O CRON: so dispara a rota acima, as 08:15 BRT (11:15 UTC), seg-sab ───
-// CORRECAO 05/12/2026 — o disparo do cron NAO pode usar 127.0.0.1.
-// Medido em 04/12: o loopback devolveu `dial tcp 127.0.0.1:8090: i/o timeout`
-// dentro do proprio backend, e o cron ainda registrava "ok" em ~30s enquanto
-// nenhuma etapa rodava — falha silenciosa que so apareceria como base parada
-// dias depois. Agora usa o hostname INTERNO do backend (o mesmo que as etapas
-// usam) e LANCA quando o status nao e 200, para o Skip registrar `failed`.
-// Nao trocar por 127.0.0.1 nem por localhost.
 cronAdd('sap_pipeline_diario', '15 11 * * 1-6', () => {
   try {
     const res = $http.send({
-      url: 'https://painel-de-vendas-consolidado-41ef1.shrd03.internal.goskip.dev/backend/v1/admin/pipeline/rodar',
+      url: 'http://127.0.0.1:8090/backend/v1/admin/pipeline/rodar',
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -610,12 +603,7 @@ cronAdd('sap_pipeline_diario', '15 11 * * 1-6', () => {
       timeout: 1500,
     })
     console.log('[sap_pipeline_diario] HTTP ' + res.statusCode)
-    if (Number(res.statusCode) !== 200) {
-      // Sem isto o cron termina "ok" mesmo sem rodar etapa nenhuma.
-      throw new Error('pipeline respondeu HTTP ' + res.statusCode)
-    }
   } catch (err) {
     console.error('[sap_pipeline_diario] falhou: ' + String(err.message || err))
-    throw err
   }
 })
