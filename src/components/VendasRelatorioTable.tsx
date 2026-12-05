@@ -146,6 +146,26 @@ export const RELATORIO_COLUMNS: ColumnDef[] = [
     sortKey: 'usuario_emissor_pedido',
   },
   { key: 'origem', label: 'Origem', type: 'text', sortKey: 'origem' },
+  // ── Imposto POR CODIGO do tributo (pedido do Silvio, 05/12/2026) ──
+  // A INV4 do SAP tem uma linha por tributo por item. O titulo usa o CODIGO
+  // porque os nomes dependem do XML que o Silvio vai levantar na segunda.
+  // Ordem numerica, igual a consulta que mediu os codigos em 2026.
+  { key: 'imp_10', label: 'Imposto 10', type: 'currency', sortKey: 'imp_10', align: 'right' },
+  { key: 'imp_13', label: 'Imposto 13', type: 'currency', sortKey: 'imp_13', align: 'right' },
+  { key: 'imp_16', label: 'Imposto 16', type: 'currency', sortKey: 'imp_16', align: 'right' },
+  { key: 'imp_19', label: 'Imposto 19', type: 'currency', sortKey: 'imp_19', align: 'right' },
+  { key: 'imp_21', label: 'Imposto 21', type: 'currency', sortKey: 'imp_21', align: 'right' },
+  { key: 'imp_24', label: 'Imposto 24', type: 'currency', sortKey: 'imp_24', align: 'right' },
+  { key: 'imp_25', label: 'Imposto 25', type: 'currency', sortKey: 'imp_25', align: 'right' },
+  { key: 'imp_26', label: 'Imposto 26', type: 'currency', sortKey: 'imp_26', align: 'right' },
+  { key: 'imp_27', label: 'Imposto 27', type: 'currency', sortKey: 'imp_27', align: 'right' },
+  { key: 'imp_28', label: 'Imposto 28', type: 'currency', sortKey: 'imp_28', align: 'right' },
+  { key: 'imp_29', label: 'Imposto 29', type: 'currency', sortKey: 'imp_29', align: 'right' },
+  { key: 'imp_30', label: 'Imposto 30', type: 'currency', sortKey: 'imp_30', align: 'right' },
+  { key: 'imp_39', label: 'Imposto 39', type: 'currency', sortKey: 'imp_39', align: 'right' },
+  { key: 'imp_40', label: 'Imposto 40', type: 'currency', sortKey: 'imp_40', align: 'right' },
+  { key: 'imp_41', label: 'Imposto 41', type: 'currency', sortKey: 'imp_41', align: 'right' },
+  { key: 'imp_42', label: 'Imposto 42', type: 'currency', sortKey: 'imp_42', align: 'right' },
   // ── Bloco de análise fiscal e de frete (pedido do Silvio, 2026-12-05) ──
   // Ficam no FIM de propósito: o CSV é lido em planilha e estas 20 colunas
   // são para conferência de tributos, não para leitura diária do relatório.
