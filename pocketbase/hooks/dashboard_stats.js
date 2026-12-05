@@ -1391,9 +1391,34 @@ var __dashboardStatsHandler = (e) => {
 
       // Item 7 do plano: quebra SEMANAL dos 6 meses do gráfico
       // "Valor Total (Bruto) por Mês — Semanas 1 a 5" (Visão Canais).
-      // Semana = faixa de dias dentro do mês: 1 (1-7), 2 (8-14), 3 (15-21),
-      // 4 (22-28) e 5 (29-31, quando o mês tiver). Bruto = SUM(total_nf_novo),
-      // NET = SUM(valor_liquido), linha a linha na base bruta `vendas`.
+      //
+      // REGRA DE SEMANA (corrigida em 05/12/2026, a pedido do Silvio):
+      // A semana é SEGUNDA a DOMINGO e pertence ao mês em que tem a MAIORIA dos
+      // dias (4 ou mais). A numeração reinicia a cada mês, então a semana que
+      // contém o dia 1º é a Semana 1 do mês novo mesmo tendo começado no anterior
+      // (ex.: 30/11 a 06/12 = Semana 1 de DEZEMBRO, não Semana 5 de novembro).
+      //
+      // COMO ISSO VIRA SQL: numa semana seg–dom, a QUINTA-FEIRA é sempre o 4º dia
+      // e a maioria (4 de 7) acompanha o mês dela. Logo, "mês da maioria" ==
+      // "mês da quinta-feira" da semana — e a semana é a da quinta menos 3 dias.
+      // Âncora na quinta resolve em aritmética de datas do SQLite, sem função
+      // customizada (o SQLite não tem WEEKDAY nativo).
+      //
+      // O QUE ESTAVA ERRADO ANTES: `CAST(((dia - 1) / 7) + 1)` — blocos fixos
+      // por dia do mês (1-7, 8-14, 15-21, 22-28, 29-31). Isso não é seg–dom e
+      // jogava a virada do mês na semana errada: em dez/2026 a série mostrava
+      // S1 = R$ 627.001,21 (só 01–04/12) quando a Semana 1 verdadeira vai de
+      // 30/11 a 06/12 e vale R$ 1.315.554,40 (diferença = os R$ 688.553,19 de
+      // 30/11, que a regra antiga mandava para a Semana 5 de novembro).
+      //
+      // O SQL abaixo devolve (mês de referência, nº da semana naquele mês):
+      //   t = dia da semana da data
+      //   qui = data da quinta-feira da mesma semana
+      //   seg = qui - 3 dias  (segunda-feira da semana)
+      //   numero = (dia da seg - 1) / 7 + 1, contado dentro do mês da quinta
+      //   mes    = mês da quinta
+      // Semana fora do mês de referência (ex.: 02/11 numa semana que pertence a
+      // outubro) cai naturalmente na contagem do mês dela, nunca na do vizinho.
       //
       // BUG (corrigido 0.0.381, reportado pelo Silvio): a série usava
       // sqlWhereGlobalRestrictedVendasSemPeriodo, que só carrega os 5 filtros
@@ -1408,18 +1433,33 @@ var __dashboardStatsHandler = (e) => {
       try {
         const semRows = arrayOf(new DynamicModel({ a: '', sem: '', bruto: '', liquido: '' }))
         const semSql =
-          'SELECT substr(data_lancamento, 1, 7) AS a, ' +
-          'CAST(((CAST(substr(data_lancamento, 9, 2) AS INTEGER) - 1) / 7) + 1 AS INTEGER) AS sem, ' +
-          'COALESCE(SUM(COALESCE(total_nf_novo,0)),0) AS bruto, ' +
-          'COALESCE(SUM(COALESCE(valor_liquido,0)),0) AS liquido ' +
-          'FROM vendas WHERE ' +
+          // Mes de referencia da semana = mes da QUINTA-FEIRA dela (ver bloco acima).
+          'WITH base AS ( ' +
+          '  SELECT data_lancamento, total_nf_novo, valor_liquido, ' +
+          "         CAST(strftime('%w', data_lancamento) AS INTEGER) AS t " +
+          '  FROM vendas WHERE ' +
           sqlWhereVendasSemPeriodo +
-          " AND data_lancamento >= '" +
+          "    AND data_lancamento >= '" +
           janelaInicioIso +
-          "' AND data_lancamento < '" +
+          "'    AND data_lancamento < '" +
           janelaFimIso +
           "' " +
-          'GROUP BY substr(data_lancamento, 1, 7), sem ORDER BY 1 ASC, sem ASC'
+          '), anc AS ( ' +
+          '  SELECT total_nf_novo, valor_liquido, ' +
+          '         date(data_lancamento, ' +
+          "              (CASE WHEN (3 - ((t + 6) % 7)) >= 0 THEN '+' ELSE '' END) " +
+          "              || (3 - ((t + 6) % 7)) || ' day') AS qui " +
+          '  FROM base ' +
+          '), sw AS ( ' +
+          '  SELECT total_nf_novo, valor_liquido, qui, ' +
+          "         date(qui, '-3 day') AS seg " +
+          '  FROM anc ' +
+          ') ' +
+          'SELECT substr(qui, 1, 7) AS a, ' +
+          '       CAST(((CAST(substr(qui, 9, 2) AS INTEGER) - 1) / 7) + 1 AS INTEGER) AS sem, ' +
+          '       COALESCE(SUM(COALESCE(total_nf_novo,0)),0) AS bruto, ' +
+          '       COALESCE(SUM(COALESCE(valor_liquido,0)),0) AS liquido ' +
+          'FROM sw GROUP BY substr(qui, 1, 7), sem ORDER BY 1 ASC, sem ASC'
         $app.db().newQuery(semSql).all(semRows)
         for (let si = 0; si < semRows.length; si++) {
           const ym = semRows[si].a
