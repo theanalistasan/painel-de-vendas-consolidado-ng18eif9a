@@ -125,7 +125,6 @@ routerAdd('POST', '/backend/v1/netsales/backfill_impostos', (e) => {
     )
     .bind({ de: de, ate: ate + ' 23:59:59', lim: limite })
     .all(dv)
-
   const docs = []
   for (let i = 0; i < dv.length; i++) {
     const d = parseInt(dv[i].d, 10)
