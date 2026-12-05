@@ -17,22 +17,10 @@ import {
   agregarValoresPorSemana,
   type SemanaMes,
 } from '@/lib/semanas'
-import { useNavigate } from 'react-router-dom'
 import { getJpClass } from '@/lib/jp-class'
 import { MESES_PT_BR, formatCurrency, exportToCSV } from '@/lib/formatters'
 import { isAbortLikeError } from '@/lib/abort'
 import { MultiSelectDropdown } from '@/components/FilterBar'
-import {
-  loadFiltersFromSession,
-  saveFiltersToSession,
-  hasSavedFiltersInSession,
-  hasValidPeriodFilters,
-  EMPTY_JPCLASS_PERIODO,
-  saveJpClassPeriodoToSession,
-  type JpClassPeriodoLocal,
-  FILTERS_CHANGED_EVENT,
-} from '@/lib/filter-persistence'
-import type { FilterState } from '@/types/sales'
 import {
   TITULO_VALOR_TOTAL_BRUTO,
   TITULO_VALOR_LIQUIDO_NET,
@@ -91,26 +79,17 @@ function savePeriodoSelecoes(sel: JpClassPeriodoSelecoes): void {
 }
 
 export default function JpClassPage() {
-  const navigate = useNavigate()
   // Data de referência ESTÁVEL: criada uma única vez na montagem da página.
   // Se fosse `new Date()` a cada render, entraria nas deps de periodoCalendario
   // (novo objeto a cada render), recriando semanas/dateRange/carregarVendas e
   // disparando o useEffect de fetch em loop infinito (bug do botão "Atualizar").
   const hoje = useMemo(() => new Date(), [])
 
-  // Filtros GLOBAIS compartilhados (mesma sessão de Visão Geral / Visão Canais / Filtros Globais).
-  // Servem de BASE para as opções dos seletores (anos, etc.) e para o padrão de
-  // recálculo quando eles mudam (evento paineis_vendas_filters_changed, foco, storage).
-  const [filters, setFilters] = useState<FilterState>(() => {
-    const loaded = loadFiltersFromSession()
-    if (!hasSavedFiltersInSession()) {
-      saveFiltersToSession(loaded)
-    }
-    return loaded
-  })
-
-  const filtersRef = useRef<FilterState>(filters)
-  filtersRef.current = filters
+  // JP-Class NÃO conversa com os Filtros Globais (definição de 05/12/2026, Silvio):
+  // o módulo tem período PRÓPRIO (Ano/Mês locais) e o calendário de semanas é
+  // calculado só a partir dele. Nada do Setup (grupo de item, utilização, tipo de
+  // documento/cliente, ano/mês globais) entra aqui — nem no payload, nem na lista
+  // de anos oferecida, nem por evento de mudança de filtros.
 
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -163,14 +142,15 @@ export default function JpClassPage() {
     JSON.stringify([anoSelecionados, mesesSelecionados]) !==
     JSON.stringify([aplicado.anos, aplicado.meses])
 
-  // Anos disponíveis no filtro local: janela dinâmica da BASE ATIVA (Filtros
-  // Globais), sem fallback hardcoded — base zerada = lista vazia.
+  // Anos disponíveis no filtro local: janela do módulo (2019 até o ano corrente),
+  // SEM depender dos Filtros Globais. Os anos que não tiverem venda simplesmente
+  // aparecem zerados — é melhor do que amarrar o JP-Class ao Setup do Dashboard.
+  const ANO_INICIAL_JP = 2019
   const anosDisponiveis = useMemo(() => {
-    const anos = filters.ano
-      .map((a) => parseInt(String(a), 10))
-      .filter((a) => !isNaN(a) && a > 2000)
-    return [...new Set(anos)].sort((a, b) => b - a)
-  }, [filters.ano])
+    const out: number[] = []
+    for (let a = hoje.getFullYear(); a >= ANO_INICIAL_JP; a--) out.push(a)
+    return out
+  }, [hoje])
 
   // Opções de Ano/Mês/vendedor>cliente (com rótulos) para os MultiSelectDropdown:
   // meses SEMPRE em ordem calendário (Janeiro→Dezembro) — nunca alfabético.
@@ -192,61 +172,6 @@ export default function JpClassPage() {
     [opcoesMes],
   )
 
-  // Sincroniza os filtros com o sessionStorage de forma reativa:
-  // recarrega ao focar na janela, ao disparar evento de alteração/limpeza
-  // ou evento storage nativo — o mesmo padrão de Visão Geral / Visão Canais.
-  const syncFiltersFromSession = useCallback(() => {
-    const latest = loadFiltersFromSession()
-    const currentSerialized = JSON.stringify(filtersRef.current)
-    const latestSerialized = JSON.stringify(latest)
-
-    if (currentSerialized !== latestSerialized) {
-      setFilters(latest)
-    }
-  }, [])
-
-  useEffect(() => {
-    const handleFiltersChanged = (e?: Event) => {
-      const customEvent = e as CustomEvent<FilterState | null> | undefined
-      if (customEvent?.detail) {
-        const nextFilters = customEvent.detail
-        if (JSON.stringify(filtersRef.current) !== JSON.stringify(nextFilters)) {
-          setFilters(nextFilters)
-          return
-        }
-      }
-      syncFiltersFromSession()
-    }
-
-    const handleFocus = () => {
-      syncFiltersFromSession()
-    }
-
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
-        syncFiltersFromSession()
-      }
-    }
-
-    const handleStorage = (e: StorageEvent) => {
-      if (!e.key || e.key === 'paineis_vendas_filters') {
-        syncFiltersFromSession()
-      }
-    }
-
-    window.addEventListener(FILTERS_CHANGED_EVENT, handleFiltersChanged)
-    window.addEventListener('focus', handleFocus)
-    window.addEventListener('storage', handleStorage)
-    document.addEventListener('visibilitychange', handleVisibilityChange)
-
-    return () => {
-      window.removeEventListener(FILTERS_CHANGED_EVENT, handleFiltersChanged)
-      window.removeEventListener('focus', handleFocus)
-      window.removeEventListener('storage', handleStorage)
-      document.removeEventListener('visibilitychange', handleVisibilityChange)
-    }
-  }, [syncFiltersFromSession])
-
   const abortControllerRef = useRef<AbortController | null>(null)
 
   // Período EFETIVO de cálculo do calendário de semanas:
@@ -256,22 +181,18 @@ export default function JpClassPage() {
   //   alimentados pelo fetch por faixa de datas (a semana de cada linha é derivada da
   //   data_lancamento — semanas seg–dom iniciando na 1ª segunda de CADA mês
   //   selecionado); sem meses selecionados = mês corrente.
+  // O calendário usa SÓ o período local do módulo. Sem filtro local aplicado,
+  // vale o ano/mês corrente — nunca o ano global do Setup.
   const periodoCalendario = useMemo(() => {
     const anoUnico = aplicado.anos.length === 1 ? parseInt(aplicado.anos[0], 10) : NaN
-    const anoDefault = filters.ano.length > 0 ? parseInt(filters.ano[0], 10) : NaN
-    const ano =
-      !isNaN(anoUnico) && anoUnico > 2000
-        ? anoUnico
-        : !isNaN(anoDefault) && anoDefault > 2000
-          ? anoDefault
-          : hoje.getFullYear()
+    const ano = !isNaN(anoUnico) && anoUnico > 2000 ? anoUnico : hoje.getFullYear()
     const meses = aplicado.meses
       .map((m) => parseInt(m, 10))
       .filter((m) => m >= 1 && m <= 12)
       .sort((a, b) => a - b)
     const mes = meses.length === 1 ? meses[0] : hoje.getMonth() + 1
     return { ano, meses, mes }
-  }, [aplicado.anos, aplicado.meses, filters.ano, hoje])
+  }, [aplicado.anos, aplicado.meses, hoje])
 
   const { ano, mes, meses: mesesSelecionadosAplicados } = periodoCalendario
 
@@ -516,9 +437,8 @@ export default function JpClassPage() {
             </Badge>
           )}
           <span className="text-xs text-slate-500">
-            Semanas calculadas de segunda a domingo, iniciando na 1ª segunda-feira
-            {usandoPeriodoLocal &&
-              ' — período definido pelo filtro LOCAL deste módulo (sobrepõe os Filtros Globais)'}
+            Semanas calculadas de segunda a domingo; a semana que contém o dia 1 é a Semana 1 do mês
+            e todos os seus dias pertencem a ele.
           </span>
         </div>
 
@@ -572,16 +492,6 @@ export default function JpClassPage() {
           <Button
             variant="outline"
             size="sm"
-            onClick={() => navigate('/dashboard/filtros')}
-            className="text-xs font-semibold gap-1.5 h-8 bg-white"
-          >
-            <SlidersHorizontal className="w-3.5 h-3.5 text-slate-500" />
-            <span>Filtros Globais (Setup)</span>
-          </Button>
-
-          <Button
-            variant="outline"
-            size="sm"
             onClick={carregarVendas}
             disabled={loading}
             className="text-xs font-semibold gap-1.5 h-8 bg-white"
@@ -621,13 +531,10 @@ export default function JpClassPage() {
       {/* Alerta amigável caso o período selecionado não possua vendas */}
       {!loading && !error && rawVendas.length === 0 && (
         <div className="p-4 rounded-xl bg-amber-50/80 border border-amber-200 text-amber-900 text-xs">
-          <p className="font-bold">
-            Nenhuma venda registrada nas semanas de {rotuloPeriodo} com os Filtros Globais (Setup)
-            atuais.
-          </p>
+          <p className="font-bold">Nenhuma venda registrada nas semanas de {rotuloPeriodo}.</p>
           <p className="text-amber-700 text-[11px]">
-            A base consolidada não possui vendas para o intervalo/recorte selecionado ou o mês ainda
-            não foi faturado. Ajuste os Filtros Globais em Dashboard → Filtros Globais (Setup).
+            A base consolidada não possui vendas para o período selecionado ou o mês ainda não foi
+            faturado. Ajuste o Ano ou o Mês no filtro deste módulo.
           </p>
         </div>
       )}
