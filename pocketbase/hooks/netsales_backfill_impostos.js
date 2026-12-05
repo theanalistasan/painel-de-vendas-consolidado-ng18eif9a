@@ -99,9 +99,28 @@ routerAdd('POST', '/backend/v1/netsales/backfill_impostos', (e) => {
     'FROM "INV4" T4 WHERE T4."DocEntry" = :pd ' +
     'GROUP BY T4."LineNum", T4."StaType"'
 
+  // DELETE sem body: o `sl` sempre manda body e o SAP recusa DELETE com corpo
+  // (devolve -2035 como se a consulta ja existisse). Mesmo bug ja corrigido no
+  // netsales_cursor.js com slDel.
+  const slDel = (path, timeout) => {
+    try {
+      const headers = { 'Content-Type': 'application/json' }
+      if (sid) headers.Cookie = 'B1SESSION=' + sid
+      const res = $http.send({
+        url: SAP_URL + path,
+        method: 'DELETE',
+        headers: headers,
+        timeout: timeout || 25,
+      })
+      return { status: Number(res.statusCode) || 0, raw: String(res.raw || '') }
+    } catch (err) {
+      return { status: -1, raw: String(err.message || err) }
+    }
+  }
+
   const apagar = () => {
     try {
-      sl('DELETE', "/SQLQueries('" + COD + "')", null, 20)
+      slDel("/SQLQueries('" + COD + "')", 25)
     } catch (_) {}
   }
   apagar()
