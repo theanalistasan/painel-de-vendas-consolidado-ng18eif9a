@@ -110,15 +110,16 @@ routerAdd('POST', '/backend/v1/netsales/backfill_impostos', (e) => {
     const docEntries = []
     let skipOd = 0
     for (let pg = 0; pg < 40; pg++) {
+      // O filtro de data do Service Layer quer o formato YYYY-MM-DDTHH:MM:SS
+      // SEM 'datetime'. Com 'datetime' ele devolve lista vazia (medido 05/12).
       const urlOd =
         SAP_URL +
-        '/Invoices?$select=DocEntry&$filter=DocDate ge ' +
-        "datetime'" +
+        '/Invoices?$select=DocEntry&$filter=' +
+        'DocDate ge ' +
         de +
-        "'" +
-        " and DocDate le datetime'" +
+        'T00:00:00 and DocDate le ' +
         ate +
-        "T23:59:59'" +
+        'T23:59:59' +
         '&$top=500&$skip=' +
         skipOd
       let lote = []
