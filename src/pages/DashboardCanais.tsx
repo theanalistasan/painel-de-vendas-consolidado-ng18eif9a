@@ -571,9 +571,18 @@ export default function DashboardCanais() {
           row.total_nf_sem_frete !== null &&
           row.total_nf_sem_frete !== undefined &&
           row.total_nf_sem_frete !== ''
+        // Impostos apurados: o Valor Líquido (NET) já vem da fórmula do NetSales
+        // com os tributos subtraídos, então (Sem Frete − Líquido) devolve o
+        // total de impostos real da linha, apesar das colunas por tributo
+        // estarem zeradas na base.
+        const temLiquido =
+          row.valor_liquido !== null && row.valor_liquido !== undefined && row.valor_liquido !== ''
+        const liq = Number(row.valor_liquido)
         return {
           ...row,
           frete_calculado: temValores && !isNaN(novo) && !isNaN(semFrete) ? novo - semFrete : '',
+          impostos_total:
+            temValores && temLiquido && !isNaN(semFrete) && !isNaN(liq) ? semFrete - liq : '',
         }
       })
 

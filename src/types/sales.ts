@@ -137,6 +137,9 @@ export interface VendaConsolidada extends RecordModel {
   /** Derivado no export (não existe na base): Total NF Novo − Total NF SEM Frete.
    *  É o frete/despesas acessórias lançados na nota. */
   frete_calculado?: number | string
+  /** Derivado no export: Valor Total (Sem Frete) − Valor Líquido (NET).
+   *  É o total de impostos apurados na nota. */
+  impostos_total?: number | string
 }
 
 export interface FilterState {

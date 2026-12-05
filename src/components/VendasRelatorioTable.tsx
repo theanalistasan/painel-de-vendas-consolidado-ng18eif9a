@@ -163,6 +163,18 @@ export const RELATORIO_COLUMNS: ColumnDef[] = [
     sortKey: 'icms_partilha',
     align: 'right',
   },
+  // Total de impostos apurados na nota: NÃO existe coluna por tributo
+  // preenchida na base (as colunas icms/pis/cofins/ipi/icms_partilha estão em
+  // zero desde a primeira carga). O total real está embutido na diferença
+  // entre Valor Total (Sem Frete) e Valor Líquido (NET), que é exatamente o
+  // que a fórmula do NetSales subtrai. É este o número a somar.
+  {
+    key: 'impostos_total',
+    label: 'Impostos Apurados (Total)',
+    type: 'currency',
+    sortKey: 'impostos_total',
+    align: 'right',
+  },
   // Frete: a base não tem coluna própria de frete. O frete está embutido na
   // diferença entre Total NF Novo e Total NF SEM Frete (o "SEM Frete" é
   // LineTotal + VatSum + DistribSum + StckDstSum, sem despesas acessórias).
@@ -274,6 +286,7 @@ export const DEFAULT_COLUMN_WIDTHS: Record<string, number> = {
   icms_partilha: 140,
   total_linha: 150,
   frete_calculado: 160,
+  impostos_total: 170,
   desconto_linha: 140,
   preco_item: 140,
   custo_item: 130,
