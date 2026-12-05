@@ -124,7 +124,7 @@ routerAdd('POST', '/backend/v1/netsales/backfill_impostos', (e) => {
     }
 
     const param = "de='" + de + "'&ate='" + ate + " 23:59:59'"
-    const rr = sl("/SQLQueries('" + codUsado + "')/List", { ParamList: param }, 240)
+    const rr = sl('POST', "/SQLQueries('" + codUsado + "')/List", { ParamList: param }, 240)
     try {
       slDel("/SQLQueries('" + codUsado + "')", 20)
       sl('POST', '/Logout', null, 15)
