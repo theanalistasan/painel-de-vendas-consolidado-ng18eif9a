@@ -569,6 +569,77 @@ routerAdd('POST', '/backend/v1/admin/pipeline/rodar', (e) => {
     }
   }
 
+  // ── AQUECIMENTO DO CACHE (pedido do Silvio, 05/12/2026) ─────────────────
+  //
+  // PROBLEMA: o dashboard/stats guarda o resultado em memoria por 30 min (sem
+  // filtro de periodo) ou 5 min (com periodo). A primeira pessoa que abre o
+  // painel depois desse prazo paga a carga inteira — medido em 7,4 s a frio
+  // contra 0,03 s quente. Como as bases SO mudam uma vez por dia (este
+  // pipeline, ~08:15), todo esse trabalho e' refeito ao longo do dia sem
+  // nenhuma mudanca de dado por tras.
+  //
+  // SOLUCAO: logo apos a consolidacao — e so se ela concluiu com sucesso —,
+  // chamar o dashboard nas combinacoes que o painel usa por padrao, para que
+  // o primeiro usuario encontre tudo quente. Cada chamada ja grava o cache.
+  //
+  // SO DEPOIS DA CONSOLIDACAO e DE PROPOSITO: aquecer antes serviria numeros
+  // da base antiga, e a consolidacao limpa o cache ao trocar a tabela — o
+  // aquecimento seria jogado fora.
+  //
+  // CUSTO: N chamadas curtas em sequencia (medido ~0,3 s cada com periodo,
+  // ate ~8 s a primeira sem periodo). Roda em background, depois do trabalho
+  // principal, entao nao atrasa nada que o usuario veja.
+  const aquecerCache = () => {
+    if (falhas > 0) {
+      return { ok: false, motivo: 'pipeline com falha; cache nao aquecido' }
+    }
+    // Combinacoes que o painel pede ao abrir: sem periodo (padrao do painel)
+    // e os anos mais recentes. `parts` separa KPIs de graficos, como o front
+    // faz — cada parte tem sua propria entrada de cache.
+    const alvos = [
+      { rotulo: 'tudo:sem-periodo', filtros: {}, parts: null },
+      { rotulo: 'core:sem-periodo', filtros: {}, parts: 'core' },
+      { rotulo: 'charts:sem-periodo', filtros: {}, parts: 'charts' },
+    ]
+    const anoAtual = new Date().getFullYear()
+    for (let d = 0; d < 2; d++) {
+      const ano = anoAtual - d
+      alvos.push({ rotulo: 'tudo:' + ano, filtros: { ano: [String(ano)] }, parts: null })
+      alvos.push({ rotulo: 'core:' + ano, filtros: { ano: [String(ano)] }, parts: 'core' })
+      alvos.push({ rotulo: 'charts:' + ano, filtros: { ano: [String(ano)] }, parts: 'charts' })
+    }
+
+    let aquecidos = 0
+    let ultimoErro = ''
+    for (let i = 0; i < alvos.length; i++) {
+      const alvo = alvos[i]
+      const corpo = { filters: alvo.filtros }
+      if (alvo.parts) corpo.parts = alvo.parts
+      // 110s por chamada: o caminho HTTP interno corta em 120s e a carga sem
+      // periodo ja chegou a 8s. Folga suficiente sem estourar.
+      const r = chamar('POST', '/dashboard/stats', corpo, 110)
+      if (r.status === 200) {
+        aquecidos++
+      } else {
+        ultimoErro = alvo.rotulo + ' -> HTTP ' + r.status + (r.erro ? ' ' + r.erro : '')
+        // Uma combinacao que falha nao impede as outras; segue adiante.
+      }
+    }
+    return {
+      ok: aquecidos === alvos.length,
+      aquecidos: aquecidos,
+      total: alvos.length,
+      erro: ultimoErro,
+    }
+  }
+
+  let cache = null
+  try {
+    cache = aquecerCache()
+  } catch (cacheErr) {
+    cache = { ok: false, erro: String(cacheErr.message || cacheErr).slice(0, 200) }
+  }
+
   logAction(
     falhas === 0 ? 'sap_pipeline_ok' : 'sap_pipeline_parcial',
     'Pipeline em ' +
@@ -581,10 +652,19 @@ routerAdd('POST', '/backend/v1/admin/pipeline/rodar', (e) => {
       (falhas
         ? falhas + ' etapa(s) com falha' + (detalheFalhas ? ' -> ' + detalheFalhas : '')
         : 'Todas concluidas') +
-      (viaChave ? ' (via chave de servico)' : ' (manual)'),
+      (viaChave ? ' (via chave de servico)' : ' (manual)') +
+      ' | cache: ' +
+      (cache && cache.ok
+        ? cache.aquecidos + '/' + cache.total + ' aquecidos'
+        : 'nao aquecido' + (cache && cache.erro ? ' (' + cache.erro + ')' : '')),
   )
 
-  return e.json(200, { ok: falhas === 0, total_ms: total, etapas: etapas })
+  return e.json(200, {
+    ok: falhas === 0,
+    total_ms: total,
+    etapas: etapas,
+    cache_aquecido: cache,
+  })
 })
 
 // ─── O CRON: dispare a rota e NAO espere a resposta ───────────────────────
