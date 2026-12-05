@@ -1,13 +1,12 @@
 // POST /backend/v1/netsales/backfill_impostos
 //
 // Preenche as colunas de imposto POR CODIGO (imp_10 .. imp_42) em `netsales` e
-// `vendas` a partir da INV4 do SAP, para um periodo. Serve para:
-//   - trazer o historico de um mes ja consolidado (a coleta nova so vale daqui
-//     para frente), e
-//   - recuperar periodos em que o coletor ainda descartava o tipo do tributo.
+// `vendas` a partir da INV4 do SAP, para um periodo.
 //
-// NAO toca em valor_liquido: a formula do liquido continua exatamente a mesma
-// (exclui 40/41/42). Esta rota so grava as colunas novas.
+// De-para provado em 05/12/2026 pelo XML da NF 88238:
+//   10=ICMS · 16=IPI · 19=PIS · 21=COFINS · 40=CBS · 41=IBS
+//
+// NAO toca em valor_liquido: a formula continua a mesma (exclui 40/41/42).
 //
 // Body: {"de":"2026-12-01","ate":"2026-12-31","limite":40}
 routerAdd('POST', '/backend/v1/netsales/backfill_impostos', (e) => {
@@ -28,10 +27,7 @@ routerAdd('POST', '/backend/v1/netsales/backfill_impostos', (e) => {
   let body = {}
   try {
     body = e.requestInfo().body || {}
-  } catch (_) {
-    body = {}
-  }
-
+  } catch (_) {}
   const IMP = [
     '10',
     '13',
@@ -62,9 +58,6 @@ routerAdd('POST', '/backend/v1/netsales/backfill_impostos', (e) => {
   const SAP_DB = $secrets.get('SAP_B1_COMPANY') || 'SBO_ROLAND_PRD'
   const SAP_USER = $secrets.get('SAP_B1_USER') || ''
   const SAP_PASS = $secrets.get('SAP_B1_PASSWORD') || ''
-  if (!SAP_USER || !SAP_PASS) {
-    return e.json(500, { success: false, motivo: 'segredos SAP ausentes' })
-  }
 
   let sid = ''
   const sl = (method, path, bodyObj, timeout) => {
@@ -76,7 +69,23 @@ routerAdd('POST', '/backend/v1/netsales/backfill_impostos', (e) => {
     return { status: Number(res.statusCode) || 0, raw: String(res.raw || '') }
   }
 
+  const slDel = (path, timeout) => {
+    const headers = { 'Content-Type': 'application/json' }
+    if (sid) headers.Cookie = 'B1SESSION=' + sid
+    const res = $http.send({
+      url: SAP_URL + path,
+      method: 'DELETE',
+      headers: headers,
+      timeout: timeout || 25,
+    })
+    return { status: Number(res.statusCode) || 0, raw: String(res.raw || '') }
+  }
+
   try {
+    if (!SAP_USER || !SAP_PASS) {
+      return e.json(500, { success: false, etapa: 'segredos', erro: 'SAP sem credencial' })
+    }
+
     const loginRes = $http.send({
       url: SAP_URL + '/Login',
       method: 'POST',
@@ -88,173 +97,141 @@ routerAdd('POST', '/backend/v1/netsales/backfill_impostos', (e) => {
       return e.json(502, { success: false, etapa: 'login', http: loginRes.statusCode })
     }
     sid = loginRes.json && loginRes.json.SessionId ? String(loginRes.json.SessionId) : ''
-  } catch (err) {
-    return e.json(502, { success: false, etapa: 'login', erro: String(err.message || err) })
-  }
 
-  // Consulta PROPRIA (nao mexe na NSV_CT7 do coletor): uma linha por tributo.
-  const COD = 'NSV_BF_T'
-  const SQL =
-    'SELECT T4."LineNum" AS "linha", T4."StaType" AS "tipo", SUM(T4."TaxSum") AS "valor" ' +
-    'FROM "INV4" T4 WHERE T4."DocEntry" = :pd ' +
-    'GROUP BY T4."LineNum", T4."StaType"'
+    // Consulta propria, recriada a cada chamada (DELETE sem body evita -2035).
+    const COD = 'NSV_BF_T'
+    const SQL =
+      'SELECT T4."LineNum" AS "linha", T4."StaType" AS "tipo", SUM(T4."TaxSum") AS "valor" ' +
+      'FROM "INV4" T4 WHERE T4."DocEntry" = :pd ' +
+      'GROUP BY T4."LineNum", T4."StaType"'
 
-  // DELETE sem body: o `sl` sempre manda body e o SAP recusa DELETE com corpo
-  // (devolve -2035 como se a consulta ja existisse). Mesmo bug ja corrigido no
-  // netsales_cursor.js com slDel.
-  const slDel = (path, timeout) => {
     try {
-      const headers = { 'Content-Type': 'application/json' }
-      if (sid) headers.Cookie = 'B1SESSION=' + sid
-      const res = $http.send({
-        url: SAP_URL + path,
-        method: 'DELETE',
-        headers: headers,
-        timeout: timeout || 25,
+      slDel("/SQLQueries('" + COD + "')", 20)
+    } catch (_) {}
+    const c = sl('POST', '/SQLQueries', { SqlCode: COD, SqlName: COD, SqlText: SQL }, 40)
+    if (!(c.status === 201 || c.status === 200 || c.status === 204)) {
+      try {
+        slDel("/SQLQueries('" + COD + "')", 20)
+        sl('POST', '/Logout', null, 15)
+      } catch (_) {}
+      return e.json(502, {
+        success: false,
+        etapa: 'criar_consulta',
+        http: c.status,
+        sap: c.raw.slice(0, 300),
       })
-      return { status: Number(res.statusCode) || 0, raw: String(res.raw || '') }
-    } catch (err) {
-      return { status: -1, raw: String(err.message || err) }
-    }
-  }
-
-  const apagar = () => {
-    try {
-      slDel("/SQLQueries('" + COD + "')", 25)
-    } catch (_) {}
-  }
-  apagar()
-  const c = sl('POST', '/SQLQueries', { SqlCode: COD, SqlName: COD, SqlText: SQL }, 40)
-  if (!(c.status === 201 || c.status === 200 || c.status === 204)) {
-    apagar()
-    try {
-      sl('POST', '/Logout', null, 20)
-    } catch (_) {}
-    return e.json(502, { success: false, etapa: 'consulta', sap: c.raw.slice(0, 300) })
-  }
-
-  // Documentos do periodo que ainda estao sem os codigos preenchidos.
-  const dv = arrayOf(new DynamicModel({ d: '' }))
-  $app
-    .db()
-    .newQuery(
-      'SELECT DISTINCT chave_documento AS d FROM netsales ' +
-        'WHERE docdate >= {:de} AND docdate <= {:ate} ' +
-        'AND (imp_10 IS NULL OR imp_10 = 0) ORDER BY chave_documento ASC LIMIT {:lim}',
-    )
-    .bind({ de: de, ate: ate + ' 23:59:59', lim: limite })
-    .all(dv)
-  const docs = []
-  for (let i = 0; i < dv.length; i++) {
-    const d = parseInt(dv[i].d, 10)
-    if (d > 0) docs.push(d)
-  }
-
-  let notasOk = 0
-  let linhasAtualizadas = 0
-  let falhas = 0
-  const erros = []
-
-  for (let i = 0; i < docs.length; i++) {
-    const doc = docs[i]
-    const r = sl(
-      "/SQLQueries('" + COD + "')/List",
-      { ParamList: "pd='" + String(doc).replace(/'/g, "''") + "'" },
-      40,
-    )
-    if (r.status !== 200) {
-      falhas++
-      if (erros.length < 3) erros.push('doc ' + doc + ': HTTP ' + r.status)
-      continue
-    }
-    let lns = []
-    try {
-      lns = JSON.parse(r.raw || '{}').value || []
-    } catch (_) {
-      lns = []
     }
 
-    // Agrupa por linha do item: { linha: { '10': 1.23, '16': 4.56 } }
-    const porLinha = {}
-    for (let k = 0; k < lns.length; k++) {
-      const ln = parseInt(lns[k].linha, 10) || 0
-      const tipo = String(lns[k].tipo || '').trim()
-      const valor = parseFloat(lns[k].valor) || 0
-      if (IMP.indexOf(tipo) < 0) continue
-      if (!porLinha[ln]) porLinha[ln] = {}
-      porLinha[ln][tipo] = valor
-    }
+    // Documentos do periodo que ainda estao sem os codigos.
+    const dv = arrayOf(new DynamicModel({ d: '' }))
+    $app
+      .db()
+      .newQuery(
+        'SELECT DISTINCT chave_documento AS d FROM netsales ' +
+          'WHERE docdate >= {:de} AND docdate <= {:ate} ' +
+          'AND (imp_10 IS NULL OR imp_10 = 0) ORDER BY chave_documento ASC LIMIT {:lim}',
+      )
+      .bind({ de: de, ate: ate + ' 23:59:59', lim: limite })
+      .all(dv)
 
-    const linhas = Object.keys(porLinha)
-    try {
-      $app.runInTransaction((tx) => {
-        for (let a = 0; a < linhas.length; a++) {
-          const ln = parseInt(linhas[a], 10) || 0
-          const mapa = porLinha[linhas[a]]
-          // Monta o SET apenas com os codigos presentes naquela linha.
-          const sets = []
-          const params = { ch: String(doc), li: ln }
-          for (let b = 0; b < IMP.length; b++) {
-            const cod = IMP[b]
-            if (mapa[cod] === undefined) continue
-            sets.push('imp_' + cod + ' = {:v' + cod + '}')
-            params['v' + cod] = mapa[cod]
-          }
-          if (!sets.length) continue
-          // `netsales`: chave_documento (texto) + numero_linha (INV1.LineNum).
-          tx.db()
-            .newQuery(
+    let notasOk = 0
+    let linhasAtualizadas = 0
+    let falhas = 0
+    const erros = []
+
+    for (let i = 0; i < dv.length; i++) {
+      const doc = String(dv[i].d || '')
+      if (!doc) continue
+
+      const rr = sl("/SQLQueries('" + COD + "')/List", { ParamList: "pd='" + doc + "'" }, 40)
+      if (rr.status !== 200) {
+        falhas++
+        if (erros.length < 3) erros.push('doc ' + doc + ': HTTP ' + rr.status)
+        continue
+      }
+
+      let lns = []
+      try {
+        lns = JSON.parse(rr.raw || '{}').value || []
+      } catch (_) {
+        lns = []
+      }
+
+      // Uma transacao por nota. SET fixo com os 16 campos: sem SQL dinamico.
+      try {
+        $app.runInTransaction((tx) => {
+          for (let k = 0; k < lns.length; k++) {
+            const ln = parseInt(lns[k].linha, 10) || 0
+            const tipo = String(lns[k].tipo || '').trim()
+            const valor = parseFloat(lns[k].valor) || 0
+            if (IMP.indexOf(tipo) < 0) continue
+
+            const sets = []
+            const params = { ch: doc, li: ln }
+            for (let b = 0; b < IMP.length; b++) {
+              const cod = IMP[b]
+              if (cod !== tipo) continue
+              sets.push('imp_' + cod + ' = {:v}')
+              params.v = valor
+            }
+            if (!sets.length) continue
+            const sql =
               'UPDATE netsales SET ' +
-                sets.join(', ') +
-                ' WHERE chave_documento = {:ch} AND numero_linha = {:li}',
-            )
-            .bind(params)
-            .execute()
-          // `vendas`: numero_sap guarda o mesmo DocEntry.
-          tx.db()
-            .newQuery(
+              sets.join(', ') +
+              ' WHERE chave_documento = {:ch} AND numero_linha = {:li}'
+            tx.db().newQuery(sql).bind(params).execute()
+
+            const sqlV =
               'UPDATE vendas SET ' +
-                sets.join(', ') +
-                ' WHERE numero_sap = {:ch} AND numero_linha = {:li}',
-            )
-            .bind(params)
-            .execute()
-          linhasAtualizadas++
+              sets.join(', ') +
+              ' WHERE numero_sap = {:ch} AND numero_linha = {:li}'
+            tx.db().newQuery(sqlV).bind(params).execute()
+            linhasAtualizadas++
+          }
+        })
+        notasOk++
+      } catch (txErr) {
+        falhas++
+        if (erros.length < 3) {
+          erros.push('doc ' + doc + ': ' + String(txErr.message || txErr).slice(0, 120))
         }
-      })
-      notasOk++
-    } catch (txErr) {
-      falhas++
-      if (erros.length < 3) {
-        erros.push('doc ' + doc + ': ' + String(txErr.message || txErr).slice(0, 120))
       }
     }
+
+    try {
+      slDel("/SQLQueries('" + COD + "')", 20)
+      sl('POST', '/Logout', null, 15)
+    } catch (_) {}
+
+    const rest = arrayOf(new DynamicModel({ c: '' }))
+    $app
+      .db()
+      .newQuery(
+        'SELECT COUNT(DISTINCT chave_documento) AS c FROM netsales ' +
+          'WHERE docdate >= {:de} AND docdate <= {:ate} AND (imp_10 IS NULL OR imp_10 = 0)',
+      )
+      .bind({ de: de, ate: ate + ' 23:59:59' })
+      .all(rest)
+
+    return e.json(200, {
+      success: true,
+      periodo: { de: de, ate: ate },
+      notas_processadas: dv.length,
+      notas_ok: notasOk,
+      linhas_atualizadas: linhasAtualizadas,
+      falhas: falhas,
+      erros: erros,
+      notas_restantes: rest.length ? parseInt(rest[0].c, 10) || 0 : 0,
+    })
+  } catch (err) {
+    try {
+      slDel("/SQLQueries('NSV_BF_T')", 15)
+      sl('POST', '/Logout', null, 15)
+    } catch (_) {}
+    return e.json(500, {
+      success: false,
+      etapa: 'excecao',
+      erro: String(err && err.message ? err.message : err).slice(0, 400),
+    })
   }
-
-  apagar()
-  try {
-    sl('POST', '/Logout', null, 20)
-  } catch (_) {}
-
-  // Quantos documentos do periodo ainda restam sem codigo.
-  const rest = arrayOf(new DynamicModel({ c: '' }))
-  $app
-    .db()
-    .newQuery(
-      'SELECT COUNT(DISTINCT chave_documento) AS c FROM netsales ' +
-        'WHERE docdate >= {:de} AND docdate <= {:ate} AND (imp_10 IS NULL OR imp_10 = 0)',
-    )
-    .bind({ de: de, ate: ate + ' 23:59:59' })
-    .all(rest)
-
-  return e.json(200, {
-    success: true,
-    periodo: { de: de, ate: ate },
-    documentos_encontrados: docs.length,
-    notas_ok: notasOk,
-    linhas_atualizadas: linhasAtualizadas,
-    falhas: falhas,
-    erros: erros,
-    documentos_restantes: rest.length ? parseInt(rest[0].c, 10) || 0 : 0,
-  })
 })

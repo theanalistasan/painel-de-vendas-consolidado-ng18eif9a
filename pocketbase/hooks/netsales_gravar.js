@@ -304,6 +304,17 @@ routerAdd('POST', '/backend/v1/netsales/gravar', (e) => {
       const temImposto = impRaw > 0
       const imp = temImposto ? impRaw : 0
 
+      // Imposto POR CODIGO: sobe exatamente o que o staging recebeu por tributo.
+      // `impostos` continua com a soma que entra na formula do liquido (todos
+      // menos 40/41/42). De-para provado pelo XML de 05/12: 10=ICMS, 16=IPI,
+      // 19=PIS, 21=COFINS, 40=CBS, 41=IBS.
+      const impPorCodigo = {}
+      for (let ic = 0; ic < IMP_CAMPOS.length; ic++) {
+        const campo = IMP_CAMPOS[ic]
+        const valorImp = parseFloat(r[campo])
+        impPorCodigo[campo] = isNaN(valorImp) ? 0 : valorImp
+      }
+
       const semFrete = merc + vat + dist + stck
       const liq = semFrete - imp
       if (!temImposto) semImposto++
@@ -366,6 +377,9 @@ routerAdd('POST', '/backend/v1/netsales/gravar', (e) => {
           existente.set('numero_documento', dados.numero_documento)
           existente.set('itms_grp_nam', dados.itms_grp_nam)
           existente.set('data_carga', dados.data_carga)
+          for (let ic2 = 0; ic2 < IMP_CAMPOS.length; ic2++) {
+            existente.set(IMP_CAMPOS[ic2], impPorCodigo[IMP_CAMPOS[ic2]])
+          }
           if (!existente.getString('docdate')) existente.set('docdate', String(r.docdate || ''))
           $app.save(existente)
           atu++
@@ -380,6 +394,9 @@ routerAdd('POST', '/backend/v1/netsales/gravar', (e) => {
             novo.set(k, dados[k])
           }
           novo.set('docdate', String(r.docdate || ''))
+          for (let ic3 = 0; ic3 < IMP_CAMPOS.length; ic3++) {
+            novo.set(IMP_CAMPOS[ic3], impPorCodigo[IMP_CAMPOS[ic3]])
+          }
           $app.save(novo)
           ins++
         }
