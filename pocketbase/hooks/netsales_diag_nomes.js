@@ -85,7 +85,6 @@ routerAdd('POST', '/backend/v1/netsales/diag_nomes', (e) => {
       sql: 'SELECT T0."StaType" AS "codigo", T0."Descr" AS "nome" FROM "OSTA" T0',
     },
   ]
-
   const resultados = []
   for (let i = 0; i < tentativas.length; i++) {
     const t = tentativas[i]
