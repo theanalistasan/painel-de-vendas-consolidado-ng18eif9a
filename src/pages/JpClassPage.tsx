@@ -277,15 +277,41 @@ export default function JpClassPage() {
 
   // Semanas do(s) mês(es) aplicado(s) — para MULTI-MÊS, a união das semanas de cada
   // mês (semanas seg–dom, iniciando na 1ª segunda, última incompleta descartada).
+  //
+  // REGRA 05/12/2026: a numeração REINICIA em cada mês e a semana pertence ao mês
+  // em que tem a maioria dos dias (ver src/lib/semanas.ts). Isso significa que, em
+  // multi-mês, existem DUAS "Semana 1" (a de nov e a de dez). Sem desambiguar, o
+  // quadro e o CSV mostrariam duas linhas chamadas "Semana 1" e ninguém saberia
+  // qual é qual. Por isso, com mais de um mês selecionado, o rótulo recebe o mês.
   const semanas = useMemo<SemanaMes[]>(() => {
     const lista = mesesSelecionadosAplicados.length > 0 ? mesesSelecionadosAplicados : [mes]
+    const multiMes = lista.length > 1
+    const ABREV = [
+      'Jan',
+      'Fev',
+      'Mar',
+      'Abr',
+      'Mai',
+      'Jun',
+      'Jul',
+      'Ago',
+      'Set',
+      'Out',
+      'Nov',
+      'Dez',
+    ]
     const out: SemanaMes[] = []
     const vistos = new Set<string>()
     for (const m of lista) {
       for (const s of getSemanasDoMes(ano, m)) {
         if (vistos.has(s.inicioStr)) continue
         vistos.add(s.inicioStr)
-        out.push(s)
+        if (multiMes) {
+          const sufixo = ABREV[m - 1]
+          out.push({ ...s, nome: `${s.nome} · ${sufixo}` })
+        } else {
+          out.push(s)
+        }
       }
     }
     // Manter em ordem de data (união dos meses em ordem calendário já vem ordenada)
@@ -459,6 +485,15 @@ export default function JpClassPage() {
   }
 
   const mesNome = MESES_PT_BR[mes - 1]
+  // MERGE 05/12/2026: em MULTI-MÊS o `mes` usado no calendário é apenas um
+  // "mês de referência" (o atual), mas o quadro soma TODOS os meses aplicados.
+  // Rótular "Valores por Semana — Dezembro de 2026" um período que inclui
+  // novembro seria mentira, e o rodapé "Total do Mês" idem. Aqui o título passa
+  // a nomear os meses e o rodapé vira "Total do Período" quando há mais de um.
+  const multiMesAplicado = mesesSelecionadosAplicados.length > 1
+  const mesesNomes = mesesSelecionadosAplicados.map((m) => MESES_PT_BR[m - 1]).join(' · ')
+  const rotuloPeriodo = multiMesAplicado ? `${mesesNomes} de ${ano}` : `${mesNome} de ${ano}`
+  const rotuloTotal = multiMesAplicado ? 'Total do Período' : 'Total do Mês'
   // Indicador visual de prioridade: quando o local está ativo, destaca no cabeçalho
   const usandoPeriodoLocal = aplicado.anos.length > 0 || aplicado.meses.length > 0
 
@@ -587,8 +622,8 @@ export default function JpClassPage() {
       {!loading && !error && rawVendas.length === 0 && (
         <div className="p-4 rounded-xl bg-amber-50/80 border border-amber-200 text-amber-900 text-xs">
           <p className="font-bold">
-            Nenhuma venda registrada nas semanas de {mesNome} de {ano} com os Filtros Globais
-            (Setup) atuais.
+            Nenhuma venda registrada nas semanas de {rotuloPeriodo} com os Filtros Globais (Setup)
+            atuais.
           </p>
           <p className="text-amber-700 text-[11px]">
             A base consolidada não possui vendas para o intervalo/recorte selecionado ou o mês ainda
@@ -603,7 +638,7 @@ export default function JpClassPage() {
           <Calendar className="w-4 h-4 text-[#0B6E99] shrink-0 mt-0.5" />
           <div className="space-y-1">
             <span className="font-bold text-[#0B6E99]">
-              Calendário de Semanas de {mesNome} de {ano}:
+              Calendário de Semanas de {rotuloPeriodo}:
             </span>
             <div className="flex flex-wrap gap-2 text-[11px] text-slate-700">
               {semanas.map((s) => (
@@ -629,7 +664,7 @@ export default function JpClassPage() {
         <div className="px-4 py-3 border-b border-slate-100 flex items-center gap-2">
           <TrendingUp className="w-4 h-4 text-[#0B6E99]" />
           <h3 className="text-xs font-bold text-slate-700 uppercase tracking-wider">
-            Valores por Semana — {mesNome} de {ano}
+            Valores por Semana — {rotuloPeriodo}
           </h3>
         </div>
 
@@ -644,6 +679,7 @@ export default function JpClassPage() {
           valoresPorSemana={valoresPorSemana}
           totais={totaisQuadroSemanas}
           valorCompacto={valorCompacto}
+          rotuloTotal={rotuloTotal}
         />
 
         {/* Bloco 2 — Visão Contábil: Valor Total (Sem Frete), Valor Mercadoria e Custo Total */}
@@ -658,6 +694,7 @@ export default function JpClassPage() {
           valoresPorSemana={valoresPorSemana}
           totais={totaisQuadroSemanas}
           valorCompacto={valorCompacto}
+          rotuloTotal={rotuloTotal}
         />
         {semanas.length === 0 && (
           <div className="px-4 py-3 text-[11px] text-slate-500">

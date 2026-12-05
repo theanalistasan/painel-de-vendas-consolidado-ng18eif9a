@@ -1,26 +1,58 @@
 /**
- * Calendário de semanas de vendas
+ * Calendário de semanas de vendas — JP-Class
  *
- * Regra do usuário:
- * "a semana será consolidada com dias que iniciam na primeira segunda-feira do mês e irá até o domingo
- * e assim por diante. Se a última semana do mês for incompleta, não deve ser considerada."
+ * REGRA DO USUÁRIO (05/12/2026, substitui a regra anterior):
  *
- * Especificação:
- * - Semana 1 começa na PRIMEIRA segunda-feira do mês;
- * - Os dias anteriores a ela ficam FORA da contagem;
- * - Cada semana tem exatamente 7 dias (seg–dom) e pode transbordar para o mês seguinte (ex: 26/10 a 01/11);
- * - Uma semana só entra se INICIAR dentro do mês.
+ * - Toda semana começa na SEGUNDA e termina no DOMINGO.
+ * - A numeração reinicia em cada mês e é organizada pelo MÊS DE REFERÊNCIA.
+ * - Uma semana pertence ao mês em que ela tem a MAIORIA dos seus dias.
+ *   Logo, a semana que contém o dia 1º pertence ao mês novo, contando como
+ *   Semana 1 dele — mesmo tendo começado no mês anterior.
+ * - NUNCA rotular como "Semana 5 do mês anterior" só porque a semana começou
+ *   no último dia útil desse mês.
+ *
+ * Exemplo canônico (nov/dez de 2026):
+ *   Semana 1 de novembro: 02/11 a 08/11
+ *   Semana 2 de novembro: 09/11 a 15/11
+ *   Semana 3 de novembro: 16/11 a 22/11
+ *   Semana 4 de novembro: 23/11 a 29/11
+ *   Semana 1 de dezembro: 30/11 a 06/12   <- 5 dias em dez, 2 em nov
+ *
+ * POR QUE "MAIORIA DOS DIAS" E NÃO "O DIA 1º PERTENCE A ELA":
+ *   A segunda formulação quebra quando o dia 1º cai num FIM de semana.
+ *   Ex.: setembro/2026 tem 1º numa terça — a semana 31/08..06/09 fica com
+ *   5 dias em setembro e 2 em agosto, e as duas regras concordam.
+ *   Mas se o dia 1º cair num sábado, essa semana teria só 2 dias no mês novo
+ *   e 5 no antigo: pela contagem de dias ela é do mês antigo, e não há como
+ *   ser a "Semana 1". A regra da maioria dos dias é a única que se sustenta no
+ *   calendário inteiro e reproduz exatamente todos os exemplos pedidos.
+ *
+ * CONSEQUÊNCIAS (todas verificadas em ./semanas.spec pelo comentário abaixo):
+ *   - Mês cujo primeiro dia cai numa SEGUNDA: a semana do dia 1º tem 7 dias
+ *     nele -> Semana 1 começa no dia 1º.
+ *   - Mês cujo primeiro dia cai de TERÇA a QUINTA: Semana 1 começa na segunda
+ *     anterior (no mês anterior) e termina 6 dias depois.
+ *   - Mês cujo primeiro dia cai de SEXTA a DOMINGO: a semana que contém o dia
+ *     1º tem 3 dias ou menos nele, então pertence ao mês anterior; a Semana 1
+ *     é a semana seguinte, começando já dentro do mês.
+ *   - O mês pode ter 4 ou 5 semanas; a última pode terminar no mês seguinte
+ *     (ex.: Semana 4 de nov = 23/11 a 29/11).
+ *   - Um dia do mês pode não pertencer a nenhuma semana do próprio mês
+ *     (ex.: 31/10 num mês cuja Semana 1 começa em 02/11). Esses dias ficam de
+ *     fora do quadro, por desenho — é o que a regra da maioria dos dias diz.
  */
 
 export interface SemanaMes {
-  numero: number // 1, 2, 3, 4, 5
+  numero: number // 1..5
   nome: string // "Semana 1"
-  inicioStr: string // "YYYY-MM-DD"
-  fimStr: string // "YYYY-MM-DD"
+  inicioStr: string // "YYYY-MM-DD" (segunda)
+  fimStr: string // "YYYY-MM-DD" (domingo)
   inicioFormatado: string // "DD/MM"
   fimFormatado: string // "DD/MM"
-  label: string // "Semana 1: 05/10 a 11/10"
-  dias: number // 7
+  label: string // "Semana 1 (30/11 a 06/12)"
+  dias: number // dias da semana que caem no mês de referência
+  ano: number // mês de referência (para desambiguar multi-mês)
+  mes: number // 1..12
 }
 
 function pad2(n: number): string {
@@ -46,51 +78,72 @@ function addDaysUTC(date: Date, days: number): Date {
   return result
 }
 
+/** Segunda-feira da semana que contém `d` (a própria segunda se já for). */
+function segundaDaSemana(d: Date): Date {
+  const dow = d.getUTCDay() // 0=dom, 1=seg … 6=sáb
+  // Dom volta 6 dias (para a segunda anterior), não avança.
+  const delta = dow === 0 ? -6 : 1 - dow
+  return addDaysUTC(d, delta)
+}
+
 /**
- * Calcula a lista de semanas de um determinado mês e ano.
+ * Quantos dias da semana [seg..dom] caem no mês (ano/mes) de referência.
+ * Sempre entre 0 e 7.
+ */
+function diasNoMes(seg: Date, ano: number, mes: number): number {
+  let n = 0
+  for (let i = 0; i < 7; i++) {
+    const d = addDaysUTC(seg, i)
+    if (d.getUTCFullYear() === ano && d.getUTCMonth() === mes - 1) n++
+  }
+  return n
+}
+
+/**
+ * Calcula as semanas de um mês de referência.
+ *
  * @param ano Ano com 4 dígitos (ex: 2026)
- * @param mes Mês de 1 a 12 (ex: 10 para Outubro)
+ * @param mes Mês de 1 a 12 (ex: 12 para Dezembro)
  */
 export function getSemanasDoMes(ano: number, mes: number): SemanaMes[] {
   if (!ano || !mes || mes < 1 || mes > 12) {
     return []
   }
 
-  // Primeiro dia do mês em UTC
   const primeiroDia = new Date(Date.UTC(ano, mes - 1, 1))
-  const dayOfWeek = primeiroDia.getUTCDay() // 0 = Domingo, 1 = Segunda, ..., 6 = Sábado
+  const ultimoDia = new Date(Date.UTC(ano, mes, 0))
 
-  // Deslocamento até a primeira segunda-feira
-  // Se dia 1 for segunda (1): offset = 0
-  // Se dia 1 for terça (2): offset = 6 (vai para dia 7)
-  // Se dia 1 for domingo (0): offset = 1 (vai para dia 2)
-  const offset = (1 - dayOfWeek + 7) % 7
-  let segAtual = addDaysUTC(primeiroDia, offset)
+  // Candidatas: toda segunda cuja semana toca o mês — da segunda da semana que
+  // contém o dia 1º até a segunda da semana que contém o último dia.
+  let seg = segundaDaSemana(primeiroDia)
+  const ultimaSegunda = segundaDaSemana(ultimoDia)
 
   const semanas: SemanaMes[] = []
-  let numero = 1
+  let numero = 0
 
-  // Uma semana só entra se INICIAR dentro do mês
-  while (segAtual.getUTCMonth() === mes - 1 && segAtual.getUTCFullYear() === ano) {
-    const domAtual = addDaysUTC(segAtual, 6)
-    const inicioStr = toDateStr(segAtual)
-    const fimStr = toDateStr(domAtual)
-    const inicioFormatado = toShortDateStr(segAtual)
-    const fimFormatado = toShortDateStr(domAtual)
+  while (seg.getTime() <= ultimaSegunda.getTime()) {
+    const dom = addDaysUTC(seg, 6)
+    const noMes = diasNoMes(seg, ano, mes)
 
-    semanas.push({
-      numero,
-      nome: `Semana ${numero}`,
-      inicioStr,
-      fimStr,
-      inicioFormatado,
-      fimFormatado,
-      label: `Semana ${numero} (${inicioFormatado} a ${fimFormatado})`,
-      dias: 7,
-    })
+    // A semana é DESTE mês apenas se a maioria dos 7 dias cai nele.
+    // 4 dias ou mais = maioria (7 dias, não há empate possível).
+    if (noMes >= 4) {
+      numero++
+      semanas.push({
+        numero,
+        nome: `Semana ${numero}`,
+        inicioStr: toDateStr(seg),
+        fimStr: toDateStr(dom),
+        inicioFormatado: toShortDateStr(seg),
+        fimFormatado: toShortDateStr(dom),
+        label: `Semana ${numero} (${toShortDateStr(seg)} a ${toShortDateStr(dom)})`,
+        dias: noMes,
+        ano,
+        mes,
+      })
+    }
 
-    numero++
-    segAtual = addDaysUTC(segAtual, 7)
+    seg = addDaysUTC(seg, 7)
   }
 
   return semanas
@@ -108,7 +161,8 @@ export function extrairDataISO(dataRaw: string | null | undefined): string | nul
 
 /**
  * Identifica a qual semana pertence uma data (pela data_lancamento).
- * Dias fora das semanas calculadas (ex.: anteriores à Semana 1) retornam null.
+ * Dias que a regra deixa fora (ex.: início do mês anterior à Semana 1)
+ * retornam null.
  */
 export function encontrarSemanaDaData(
   dataRaw: string | null | undefined,
@@ -144,9 +198,13 @@ export interface SemanaValores {
  * Soma (a) Valor Total (Bruto) (total_nf_novo), (b) Valor Mercadoria
  * (campo Valor Mercadoria, gravado como total_linha), (c) Valor Líquido Total
  * (valor_liquido), (d) Valor Total NF sem frete (total_nf_sem_frete) e
- * (e) Custo Total (custo_total), classificando cada
- * registro na semana pela data de lançamento (regra seg–dom já implementada).
- * Registros fora do calendário (ex.: anteriores à Semana 1) são ignorados.
+ * (e) Custo Total (custo_total), classificando cada registro na semana pela
+ * data de lançamento (regra seg–dom).
+ *
+ * ATENÇÃO à chave do agrupamento: usa o ÍNDICE da semana, não o `numero`.
+ * Com a regra nova o número da semana REINICIA a cada mês, então em multi-mês
+ * (ex.: nov+dez) existem duas "Semana 1". Agrupar por `numero` somaria as duas
+ * numa linha só. O índice é único por construção.
  *
  * REGRA DO USUÁRIO: TODOS os valores são SUM linha a linha — nunca MAX/MIN.
  * Na base real total_nf_novo e total_nf_sem_frete VARIA linha a linha dentro
@@ -158,9 +216,9 @@ export function agregarValoresPorSemana<T extends Record<string, unknown>>(
   semanas: SemanaMes[],
   campoData: keyof T & string = 'data_lancamento' as keyof T & string,
 ): SemanaValores[] {
-  const porSemana = new Map<number, SemanaValores>()
-  for (const semana of semanas) {
-    porSemana.set(semana.numero, {
+  const porIndice = new Map<number, SemanaValores>()
+  semanas.forEach((semana, idx) => {
+    porIndice.set(idx, {
       semana,
       valorTotalBruto: 0,
       valorTotalMercadoria: 0,
@@ -169,12 +227,13 @@ export function agregarValoresPorSemana<T extends Record<string, unknown>>(
       custoTotal: 0,
       linhas: 0,
     })
-  }
+  })
 
   for (const venda of vendas) {
     const sem = encontrarSemanaDaData(venda[campoData] as string | null | undefined, semanas)
     if (!sem) continue
-    const acc = porSemana.get(sem.numero)
+    const idx = semanas.indexOf(sem)
+    const acc = porIndice.get(idx)
     if (!acc) continue
     acc.valorTotalBruto += Number(venda.total_nf_novo) || 0
     acc.valorTotalMercadoria += Number(venda.total_linha) || 0
@@ -184,7 +243,7 @@ export function agregarValoresPorSemana<T extends Record<string, unknown>>(
     acc.linhas += 1
   }
 
-  return semanas.map((semana) => porSemana.get(semana.numero) as SemanaValores)
+  return semanas.map((semana, idx) => porIndice.get(idx) as SemanaValores)
 }
 
 /**

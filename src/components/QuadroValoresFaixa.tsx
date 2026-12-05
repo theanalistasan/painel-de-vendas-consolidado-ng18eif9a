@@ -20,6 +20,11 @@ export interface QuadroValoresFaixaProps {
   valoresPorSemana: SemanaValores[]
   totais: Record<string, number>
   valorCompacto: (v: number) => string
+  /**
+   * Rótulo do rodapé. "Total do Mês" no caso normal; "Total do Período" quando
+   * o usuário aplicou mais de um mês (o quadro então soma todos eles).
+   */
+  rotuloTotal?: string
 }
 
 /**
@@ -34,6 +39,7 @@ function QuadroValoresFaixaComponent({
   valoresPorSemana,
   totais,
   valorCompacto,
+  rotuloTotal = 'Total do Mês',
 }: QuadroValoresFaixaProps) {
   const isComercial = faixaLabel === FAIXA_COMERCIAL_LABEL
   const IconeFaixa = isComercial ? Briefcase : Calculator
@@ -74,9 +80,11 @@ function QuadroValoresFaixaComponent({
             </tr>
           </thead>
           <tbody>
-            {/* Linha abaixo: Semana 1, 2, 3, 4, 5 (apenas as semanas existentes no mês) */}
+            {/* Uma linha por semana do mês de referência. A numeração REINICIA em
+                cada mês (regra de 05/12/2026), então em multi-mês existem duas
+                "Semana 1": por isso a key usa o INÍCIO da semana, que é único. */}
             {valoresPorSemana.map((v) => (
-              <tr key={v.semana.numero} className="hover:bg-slate-50/60">
+              <tr key={v.semana.inicioStr} className="hover:bg-slate-50/60">
                 <td className="px-4 py-2.5 font-semibold text-slate-700 border-b border-slate-100 whitespace-nowrap">
                   {v.semana.nome}
                   <span className="ml-1.5 text-[10px] font-normal text-slate-400">
@@ -96,7 +104,7 @@ function QuadroValoresFaixaComponent({
           </tbody>
           <tfoot>
             <tr className="bg-slate-50 font-bold">
-              <td className="px-4 py-2.5 text-slate-800">Total do Mês</td>
+              <td className="px-4 py-2.5 text-slate-800">{rotuloTotal}</td>
               {colunas.map((col) => (
                 <td key={col.campo} className="px-4 py-2.5 text-right tabular-nums text-slate-900">
                   {valorCompacto(Number(totais[col.campo]) || 0)}
