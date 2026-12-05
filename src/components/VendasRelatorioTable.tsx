@@ -200,28 +200,11 @@ export const RELATORIO_COLUMNS: ColumnDef[] = [
     align: 'right',
   },
   // ── Demais colunas da base que ainda não saíam no relatório ──
-  {
-    key: 'desconto_linha',
-    label: 'Desconto da Linha',
-    type: 'currency',
-    sortKey: 'desconto_linha',
-    align: 'right',
-  },
-  {
-    key: 'preco_item',
-    label: 'Preço do Item (SAP)',
-    type: 'currency',
-    sortKey: 'preco_item',
-    align: 'right',
-  },
-  {
-    key: 'custo_item',
-    label: 'Custo Unitário',
-    type: 'currency',
-    sortKey: 'custo_item',
-    align: 'right',
-  },
-  { key: 'qty_kg_lt', label: 'Qtde (kg/lt)', type: 'number', sortKey: 'qty_kg_lt', align: 'right' },
+  // REMOVIDAS em 05/12/2026 (pedido do Silvio): desconto_linha, preco_item,
+  // custo_item, qty_kg_lt, condicao_pagamento, nf_entrega_futura,
+  // ultima_data_vencimento, docto_origem_destino, data_origem_destino,
+  // nome_filial, conta. Medido em 500 linhas de `vendas`: 0% preenchidas —
+  // o extrato do NetSales nunca trouxe esses campos.
   {
     key: 'numero_linha',
     label: 'Nº da Linha',
@@ -229,38 +212,6 @@ export const RELATORIO_COLUMNS: ColumnDef[] = [
     sortKey: 'numero_linha',
     align: 'center',
   },
-  {
-    key: 'condicao_pagamento',
-    label: 'Condição de Pagamento',
-    type: 'text',
-    sortKey: 'condicao_pagamento',
-  },
-  {
-    key: 'nf_entrega_futura',
-    label: 'NF Entrega Futura',
-    type: 'text',
-    sortKey: 'nf_entrega_futura',
-  },
-  {
-    key: 'ultima_data_vencimento',
-    label: 'Último Vencimento',
-    type: 'date',
-    sortKey: 'ultima_data_vencimento',
-  },
-  {
-    key: 'docto_origem_destino',
-    label: 'Docto Origem/Destino',
-    type: 'text',
-    sortKey: 'docto_origem_destino',
-  },
-  {
-    key: 'data_origem_destino',
-    label: 'Data Origem/Destino',
-    type: 'date',
-    sortKey: 'data_origem_destino',
-  },
-  { key: 'nome_filial', label: 'Filial', type: 'text', sortKey: 'nome_filial' },
-  { key: 'conta', label: 'Conta Contábil', type: 'text', sortKey: 'conta' },
   { key: 'vendedor_revenda', label: 'Vendedor Revenda', type: 'text', sortKey: 'vendedor_revenda' },
   { key: 'data_carga', label: 'Data de Carga', type: 'date', sortKey: 'data_carga' },
   { key: 'id', label: 'ID do Registro', type: 'text', sortKey: 'id' },
