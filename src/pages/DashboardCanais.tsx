@@ -1270,7 +1270,7 @@ export default function DashboardCanais() {
           <div className="grid grid-cols-1 gap-6">
             <ChartCard
               title={`${TITULO_VALOR_TOTAL_BRUTO} por Mês — Semanas 1 a 5`}
-              description={`${TITULO_VALOR_TOTAL_BRUTO} empilhado pelas semanas do mês; a semana vai de segunda a domingo e pertence ao mês onde tem a maioria dos dias (30/11 a 06/12 = Semana 1 de dezembro)`}
+              description={`${TITULO_VALOR_TOTAL_BRUTO} empilhado pelas semanas do mês; aqui a semana é a faixa de dias do mês (1-7, 8-14, 15-21, 22-28, 29-31), então a soma das semanas é o total do mês`}
             >
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart

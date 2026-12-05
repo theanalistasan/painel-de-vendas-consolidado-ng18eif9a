@@ -1433,33 +1433,21 @@ var __dashboardStatsHandler = (e) => {
       try {
         const semRows = arrayOf(new DynamicModel({ a: '', sem: '', bruto: '', liquido: '' }))
         const semSql =
-          // Mes de referencia da semana = mes da QUINTA-FEIRA dela (ver bloco acima).
-          'WITH base AS ( ' +
-          '  SELECT data_lancamento, total_nf_novo, valor_liquido, ' +
-          "         CAST(strftime('%w', data_lancamento) AS INTEGER) AS t " +
-          '  FROM vendas WHERE ' +
+          // MESMA REGRA DA VISÃO (revertida em 05/12/2026): aqui, na Visão Canais,
+          // a semana continua sendo FAIXA DE DIAS DO MÊS (1-7, 8-14, 15-21, 22-28,
+          // 29-31). A regra da "semana que contém o dia 1" vale SÓ para o JP-Class.
+          'SELECT substr(data_lancamento, 1, 7) AS a, ' +
+          'CAST(((CAST(substr(data_lancamento, 9, 2) AS INTEGER) - 1) / 7) + 1 AS INTEGER) AS sem, ' +
+          'COALESCE(SUM(COALESCE(total_nf_novo,0)),0) AS bruto, ' +
+          'COALESCE(SUM(COALESCE(valor_liquido,0)),0) AS liquido ' +
+          'FROM vendas WHERE ' +
           sqlWhereVendasSemPeriodo +
-          "    AND data_lancamento >= '" +
+          " AND data_lancamento >= '" +
           janelaInicioIso +
-          "'    AND data_lancamento < '" +
+          "' AND data_lancamento < '" +
           janelaFimIso +
           "' " +
-          '), anc AS ( ' +
-          '  SELECT total_nf_novo, valor_liquido, ' +
-          '         date(data_lancamento, ' +
-          "              (CASE WHEN (3 - ((t + 6) % 7)) >= 0 THEN '+' ELSE '' END) " +
-          "              || (3 - ((t + 6) % 7)) || ' day') AS qui " +
-          '  FROM base ' +
-          '), sw AS ( ' +
-          '  SELECT total_nf_novo, valor_liquido, qui, ' +
-          "         date(qui, '-3 day') AS seg " +
-          '  FROM anc ' +
-          ') ' +
-          'SELECT substr(qui, 1, 7) AS a, ' +
-          '       CAST(((CAST(substr(qui, 9, 2) AS INTEGER) - 1) / 7) + 1 AS INTEGER) AS sem, ' +
-          '       COALESCE(SUM(COALESCE(total_nf_novo,0)),0) AS bruto, ' +
-          '       COALESCE(SUM(COALESCE(valor_liquido,0)),0) AS liquido ' +
-          'FROM sw GROUP BY substr(qui, 1, 7), sem ORDER BY 1 ASC, sem ASC'
+          'GROUP BY substr(data_lancamento, 1, 7), sem ORDER BY 1 ASC, sem ASC'
         $app.db().newQuery(semSql).all(semRows)
         for (let si = 0; si < semRows.length; si++) {
           const ym = semRows[si].a
