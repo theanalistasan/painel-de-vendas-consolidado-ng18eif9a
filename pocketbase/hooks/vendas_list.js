@@ -1379,6 +1379,27 @@ var __vendasListHandler = (e) => {
         created: r.created,
         updated: r.updated,
       }
+      // ── Campos derivados que a tela precisa e a base NAO tem como coluna ──
+      // `impostos_total` e `frete_calculado` nao existem em `vendas`: eram
+      // pedidos pelo relatorio e chegavam `undefined` -> apareciam como "—".
+      //
+      // impostos_total = total_nf_sem_frete - valor_liquido
+      //   A formula do liquido (confirmada pelo Silvio, 04/12) e exatamente
+      //   sem_frete - SUM(INV4.TaxSum exceto 40/41/42). Logo a diferenca E o
+      //   total de tributos apurados da linha.
+      //   Conferido contra o XML da NF 88238 em 05/12: ICMS+IPI+PIS+COFINS
+      //   = 1.245,70, que e o proprio <vTotTrib> do XML — o mesmo conjunto
+      //   que a formula do liquido subtrai.
+      //
+      // frete_calculado = total_nf_novo - total_nf_sem_frete
+      //   A base nao tem coluna de frete; o "sem frete" e LineTotal + VatSum
+      //   + DistribSum + StckDstSum, sem despesas acessiveis.
+      var __sf = parseFloat(r.total_nf_sem_frete) || 0
+      var __liq = parseFloat(r.valor_liquido) || 0
+      var __novo = parseFloat(r.total_nf_novo) || 0
+      vendaItem.impostos_total =
+        __sf > 0 && __liq > 0 ? Math.round((__sf - __liq) * 100) / 100 : null
+      vendaItem.frete_calculado = __novo > 0 ? Math.round((__novo - __sf) * 100) / 100 : null
       try {
         var __isNc2 = (globalThis.__COMISSAO__ || {}).isVendedorNaoComissionadoHook
         if (__isNc2) {
