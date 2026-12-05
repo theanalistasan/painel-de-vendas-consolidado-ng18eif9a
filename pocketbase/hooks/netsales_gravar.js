@@ -332,11 +332,16 @@ routerAdd('POST', '/backend/v1/netsales/gravar', (e) => {
           $app.save(existente)
           atu++
         } else {
+          // Linha NOVA sem imposto apurado: NAO gravar valor_liquido. Gravar
+          // liq = sem_frete seria inventar (liquido nunca e maior que a
+          // mercadoria). Deixar vazio e o sinal honesto de "falta apurar".
+          // Medido em 04/12: 5 linhas de dez/2026 (nota 96743) entraram assim.
           const novo = new Record(col)
-          for (const k in dados) novo.set(k, dados[k])
+          for (const k in dados) {
+            if (k === 'valor_liquido' && !temImposto) continue
+            novo.set(k, dados[k])
+          }
           novo.set('docdate', String(r.docdate || ''))
-          // Linha nova sem imposto apurado: liquido fica igual ao sem-frete,
-          // sinalizado para revisao posterior.
           $app.save(novo)
           ins++
         }
