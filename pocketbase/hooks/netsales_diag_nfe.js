@@ -7,6 +7,9 @@
 // Com o XML em maos, o valor de cada StaType casa com ICMS/PIS/COFINS/IPI/IBS/CBS
 // e o codigo deixa de ser numero solto.
 //
+// ARMADILHA: `desc` e palavra reservada no SQLite e derrubava a rota com 400
+// (a mensagem generica escondia). Alias tem de ser outro: `descr`.
+//
 // Body: {"numero":"88238"}
 routerAdd('POST', '/backend/v1/netsales/diag_nfe', (e) => {
   let ok = false
@@ -36,7 +39,7 @@ routerAdd('POST', '/backend/v1/netsales/diag_nfe', (e) => {
       chave: '',
       linha: '',
       item: '',
-      desc: '',
+      descr: '',
       qtd: '',
       merc: '',
       vat: '',
@@ -49,7 +52,7 @@ routerAdd('POST', '/backend/v1/netsales/diag_nfe', (e) => {
     .db()
     .newQuery(
       'SELECT chave_documento AS chave, numero_linha AS linha, codigo_item AS item, ' +
-        "COALESCE(descrip,'') AS desc, quantidade AS qtd, valor_mercadoria AS merc, " +
+        "COALESCE(descrip,'') AS descr, quantidade AS qtd, valor_mercadoria AS merc, " +
         'vat AS vat, impostos AS impostos, valor_liquido AS liq, docdate AS data ' +
         'FROM netsales WHERE numero_documento = {:n} ORDER BY numero_linha ASC',
     )
@@ -65,7 +68,7 @@ routerAdd('POST', '/backend/v1/netsales/diag_nfe', (e) => {
     linhasBase.push({
       linha: parseInt(b.linha, 10) || 0,
       item: String(b.item || ''),
-      descricao: String(b.desc || ''),
+      descricao: String(b.descr || ''),
       quantidade: parseFloat(b.qtd) || 0,
       mercadoria: Math.round((parseFloat(b.merc) || 0) * 100) / 100,
       vat: Math.round((parseFloat(b.vat) || 0) * 100) / 100,
