@@ -105,10 +105,17 @@ routerAdd('POST', '/backend/v1/netsales/backfill_impostos', (e) => {
       'FROM "INV4" T4 WHERE T4."DocEntry" = :pd ' +
       'GROUP BY T4."LineNum", T4."StaType"'
 
-    try {
-      slDel("/SQLQueries('" + COD + "')", 20)
-    } catch (_) {}
-    const c = sl('POST', '/SQLQueries', { SqlCode: COD, SqlName: COD, SqlText: SQL }, 40)
+    // Recria a consulta. Se o SAP disser -2035 (ja existe), e um orfao de
+    // execucao anterior que morreu antes do DELETE: apagar e tentar de novo.
+    let c = { status: 0, raw: '' }
+    for (let tent = 1; tent <= 3; tent++) {
+      try {
+        slDel("/SQLQueries('" + COD + "')", 20)
+      } catch (_) {}
+      c = sl('POST', '/SQLQueries', { SqlCode: COD, SqlName: COD, SqlText: SQL }, 40)
+      if (c.status === 201 || c.status === 200 || c.status === 204) break
+      if (String(c.raw).indexOf('-2035') < 0) break
+    }
     if (!(c.status === 201 || c.status === 200 || c.status === 204)) {
       try {
         slDel("/SQLQueries('" + COD + "')", 20)
