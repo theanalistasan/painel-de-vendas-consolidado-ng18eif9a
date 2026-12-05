@@ -201,7 +201,6 @@ routerAdd('POST', '/backend/v1/netsales/diag_impostos', (e) => {
   const COD_TRIB = 'NSV_DG_T'
   const COD_HEAD = 'NSV_DG_H'
   const COD_NOME = 'NSV_DG_N'
-
   const SQL_TRIB =
     'SELECT T4."LineNum" AS "linha", T4."StaType" AS "tipo", ' +
     'SUM(T4."TaxSum") AS "valor" ' +
@@ -212,7 +211,7 @@ routerAdd('POST', '/backend/v1/netsales/diag_impostos', (e) => {
   const SQL_HEAD =
     'SELECT T0."DocEntry" AS "doc", T0."DocNum" AS "numero", ' +
     'T0."DocTotal" AS "doctotal", T0."VatSum" AS "vatsum", ' +
-    'T0."TotalExpenses" AS "despesas", T0."DiscSum" AS "desconto" ' +
+    'T0."DiscSum" AS "desconto" ' +
     'FROM "OINV" T0 WHERE T0."DocEntry" = :pd'
 
   // Nomes dos codigos de imposto (OSTA). Se a tabela estiver bloqueada, o
