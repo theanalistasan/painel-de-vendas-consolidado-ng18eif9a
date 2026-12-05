@@ -98,36 +98,45 @@ routerAdd('POST', '/backend/v1/netsales/backfill_impostos', (e) => {
     }
     sid = loginRes.json && loginRes.json.SessionId ? String(loginRes.json.SessionId) : ''
 
-    // Consulta propria, recriada a cada chamada (DELETE sem body evita -2035).
-    const COD = 'NSV_BF_T'
+    // Consulta propria (o COD real e escolhido na rotacao abaixo pelo -2035).
     const SQL =
       'SELECT T4."LineNum" AS "linha", T4."StaType" AS "tipo", SUM(T4."TaxSum") AS "valor" ' +
       'FROM "INV4" T4 WHERE T4."DocEntry" = :pd ' +
       'GROUP BY T4."LineNum", T4."StaType"'
 
-    // Recria a consulta. Se o SAP disser -2035 (ja existe), e um orfao de
-    // execucao anterior que morreu antes do DELETE: apagar e tentar de novo.
-    let c = { status: 0, raw: '' }
-    for (let tent = 1; tent <= 3; tent++) {
+    // A consulta salva pode ficar orfa no SAP quando uma execucao morre no meio
+    // (o DELETE nao passa e o POST devolve -2035 'entry already exists').
+    // Solucao: rotacionar entre 5 codigos — sempre existe um livre, e o orfao
+    // nao bloqueia mais a rodada.
+    let codUsado = ''
+    let statusCriacao = 0
+    let sapErro = ''
+    for (let ci = 1; ci <= 5 && !codUsado; ci++) {
+      const cand = 'NSV_BF' + ci
       try {
-        slDel("/SQLQueries('" + COD + "')", 20)
+        slDel("/SQLQueries('" + cand + "')", 20)
       } catch (_) {}
-      c = sl('POST', '/SQLQueries', { SqlCode: COD, SqlName: COD, SqlText: SQL }, 40)
-      if (c.status === 201 || c.status === 200 || c.status === 204) break
-      if (String(c.raw).indexOf('-2035') < 0) break
+      const cr = sl('POST', '/SQLQueries', { SqlCode: cand, SqlName: cand, SqlText: SQL }, 40)
+      statusCriacao = cr.status
+      if (cr.status === 201 || cr.status === 200 || cr.status === 204) {
+        codUsado = cand
+      } else {
+        sapErro = String(cr.raw).slice(0, 200)
+      }
     }
-    if (!(c.status === 201 || c.status === 200 || c.status === 204)) {
+    if (!codUsado) {
       try {
-        slDel("/SQLQueries('" + COD + "')", 20)
         sl('POST', '/Logout', null, 15)
       } catch (_) {}
       return e.json(502, {
         success: false,
         etapa: 'criar_consulta',
-        http: c.status,
-        sap: c.raw.slice(0, 300),
+        http: statusCriacao,
+        sap: sapErro,
+        aviso: 'os 5 codigos de consulta estao presos no SAP',
       })
     }
+    const COD = codUsado
 
     // Documentos do periodo que ainda estao sem os codigos.
     const dv = arrayOf(new DynamicModel({ d: '' }))
