@@ -514,7 +514,8 @@ var __consolidarStepHandler = (e) => {
         // usa). Era exatamente a divergencia que o Silvio viu.
         //
         // Agora o resumo do ano corrente e reconstruido aqui, no fim do swap,
-        // com a MESMA regra do resumo (exclui SERVICOS, janela >= 2015).
+        // com a MESMA regra do resumo (janela >= 2015, SEM exclusao de SERVICOS —
+        // decisao Silvio: servicos entram na consolidacao e nos resumos).
         try {
           const anoAtual = new Date().getFullYear()
           $app
@@ -549,7 +550,6 @@ var __consolidarStepHandler = (e) => {
                 'FROM vendas ' +
                 "WHERE data_lancamento IS NOT NULL AND data_lancamento != '' " +
                 'AND CAST(substr(data_lancamento,1,4) AS INTEGER) = {:ano} ' +
-                "AND UPPER(TRIM(COALESCE(codigo_item,''))) != 'SERVICOS' " +
                 'GROUP BY substr(data_lancamento,1,7), ' +
                 'CAST(substr(data_lancamento,1,4) AS INTEGER), ' +
                 'CAST(substr(data_lancamento,6,2) AS INTEGER), ' +
@@ -649,7 +649,6 @@ var __consolidarStepHandler = (e) => {
       "  COALESCE(NULLIF(tc.tipo_cliente, ''), NULLIF(n.tipo_cliente, ''), '') AS tipo_cliente " +
       'FROM (' +
       '  SELECT * FROM netsales ' +
-      "  WHERE UPPER(TRIM(COALESCE(codigo_item, ''))) != 'SERVICOS' " +
       '  ORDER BY id ASC ' +
       '  LIMIT {:limit} OFFSET {:offset}' +
       ') n ' +

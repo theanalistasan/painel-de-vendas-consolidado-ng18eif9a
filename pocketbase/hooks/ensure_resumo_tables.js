@@ -160,7 +160,6 @@
             '{:now} AS created, {:now} AS updated ' +
             'FROM vendas ' +
             "WHERE data_lancamento IS NOT NULL AND data_lancamento != '' AND data_lancamento >= '2015-01-01' " +
-            "AND UPPER(TRIM(COALESCE(codigo_item, ''))) != 'SERVICOS' " +
             'GROUP BY substr(data_lancamento, 1, 7), ' +
             'CAST(substr(data_lancamento, 1, 4) AS INTEGER), ' +
             'CAST(substr(data_lancamento, 6, 2) AS INTEGER), ' +
@@ -199,7 +198,6 @@
             "WHERE data_lancamento IS NOT NULL AND data_lancamento != '' AND data_lancamento >= '2015-01-01' " +
             "AND codigo_cliente IS NOT NULL AND codigo_cliente != '' " +
             "AND UPPER(TRIM(grupo_item)) IN ('EQUIPAMENTOS', 'PEÇAS', 'PECAS', 'TINTAS', 'ACESSÓRIOS', 'ACESSORIOS') " +
-            "AND UPPER(TRIM(COALESCE(codigo_item, ''))) != 'SERVICOS' " +
             'GROUP BY substr(data_lancamento, 1, 7), ' +
             'CAST(substr(data_lancamento, 1, 4) AS INTEGER), ' +
             'CAST(substr(data_lancamento, 6, 2) AS INTEGER), ' +
@@ -238,7 +236,6 @@
             'COUNT(*) AS qtd_itens, {:now} AS created, {:now} AS updated ' +
             'FROM vendas ' +
             "WHERE data_lancamento IS NOT NULL AND data_lancamento != '' AND data_lancamento >= '2015-01-01' " +
-            "AND UPPER(TRIM(COALESCE(codigo_item, ''))) != 'SERVICOS' " +
             'GROUP BY CAST(substr(data_lancamento, 1, 4) AS INTEGER), ' +
             'CAST(substr(data_lancamento, 6, 2) AS INTEGER), ' +
             'substr(data_lancamento, 1, 7), ' +

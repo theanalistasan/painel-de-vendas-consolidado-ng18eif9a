@@ -287,7 +287,6 @@ var __dashboardStatsHandler = (e) => {
               {:now} AS updated
             FROM vendas
             WHERE data_lancamento IS NOT NULL AND data_lancamento != '' AND data_lancamento >= '2015-01-01'
-              AND UPPER(TRIM(COALESCE(codigo_item, ''))) != 'SERVICOS'
             GROUP BY
               substr(data_lancamento, 1, 7),
               CAST(substr(data_lancamento, 1, 4) AS INTEGER),
@@ -328,7 +327,6 @@ var __dashboardStatsHandler = (e) => {
             WHERE data_lancamento IS NOT NULL AND data_lancamento != '' AND data_lancamento >= '2015-01-01'
               AND codigo_cliente IS NOT NULL AND codigo_cliente != ''
               AND UPPER(TRIM(grupo_item)) IN ('EQUIPAMENTOS', 'PEÇAS', 'PECAS', 'TINTAS', 'ACESSÓRIOS', 'ACESSORIOS')
-              AND UPPER(TRIM(COALESCE(codigo_item, ''))) != 'SERVICOS'
             GROUP BY
               substr(data_lancamento, 1, 7),
               CAST(substr(data_lancamento, 1, 4) AS INTEGER),
@@ -371,7 +369,6 @@ var __dashboardStatsHandler = (e) => {
               {:now} AS updated
             FROM vendas
             WHERE data_lancamento IS NOT NULL AND data_lancamento != '' AND data_lancamento >= '2015-01-01'
-              AND UPPER(TRIM(COALESCE(codigo_item, ''))) != 'SERVICOS'
             GROUP BY
               CAST(substr(data_lancamento, 1, 4) AS INTEGER),
               CAST(substr(data_lancamento, 6, 2) AS INTEGER),
@@ -953,9 +950,6 @@ var __dashboardStatsHandler = (e) => {
       )
     }
 
-    // TAREFA 1: Desabilitar o produto "SERVICOS" em todas as visões
-    sqlVendasParts.push("(UPPER(TRIM(COALESCE(codigo_item, ''))) != 'SERVICOS')")
-
     // Fim do bloco de cláusulas de PERÍODO (dataDe/dataAte/ano/mes/dia) em sqlParts;
     // o bloco seguinte (dimensões) volta a entrar em sqlWhereSemPeriodo
     const sqlPartsPeriodoEnd = sqlParts.length
@@ -989,8 +983,7 @@ var __dashboardStatsHandler = (e) => {
       p.indexOf('substr(data_lancamento, 9, 2)') === 0
     const vendasDimSemPeriodo = sqlVendasParts.filter((p) => !isDataWindowPartVendas(p))
     const sqlWhereVendasSemPeriodo =
-      (vendasDimSemPeriodo.length > 0 ? vendasDimSemPeriodo.join(' AND ') : '1=1') +
-      " AND (UPPER(TRIM(COALESCE(codigo_item, ''))) != 'SERVICOS')"
+      vendasDimSemPeriodo.length > 0 ? vendasDimSemPeriodo.join(' AND ') : '1=1'
     const sqlWhereHistorical = sqlHistParts.length > 0 ? sqlHistParts.join(' AND ') : '1=1'
     const sqlWhereGlobalRestricted =
       sqlGlobalRestrictedParts.length > 0 ? sqlGlobalRestrictedParts.join(' AND ') : '1=1'
@@ -1033,7 +1026,7 @@ var __dashboardStatsHandler = (e) => {
     // por NF e repete em cada item; SUM por linha multiplicaria pelo nº de itens;
     // mesma convenção de vendas_export.js), respeitando TODOS os filtros ativos
     // [REGRA 0.0.357 abaixo trocou esse MAX por SUM linha a linha]
-    // (sqlWhereVendas: período + dimensões + exclusão de SERVICOS).
+    // (sqlWhereVendas: período + dimensões; serviços ENTRAM — decisão Silvio).
     let kpis = {
       faturamento: 0,
       valorLiquido: 0,
@@ -1196,7 +1189,7 @@ var __dashboardStatsHandler = (e) => {
       // Dimensões da base bruta SEM as cláusulas de janela de data (as faixas
       // multi-ano/mês são substituídas pela janela de CADA ano abaixo; os
       // demais filtros — canal, vendedor, grupo, utilização, tipo doc/cliente,
-      // dia, busca, exclusão de SERVICOS — continuam valendo).
+      // dia, busca — continuam valendo; serviços ENTRAM (decisão Silvio).
       const isDataWindowPart = (p) =>
         p.indexOf('data_lancamento >=') === 0 ||
         p.indexOf('data_lancamento <') === 0 ||
@@ -2490,7 +2483,6 @@ var __dashboardStatsHandler = (e) => {
             "AND data_lancamento >= '" +
             minMesYm +
             "-01 00:00:00.000Z' " +
-            "AND UPPER(TRIM(COALESCE(codigo_item, ''))) != 'SERVICOS' " +
             'GROUP BY substr(data_lancamento, 1, 7)'
           const cliEquipRows = runAgg(cliEquipSql)
           for (let i = 0; i < cliEquipRows.length; i++) {
@@ -2506,7 +2498,6 @@ var __dashboardStatsHandler = (e) => {
             "AND data_lancamento >= '" +
             minMesYm +
             "-01 00:00:00.000Z' " +
-            "AND UPPER(TRIM(COALESCE(codigo_item, ''))) != 'SERVICOS' " +
             'GROUP BY substr(data_lancamento, 1, 7)'
           const cliInsRows = runAgg(cliInsSql)
           for (let i = 0; i < cliInsRows.length; i++) {
@@ -2589,7 +2580,6 @@ var __dashboardStatsHandler = (e) => {
               "AND data_lancamento >= '" +
               minMesYm +
               "-01 00:00:00.000Z' " +
-              "AND (UPPER(TRIM(COALESCE(codigo_item, ''))) != 'SERVICOS') " +
               'GROUP BY substr(data_lancamento, 1, 7)'
             const rows = runAgg(sql)
             const map = {}
