@@ -47,6 +47,26 @@ routerAdd('POST', '/backend/v1/netsales/gravar', (e) => {
   const t0 = Date.now()
   const ORIGEM = 'SAP_B1'
 
+  // Os 16 codigos de imposto por item (migration 1742900402). O staging ja traz
+  // imp_<codigo> por linha; aqui eles sobem para `netsales` junto com o resto.
+  const IMP_CAMPOS = [
+    'imp_10',
+    'imp_13',
+    'imp_16',
+    'imp_19',
+    'imp_21',
+    'imp_24',
+    'imp_25',
+    'imp_26',
+    'imp_27',
+    'imp_28',
+    'imp_29',
+    'imp_30',
+    'imp_39',
+    'imp_40',
+    'imp_41',
+    'imp_42',
+  ]
   $app
     .db()
     .newQuery(
