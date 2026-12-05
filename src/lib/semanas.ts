@@ -236,8 +236,14 @@ export function agregarValoresPorSemana<T extends Record<string, unknown>>(
     acc.valorLiquidoTotal += Number(venda.valor_liquido) || 0
     acc.valorTotalNfSemFrete += Number(venda.total_nf_sem_frete) || 0
     acc.custoTotal += Number(venda.custo_total) || 0
-    acc.impostosTotal +=
-      (Number(venda.total_nf_sem_frete) || 0) - (Number(venda.valor_liquido) || 0)
+    // Impostos: SO conta quando o liquido foi realmente apurado. Linha sem
+    // valor_liquido (o SAP nao devolveu o INV4 daquele item) entraria como
+    // "sem_frete - 0" e inflaria o total com o valor cheio da mercadoria.
+    // Mesma guarda usada no vendas_list para o impostos_total.
+    const __liqVenda = Number(venda.valor_liquido) || 0
+    if (__liqVenda > 0) {
+      acc.impostosTotal += (Number(venda.total_nf_sem_frete) || 0) - __liqVenda
+    }
     acc.linhas += 1
   }
 
