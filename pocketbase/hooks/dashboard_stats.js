@@ -2918,25 +2918,30 @@ var __dashboardStatsHandler = (e) => {
           const firstKey = globalThis.__skipDashboardCache.keys().next().value
           if (firstKey) globalThis.__skipDashboardCache.delete(firstKey)
         }
-        // PERF (2026-11-30): sem filtro de período a carga é a mais cara
-        // (medido: 7,5-8,9 s a frio x 0,31 s com ano/mês bem delimitado) porque
-        // os gráficos varrem `vendas` inteira em 7 consultas (2.3-2.6 ~2,0 s e
-        // 2.7 revendasFaturamento ~3,7 s). O painel abre SEM período por padrão,
-        // então todo mundo pagava o pior caso a cada 5 min. Sem período o
-        // resultado só muda quando entra venda nova — e importação e consolidação
-        // limpam este cache explicitamente. Portanto: 30 min sem período,
-        // 5 min quando há recorte de período.
-        const temFiltroPeriodo = !!(
-          f &&
-          ((f.ano && f.ano.length) ||
-            (f.mes && f.mes.length) ||
-            (f.dia && f.dia.length) ||
-            f.dataDe ||
-            f.dataAte)
-        )
+        // TTL UNIFORMIZADO EM 30 MIN (05/12/2026, pedido do Silvio).
+        //
+        // Antes: 5 min com recorte de periodo, 30 min sem. O aquecimento de
+        // cache (/backend/v1/cache/aquecer, cron de 10 em 10 min) esbarrava
+        // nisso: aquecia 11 alvos, e 5 minutos depois TODOS os alvos com
+        // ano/mes - que sao justamente o padrao de abertura do painel -
+        // expiravam e voltavam a custar 3-10 s. Medido em 05/12: apos aquecer,
+        // a 2a chamada vinha em 0,03 s e a 6a em 2,93 s (ja expirada).
+        //
+        // Por que 30 min e seguro para o DADO: nada muda nesta tabela sem
+        // clear() explicito. Quem escreve em `vendas` e a consolidacao
+        // (consolidar_step.js) e a importacao (import_netsales_v4.js); as duas
+        // limpam __skipDashboardCache e __skipFilterOptionsCache ao terminar, e
+        // as duas agora disparam o aquecimento. O cron de resumos
+        // (cron_reconcile_summaries) roda so entre 22h e 06h UTC e reconstroi
+        // a MESMA tabela derivada - nao limpa este cache, mas tambem nao
+        // altera os numeros do dashboard.
+        //
+        // Efeito: o cache do dia fica quente entre cargas, que e a janela real
+        // de uso do painel.
+        const TTL_MS = 1800000
         globalThis.__skipDashboardCache.set(cacheKey, {
           data: responsePayload,
-          expiresAt: Date.now() + (temFiltroPeriodo ? 300000 : 1800000),
+          expiresAt: Date.now() + TTL_MS,
         })
       }
     } catch (cacheWriteErr) {
