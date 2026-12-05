@@ -189,6 +189,8 @@ export interface SemanaValores {
   valorLiquidoTotal: number
   valorTotalNfSemFrete: number
   custoTotal: number
+  /** Total de impostos apurados = Sem Frete − Líquido (NÃO inclui IBS/CBS). */
+  impostosTotal: number
   linhas: number
 }
 
@@ -218,6 +220,7 @@ export function agregarValoresPorSemana<T extends Record<string, unknown>>(
       valorLiquidoTotal: 0,
       valorTotalNfSemFrete: 0,
       custoTotal: 0,
+      impostosTotal: 0,
       linhas: 0,
     })
   })
@@ -233,6 +236,8 @@ export function agregarValoresPorSemana<T extends Record<string, unknown>>(
     acc.valorLiquidoTotal += Number(venda.valor_liquido) || 0
     acc.valorTotalNfSemFrete += Number(venda.total_nf_sem_frete) || 0
     acc.custoTotal += Number(venda.custo_total) || 0
+    acc.impostosTotal +=
+      (Number(venda.total_nf_sem_frete) || 0) - (Number(venda.valor_liquido) || 0)
     acc.linhas += 1
   }
 

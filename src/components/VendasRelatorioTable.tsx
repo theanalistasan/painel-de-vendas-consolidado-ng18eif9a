@@ -165,8 +165,7 @@ export const RELATORIO_COLUMNS: ColumnDef[] = [
   { key: 'imp_16', label: 'IPI', type: 'currency', sortKey: 'imp_16', align: 'right' },
   { key: 'imp_19', label: 'PIS', type: 'currency', sortKey: 'imp_19', align: 'right' },
   { key: 'imp_21', label: 'COFINS', type: 'currency', sortKey: 'imp_21', align: 'right' },
-  { key: 'imp_41', label: 'IBS', type: 'currency', sortKey: 'imp_41', align: 'right' },
-  { key: 'imp_40', label: 'CBS', type: 'currency', sortKey: 'imp_40', align: 'right' },
+
   // Ficam no FIM de propósito: o CSV é lido em planilha e estas 20 colunas
   // são para conferência de tributos, não para leitura diária do relatório.
   // Os valores vêm linha a linha de `vendas`; nos modos agrupados o backend
@@ -186,6 +185,19 @@ export const RELATORIO_COLUMNS: ColumnDef[] = [
     label: 'Impostos Apurados (Total)',
     type: 'currency',
     sortKey: 'impostos_total',
+    align: 'right',
+  },
+  // ── IBS e CBS, e a soma dos dois (pedido do Silvio, 05/12/2026) ──
+  // O total de impostos vem ANTES deles de proposito: o total apurado segue a
+  // formula do liquido, que EXCLUI IBS e CBS, entao os dois aparecem depois e
+  // a soma deles fecha a diferenca que o total nao inclui.
+  { key: 'imp_41', label: 'IBS', type: 'currency', sortKey: 'imp_41', align: 'right' },
+  { key: 'imp_40', label: 'CBS', type: 'currency', sortKey: 'imp_40', align: 'right' },
+  {
+    key: 'total_ibs_cbs',
+    label: 'Total IBS + CBS',
+    type: 'currency',
+    sortKey: 'total_ibs_cbs',
     align: 'right',
   },
   // Frete: a base não tem coluna própria de frete. O frete está embutido na

@@ -18,6 +18,7 @@ import {
   TITULO_VALOR_TOTAL_SEM_FRETE,
   TITULO_VALOR_MERCADORIA,
   TITULO_CUSTO_TOTAL,
+  TITULO_IMPOSTOS_TOTAL,
 } from '@/lib/valor-titulos'
 import {
   ResponsiveContainer,
@@ -257,6 +258,11 @@ export default function FiltrosGlobais() {
         name: TITULO_CUSTO_TOTAL,
         value: Number(kpis.custoTotal) || 0,
         fill: '#EC4899',
+      },
+      {
+        name: TITULO_IMPOSTOS_TOTAL,
+        value: Number(kpis.impostosTotal) || 0,
+        fill: '#DC2626',
       },
     ]
   }, [optionsData])

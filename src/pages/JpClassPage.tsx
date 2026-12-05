@@ -27,6 +27,7 @@ import {
   TITULO_VALOR_TOTAL_SEM_FRETE,
   TITULO_VALOR_MERCADORIA,
   TITULO_CUSTO_TOTAL,
+  TITULO_IMPOSTOS_TOTAL,
   FAIXA_COMERCIAL_LABEL,
   FAIXA_CONTABIL_LABEL,
 } from '@/lib/valor-titulos'
@@ -363,6 +364,7 @@ export default function JpClassPage() {
         valorTotalNfSemFrete: acc.valorTotalNfSemFrete + s.valorTotalNfSemFrete,
         valorTotalMercadoria: acc.valorTotalMercadoria + s.valorTotalMercadoria,
         custoTotal: acc.custoTotal + s.custoTotal,
+        impostosTotal: acc.impostosTotal + s.impostosTotal,
         linhas: acc.linhas + s.linhas,
       }),
       {
@@ -371,6 +373,7 @@ export default function JpClassPage() {
         valorTotalNfSemFrete: 0,
         valorTotalMercadoria: 0,
         custoTotal: 0,
+        impostosTotal: 0,
         linhas: 0,
       },
     )
@@ -599,6 +602,11 @@ export default function JpClassPage() {
             { titulo: TITULO_VALOR_TOTAL_SEM_FRETE, campo: 'valorTotalNfSemFrete' },
             { titulo: TITULO_VALOR_MERCADORIA, campo: 'valorTotalMercadoria' },
             { titulo: TITULO_CUSTO_TOTAL, campo: 'custoTotal' },
+            // Impostos Apurados (Total) na Visão Contábil — pedido do Silvio em
+            // 05/12/2026: a coluna mostra o TOTAL de impostos, e NAO IBS/CBS.
+            // E' Sem Frete − Liquido linha a linha, o mesmo criterio do
+            // relatorio e dos Filtros Globais.
+            { titulo: TITULO_IMPOSTOS_TOTAL, campo: 'impostosTotal' },
           ]}
           valoresPorSemana={valoresPorSemana}
           totais={totaisQuadroSemanas}

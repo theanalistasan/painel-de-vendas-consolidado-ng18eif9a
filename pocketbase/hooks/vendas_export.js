@@ -1116,6 +1116,18 @@ var __vendasExportHandler = (e) => {
         created: r.created,
         updated: r.updated,
       }
+      // Campos derivados que a tela precisa e a base NAO tem como coluna
+      // (mesma derivacao de vendas_list.js — pedido do Silvio, 05/12/2026).
+      var __sfE = parseFloat(r.total_nf_sem_frete) || 0
+      var __liqE = parseFloat(r.valor_liquido) || 0
+      var __novoE = parseFloat(r.total_nf_novo) || 0
+      vendaItem.impostos_total =
+        __sfE > 0 && __liqE > 0 ? Math.round((__sfE - __liqE) * 100) / 100 : null
+      vendaItem.frete_calculado = __novoE > 0 ? Math.round((__novoE - __sfE) * 100) / 100 : null
+      // Soma IBS (41) + CBS (40): fica FORA do impostos_total porque a formula
+      // do liquido exclui os codigos 40/41/42.
+      vendaItem.total_ibs_cbs =
+        Math.round(((parseFloat(r.imp_41) || 0) + (parseFloat(r.imp_40) || 0)) * 100) / 100
       try {
         var __isNcD = (globalThis.__COMISSAO__ || {}).isVendedorNaoComissionadoHook
         if (__isNcD) {

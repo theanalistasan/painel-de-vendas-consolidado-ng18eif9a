@@ -598,6 +598,8 @@ export interface DashboardStatsResult {
     totalNfNovo: number
     /** Custo Total (soma de custo_total — alinhado com o quadro do JP-Class) */
     custoTotal: number
+    /** Total de impostos apurados = Sem Frete − Líquido (NÃO inclui IBS/CBS) */
+    impostosTotal: number
     itensVendidos: number
     documentos: number
     devolucoes: number

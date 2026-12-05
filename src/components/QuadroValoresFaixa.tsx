@@ -11,6 +11,7 @@ export interface QuadroFaixaColuna {
     | 'valorTotalNfSemFrete'
     | 'valorTotalMercadoria'
     | 'custoTotal'
+    | 'impostosTotal'
 }
 
 export interface QuadroValoresFaixaProps {

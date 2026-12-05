@@ -1400,6 +1400,13 @@ var __vendasListHandler = (e) => {
       vendaItem.impostos_total =
         __sf > 0 && __liq > 0 ? Math.round((__sf - __liq) * 100) / 100 : null
       vendaItem.frete_calculado = __novo > 0 ? Math.round((__novo - __sf) * 100) / 100 : null
+      // Soma de IBS (41) + CBS (40) — pedido do Silvio em 05/12/2026.
+      // Fica separada do `impostos_total` porque o total apurado segue a
+      // formula do liquido, que EXCLUI os codigos 40/41/42. Assim a tela mostra
+      // o total sem eles e, ao lado, exatamente o que ficou de fora.
+      var __ibs = parseFloat(r.imp_41) || 0
+      var __cbs = parseFloat(r.imp_40) || 0
+      vendaItem.total_ibs_cbs = Math.round((__ibs + __cbs) * 100) / 100
       try {
         var __isNc2 = (globalThis.__COMISSAO__ || {}).isVendedorNaoComissionadoHook
         if (__isNc2) {

@@ -1047,6 +1047,7 @@ var __dashboardStatsHandler = (e) => {
       totalNfSemFrete: 0,
       totalNfNovo: 0,
       custoTotal: 0,
+      impostosTotal: 0,
       itensVendidos: 0,
       documentos: 0,
       devolucoes: 0,
@@ -1112,6 +1113,12 @@ var __dashboardStatsHandler = (e) => {
       if (nfRows.length > 0) {
         kpis.totalNfSemFrete = toNum(nfRows[0].f)
         kpis.totalNfNovo = toNum(nfRows[0].g)
+        // Total de impostos apurados = Sem Frete - Liquido (pedido do Silvio,
+        // 05/12/2026: barra de TOTAIS DE IMPOSTOS nos Filtros Globais, e NAO
+        // de IBS/CBS). E' a mesma derivacao do relatorio: a formula do liquido
+        // subtrai exatamente ICMS+IPI+PIS+COFINS (o <vTotTrib> do XML), entao
+        // a diferenca e o total apurado.
+        kpis.impostosTotal = Math.round((kpis.totalNfSemFrete - kpis.valorLiquido) * 100) / 100
       }
     } catch (nfErr) {
       console.warn('dashboard_stats: kpis por NF warning:', nfErr)

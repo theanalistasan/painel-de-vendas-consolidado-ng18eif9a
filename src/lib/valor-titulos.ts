@@ -21,6 +21,7 @@ export const TITULO_VALOR_LIQUIDO_NET = 'Valor Líquido (NET)'
 export const TITULO_VALOR_TOTAL_SEM_FRETE = 'Valor Total (Sem Frete)'
 export const TITULO_VALOR_MERCADORIA = 'Valor Mercadoria'
 export const TITULO_CUSTO_TOTAL = 'Custo Total'
+export const TITULO_IMPOSTOS_TOTAL = 'Impostos Apurados (Total)'
 
 /** Faixas para os blocos do quadro do JP-Class */
 export const FAIXA_COMERCIAL_LABEL = 'Visão Comercial'
