@@ -739,7 +739,53 @@ function VendasRelatorioRowComponent({
                 )}
               </td>
             )
-          default:
+          default: {
+            // Colunas de análise fiscal/frete (bloco do fim da lista):
+            // formatadas como moeda em vez de aparecerem cruas, e as datas
+            // com formatDate. As de agregação por NFe/Pedido/Item chegam
+            // vazias nesses modos — exibimos '—'.
+            const raw = (item as unknown as Record<string, unknown>)[col.key]
+            const vazio = raw === null || raw === undefined || raw === ''
+            if (vazio) {
+              return (
+                <td
+                  key={col.key}
+                  style={cellStyle}
+                  className="py-2 px-3 text-center text-slate-300 border-r border-slate-100"
+                >
+                  —
+                </td>
+              )
+            }
+            if (col.type === 'currency' || col.type === 'number') {
+              const n = Number(raw)
+              return (
+                <td
+                  key={col.key}
+                  style={cellStyle}
+                  className="py-2 px-3 text-right font-medium text-slate-700 tabular-nums border-r border-slate-100"
+                >
+                  <div className={isExpanded ? '' : 'truncate'}>
+                    {isNaN(n)
+                      ? String(raw)
+                      : col.type === 'currency'
+                        ? formatCurrency(n)
+                        : formatNumber(n, 2)}
+                  </div>
+                </td>
+              )
+            }
+            if (col.type === 'date') {
+              return (
+                <td
+                  key={col.key}
+                  style={cellStyle}
+                  className="py-2 px-3 text-slate-700 border-r border-slate-100"
+                >
+                  <div className={isExpanded ? '' : 'truncate'}>{formatDate(String(raw))}</div>
+                </td>
+              )
+            }
             return (
               <td
                 key={col.key}
@@ -747,10 +793,11 @@ function VendasRelatorioRowComponent({
                 className="py-2 px-3 text-slate-700 border-r border-slate-100"
               >
                 <div className={isExpanded ? 'whitespace-normal break-words' : 'truncate'}>
-                  {String((item as unknown as Record<string, unknown>)[col.key] ?? '-')}
+                  {String(raw)}
                 </div>
               </td>
             )
+          }
         }
       })}
     </tr>

@@ -556,9 +556,30 @@ export default function DashboardCanais() {
         return
       }
 
+      // Frete / despesas acessórias: a base `vendas` NÃO tem coluna de frete.
+      // O `Total NF Novo` inclui as despesas acessórias e o `Total NF SEM Frete`
+      // não — a diferença entre os dois é exatamente o frete lançado na nota.
+      // Calculado aqui (e não no backend) porque é derivado e só o CSV usa.
+      const itemsComFrete = items.map((it) => {
+        const row = it as unknown as Record<string, unknown>
+        const novo = Number(row.total_nf_novo)
+        const semFrete = Number(row.total_nf_sem_frete)
+        const temValores =
+          row.total_nf_novo !== null &&
+          row.total_nf_novo !== undefined &&
+          row.total_nf_novo !== '' &&
+          row.total_nf_sem_frete !== null &&
+          row.total_nf_sem_frete !== undefined &&
+          row.total_nf_sem_frete !== ''
+        return {
+          ...row,
+          frete_calculado: temValores && !isNaN(novo) && !isNaN(semFrete) ? novo - semFrete : '',
+        }
+      })
+
       exportToCSV(
         `relatorio_consolidado_vendas_${new Date().toISOString().slice(0, 10)}`,
-        items as unknown as Record<string, unknown>[],
+        itemsComFrete as unknown as Record<string, unknown>[],
         RELATORIO_COLUMNS.map((c) => ({ key: c.key, label: c.label })),
       )
       toast({

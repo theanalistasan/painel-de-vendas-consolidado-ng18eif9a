@@ -146,6 +146,106 @@ export const RELATORIO_COLUMNS: ColumnDef[] = [
     sortKey: 'usuario_emissor_pedido',
   },
   { key: 'origem', label: 'Origem', type: 'text', sortKey: 'origem' },
+  // ── Bloco de análise fiscal e de frete (pedido do Silvio, 2026-12-05) ──
+  // Ficam no FIM de propósito: o CSV é lido em planilha e estas 20 colunas
+  // são para conferência de tributos, não para leitura diária do relatório.
+  // Os valores vêm linha a linha de `vendas`; nos modos agrupados o backend
+  // só devolve os campos de agregação, então aparecem vazios em vez de
+  // repetir o valor da NF (que inflaria qualquer soma no Excel).
+  { key: 'icms', label: 'ICMS', type: 'currency', sortKey: 'icms', align: 'right' },
+  { key: 'pis', label: 'PIS', type: 'currency', sortKey: 'pis', align: 'right' },
+  { key: 'cofins', label: 'COFINS', type: 'currency', sortKey: 'cofins', align: 'right' },
+  { key: 'ipi', label: 'IPI', type: 'currency', sortKey: 'ipi', align: 'right' },
+  {
+    key: 'icms_partilha',
+    label: 'ICMS Partilha',
+    type: 'currency',
+    sortKey: 'icms_partilha',
+    align: 'right',
+  },
+  // Frete: a base não tem coluna própria de frete. O frete está embutido na
+  // diferença entre Total NF Novo e Total NF SEM Frete (o "SEM Frete" é
+  // LineTotal + VatSum + DistribSum + StckDstSum, sem despesas acessórias).
+  // Por isso as duas colunas abaixo: a diferença entre elas é o frete.
+  {
+    key: 'total_linha',
+    label: 'Valor Mercadoria',
+    type: 'currency',
+    sortKey: 'total_linha',
+    align: 'right',
+  },
+  {
+    key: 'frete_calculado',
+    label: 'Frete / Desp. Acessórias',
+    type: 'currency',
+    sortKey: 'frete_calculado',
+    align: 'right',
+  },
+  // ── Demais colunas da base que ainda não saíam no relatório ──
+  {
+    key: 'desconto_linha',
+    label: 'Desconto da Linha',
+    type: 'currency',
+    sortKey: 'desconto_linha',
+    align: 'right',
+  },
+  {
+    key: 'preco_item',
+    label: 'Preço do Item (SAP)',
+    type: 'currency',
+    sortKey: 'preco_item',
+    align: 'right',
+  },
+  {
+    key: 'custo_item',
+    label: 'Custo Unitário',
+    type: 'currency',
+    sortKey: 'custo_item',
+    align: 'right',
+  },
+  { key: 'qty_kg_lt', label: 'Qtde (kg/lt)', type: 'number', sortKey: 'qty_kg_lt', align: 'right' },
+  {
+    key: 'numero_linha',
+    label: 'Nº da Linha',
+    type: 'number',
+    sortKey: 'numero_linha',
+    align: 'center',
+  },
+  {
+    key: 'condicao_pagamento',
+    label: 'Condição de Pagamento',
+    type: 'text',
+    sortKey: 'condicao_pagamento',
+  },
+  {
+    key: 'nf_entrega_futura',
+    label: 'NF Entrega Futura',
+    type: 'text',
+    sortKey: 'nf_entrega_futura',
+  },
+  {
+    key: 'ultima_data_vencimento',
+    label: 'Último Vencimento',
+    type: 'date',
+    sortKey: 'ultima_data_vencimento',
+  },
+  {
+    key: 'docto_origem_destino',
+    label: 'Docto Origem/Destino',
+    type: 'text',
+    sortKey: 'docto_origem_destino',
+  },
+  {
+    key: 'data_origem_destino',
+    label: 'Data Origem/Destino',
+    type: 'date',
+    sortKey: 'data_origem_destino',
+  },
+  { key: 'nome_filial', label: 'Filial', type: 'text', sortKey: 'nome_filial' },
+  { key: 'conta', label: 'Conta Contábil', type: 'text', sortKey: 'conta' },
+  { key: 'vendedor_revenda', label: 'Vendedor Revenda', type: 'text', sortKey: 'vendedor_revenda' },
+  { key: 'data_carga', label: 'Data de Carga', type: 'date', sortKey: 'data_carga' },
+  { key: 'id', label: 'ID do Registro', type: 'text', sortKey: 'id' },
 ]
 
 export const DEFAULT_COLUMN_WIDTHS: Record<string, number> = {
@@ -166,6 +266,29 @@ export const DEFAULT_COLUMN_WIDTHS: Record<string, number> = {
   total_nf_sem_frete: 160,
   valor_liquido: 150,
   utilizacao: 180,
+  // Bloco fiscal / frete (fim da tabela, 2026-12-05)
+  icms: 120,
+  pis: 110,
+  cofins: 120,
+  ipi: 110,
+  icms_partilha: 140,
+  total_linha: 150,
+  frete_calculado: 160,
+  desconto_linha: 140,
+  preco_item: 140,
+  custo_item: 130,
+  qty_kg_lt: 120,
+  numero_linha: 110,
+  condicao_pagamento: 180,
+  nf_entrega_futura: 150,
+  ultima_data_vencimento: 150,
+  docto_origem_destino: 170,
+  data_origem_destino: 160,
+  nome_filial: 150,
+  conta: 140,
+  vendedor_revenda: 180,
+  data_carga: 150,
+  id: 180,
 }
 
 const MIN_COLUMN_WIDTH = 60

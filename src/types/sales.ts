@@ -134,6 +134,9 @@ export interface VendaConsolidada extends RecordModel {
   data_carga: string
   codigo_cliente_revenda?: string
   nao_comissionado?: boolean
+  /** Derivado no export (não existe na base): Total NF Novo − Total NF SEM Frete.
+   *  É o frete/despesas acessórias lançados na nota. */
+  frete_calculado?: number | string
 }
 
 export interface FilterState {
