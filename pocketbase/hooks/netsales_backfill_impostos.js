@@ -5,20 +5,21 @@
 // De-para provado em 05/12/2026 pelo XML da NF 88238:
 //   10=ICMS · 16=IPI · 19=PIS · 21=COFINS · 40=CBS · 41=IBS
 //
-// ESTRATEGIA: uma consulta POR NOTA (DocEntry), sem JOIN.
-// Medido em 05/12: o INNER JOIN com INV1/OINV faz o Service Layer travar
-// (60 notas -> 504 em 120s; 3 notas -> 504). Por nota, sem JOIN, cada chamada
-// leva ~3s e devolve os tributos certos.
+// CASAMENTO POR ITEM, nao por numero_linha.
+// Medido em 05/12: em `netsales`, `numero_linha` das linhas vindas de planilha e
+// a OCORRENCIA da linha repetida (vale 1 para todas as linhas da nota), nao o
+// INV1.LineNum. Casando por numero_linha, 112 itens eram "atualizados" e so 51
+// chegavam na base. Entao: duas consultas por nota (INV1 traz LineNum→ItemCode,
+// INV4 traz LineNum→StaType→valor), junta em JS e o UPDATE casa por
+// (chave_documento, codigo_item).
 //
-// CHAVE DE CASAMENTO: (chave_documento, numero_linha).
-// Funciona para as linhas do coletor Service Layer, onde numero_linha E o
-// INV1.LineNum. Para linhas antigas de planilha (numero_linha = ocorrencia)
-// o casamento pode nao pegar — por isso a rota informa `sem_casamento`.
+// SEM JOIN: o INNER JOIN com INV1/OINV trava o Service Layer (60 notas -> 504
+// em 120s; ate 3 notas -> 504). Duas consultas simples por nota levam ~3s.
 //
-// Contorna o -2035 (consulta orfa presa no SAP) rotacionando 6 codigos.
-// NAO toca em valor_liquido: so grava as colunas novas de tributo.
+// Contorna o -2035 (consulta orfa) rotacionando 6 codigos por consulta.
+// NAO toca em valor_liquido.
 //
-// Body: {"de":"2026-11-01","ate":"2026-11-30","limite":25}
+// Body: {"de":"2026-12-01","ate":"2026-12-31","limite":25}
 routerAdd('POST', '/backend/v1/netsales/backfill_impostos', (e) => {
   let ok = false
   try {
@@ -62,7 +63,7 @@ routerAdd('POST', '/backend/v1/netsales/backfill_impostos', (e) => {
   const ate = String(body.ate || anoAtual + '-12-31')
   const limiteDocs = Math.min(Math.max(parseInt(body.limite, 10) || 25, 1), 40)
   const t0 = Date.now()
-  const LIMITE_MS = 95000
+  const LIMITE_MS = 92000
 
   const SAP_URL = String(
     $secrets.get('SAP_B1_URL') || 'https://roland.ananim.com.br/b1s/v1',
@@ -91,13 +92,25 @@ routerAdd('POST', '/backend/v1/netsales/backfill_impostos', (e) => {
     })
     return { status: Number(res.statusCode) || 0, raw: String(res.raw || '') }
   }
+  // cria a consulta rotacionando 6 codigos (orfao -2035 nao bloqueia)
+  const criarConsulta = (prefixo, sql) => {
+    for (let ci = 1; ci <= 6; ci++) {
+      const cand = prefixo + ci
+      try {
+        slDel("/SQLQueries('" + cand + "')", 16)
+      } catch (_) {}
+      const cr = sl('POST', '/SQLQueries', { SqlCode: cand, SqlName: cand, SqlText: sql }, 35)
+      if (cr.status === 201 || cr.status === 200 || cr.status === 204) return cand
+    }
+    return ''
+  }
 
   try {
     if (!SAP_USER || !SAP_PASS) {
       return e.json(500, { success: false, etapa: 'segredos', erro: 'SAP sem credencial' })
     }
 
-    // ── 0. notas pendentes do periodo, da propria base ──
+    // notas do periodo ainda sem tributo, da propria base
     const dv = arrayOf(new DynamicModel({ d: '' }))
     $app
       .db()
@@ -125,7 +138,6 @@ routerAdd('POST', '/backend/v1/netsales/backfill_impostos', (e) => {
       })
     }
 
-    // ── 1. login ──
     const loginRes = $http.send({
       url: SAP_URL + '/Login',
       method: 'POST',
@@ -138,76 +150,98 @@ routerAdd('POST', '/backend/v1/netsales/backfill_impostos', (e) => {
     }
     sid = loginRes.json && loginRes.json.SessionId ? String(loginRes.json.SessionId) : ''
 
-    // ── 2. consulta: tributo por linha, SEM JOIN ──
-    const SQL =
+    // duas consultas, ambas sem JOIN
+    const qTrib = criarConsulta(
+      'NSV_BFN',
       'SELECT T4."LineNum" AS "linha", T4."StaType" AS "tipo", SUM(T4."TaxSum") AS "valor" ' +
-      'FROM "INV4" T4 WHERE T4."DocEntry" = :pd ' +
-      'GROUP BY T4."LineNum", T4."StaType"'
-
-    // Cria a consulta uma vez, rotacionando codigo se houver orfao (-2035).
-    let codUsado = ''
-    let sapErro = ''
-    for (let ci = 1; ci <= 6 && !codUsado; ci++) {
-      const cand = 'NSV_BFN' + ci
-      try {
-        slDel("/SQLQueries('" + cand + "')", 18)
-      } catch (_) {}
-      const cr = sl('POST', '/SQLQueries', { SqlCode: cand, SqlName: cand, SqlText: SQL }, 35)
-      if (cr.status === 201 || cr.status === 200 || cr.status === 204) codUsado = cand
-      else sapErro = String(cr.raw).slice(0, 200)
-    }
-    if (!codUsado) {
+        'FROM "INV4" T4 WHERE T4."DocEntry" = :pd ' +
+        'GROUP BY T4."LineNum", T4."StaType"',
+    )
+    const qItem = criarConsulta(
+      'NSV_BFM',
+      'SELECT T1."LineNum" AS "linha", T1."ItemCode" AS "item" ' +
+        'FROM "INV1" T1 WHERE T1."DocEntry" = :pd',
+    )
+    if (!qTrib || !qItem) {
       try {
         sl('POST', '/Logout', null, 12)
       } catch (_) {}
-      return e.json(502, { success: false, etapa: 'criar_consulta', sap: sapErro })
+      return e.json(502, {
+        success: false,
+        etapa: 'criar_consulta',
+        tributos: qTrib || 'preso',
+        itens: qItem || 'preso',
+      })
     }
 
     let itensAtualizados = 0
     let notasOk = 0
-    let semCasamento = 0
     const erros = []
 
     for (let i = 0; i < docs.length; i++) {
       if (Date.now() - t0 > LIMITE_MS) break
       const doc = String(docs[i])
 
-      const rr = sl(
+      // 1) LineNum -> ItemCode
+      const ri = sl(
         'POST',
-        "/SQLQueries('" + codUsado + "')/List",
+        "/SQLQueries('" + qItem + "')/List",
         { ParamList: "pd='" + doc + "'" },
-        25,
+        22,
       )
-      if (rr.status !== 200) {
-        if (erros.length < 3) erros.push('doc ' + doc + ': HTTP ' + rr.status)
+      if (ri.status !== 200) {
+        if (erros.length < 3) erros.push('item ' + doc + ': ' + ri.status)
         continue
       }
-
-      let lns = []
+      let itens = []
       try {
-        lns = JSON.parse(rr.raw || '{}').value || []
+        itens = JSON.parse(ri.raw || '{}').value || []
       } catch (_) {
-        lns = []
+        itens = []
+      }
+      const itemDaLinha = {}
+      for (let k = 0; k < itens.length; k++) {
+        const ln = parseInt(itens[k].linha, 10)
+        if (!isNaN(ln)) itemDaLinha[ln] = String(itens[k].item || '')
       }
 
-      // Agrupa por linha: { linha: { '10': v, '16': v, ... } }
-      const porLinha = {}
-      for (let k = 0; k < lns.length; k++) {
-        const ln = parseInt(lns[k].linha, 10) || 0
-        const tp = String(lns[k].tipo || '').trim()
-        const vl = parseFloat(lns[k].valor) || 0
-        if (IMP.indexOf(tp) < 0) continue
-        if (!porLinha[ln]) porLinha[ln] = {}
-        porLinha[ln][tp] = Math.round(vl * 100) / 100
+      // 2) LineNum -> StaType -> valor
+      const rt = sl(
+        'POST',
+        "/SQLQueries('" + qTrib + "')/List",
+        { ParamList: "pd='" + doc + "'" },
+        22,
+      )
+      if (rt.status !== 200) {
+        if (erros.length < 3) erros.push('trib ' + doc + ': ' + rt.status)
+        continue
+      }
+      let tribs = []
+      try {
+        tribs = JSON.parse(rt.raw || '{}').value || []
+      } catch (_) {
+        tribs = []
       }
 
-      const linhas = Object.keys(porLinha)
-      let gravou = 0
-      for (let a = 0; a < linhas.length; a++) {
-        const ln = parseInt(linhas[a], 10) || 0
-        const m = porLinha[linhas[a]]
+      // 3) junta por ItemCode (soma as linhas do mesmo item na nota)
+      const porItem = {}
+      for (let k = 0; k < tribs.length; k++) {
+        const ln = parseInt(tribs[k].linha, 10)
+        const it = itemDaLinha[ln]
+        const tp = String(tribs[k].tipo || '').trim()
+        const vl = parseFloat(tribs[k].valor) || 0
+        if (!it || IMP.indexOf(tp) < 0) continue
+        if (!porItem[it]) porItem[it] = {}
+        porItem[it][tp] = Math.round(((porItem[it][tp] || 0) + vl) * 100) / 100
+      }
+
+      // 4) grava por (chave, item)
+      const chavesItem = Object.keys(porItem)
+      for (let a = 0; a < chavesItem.length; a++) {
+        const it = chavesItem[a]
+        const m = porItem[it]
         const sets = []
-        const params = { ch: doc, li: ln }
+        const params = { ch: doc, it: it }
         for (let c = 0; c < IMP.length; c++) {
           const cod = IMP[c]
           if (m[cod] === undefined) continue
@@ -221,7 +255,7 @@ routerAdd('POST', '/backend/v1/netsales/backfill_impostos', (e) => {
               .newQuery(
                 'UPDATE netsales SET ' +
                   sets.join(', ') +
-                  ' WHERE chave_documento = {:ch} AND numero_linha = {:li}',
+                  ' WHERE chave_documento = {:ch} AND codigo_item = {:it}',
               )
               .bind(params)
               .execute()
@@ -229,21 +263,20 @@ routerAdd('POST', '/backend/v1/netsales/backfill_impostos', (e) => {
               .newQuery(
                 'UPDATE vendas SET ' +
                   sets.join(', ') +
-                  ' WHERE numero_sap = {:ch} AND numero_linha = {:li}',
+                  ' WHERE numero_sap = {:ch} AND codigo_item = {:it}',
               )
               .bind(params)
               .execute()
           })
-          gravou++
           itensAtualizados++
         } catch (_) {}
       }
-      if (gravou > 0) notasOk++
-      else if (linhas.length > 0) semCasamento++
+      notasOk++
     }
 
     try {
-      slDel("/SQLQueries('" + codUsado + "')", 18)
+      slDel("/SQLQueries('" + qTrib + "')", 15)
+      slDel("/SQLQueries('" + qItem + "')", 15)
       sl('POST', '/Logout', null, 12)
     } catch (_) {}
 
@@ -263,14 +296,12 @@ routerAdd('POST', '/backend/v1/netsales/backfill_impostos', (e) => {
       notas_processadas: docs.length,
       notas_ok: notasOk,
       itens_atualizados: itensAtualizados,
-      sem_casamento: semCasamento,
       erros: erros,
       notas_restantes: rest.length ? parseInt(rest[0].c, 10) || 0 : 0,
       ms: Date.now() - t0,
     })
   } catch (err) {
     try {
-      slDel("/SQLQueries('NSV_BFN1')", 15)
       sl('POST', '/Logout', null, 12)
     } catch (_) {}
     return e.json(500, {
