@@ -139,6 +139,15 @@ routerAdd('POST', '/backend/v1/cache/aquecer', (e) => {
     ]
   }
 
+  // ===== CHAVE REAL DA TELA (correcao de 05/12/2026) =====
+  // A Visao Canais le os filtros da SESSAO (paineis_vendas_filters), e a sessao
+  // salva traz `utilizacao: []`. O aquecimento usava as 6 utilizacoes VENDA, que
+  // geram OUTRA chave de cache: aqueciamos uma entrada que nenhuma tela pedia.
+  // Medido em 05/12: chave com utilizacao:[] = 15,2 s a frio; chave com as 6
+  // VENDA = 2,9 s. Por isso o painel seguia congelando com o cache "quente".
+  // Agora aquecemos exatamente o que a tela pede.
+  const utilSeed = []
+
   const fs = (ano, mes) => ({
     dataDe: '',
     dataAte: '',
@@ -146,7 +155,7 @@ routerAdd('POST', '/backend/v1/cache/aquecer', (e) => {
     vendedor: [],
     grupoItem: [],
     estado: [],
-    utilizacao: utilVenda,
+    utilizacao: utilSeed,
     tipoDocumento: ['NF'],
     canal: [],
     canalClientes: [],
