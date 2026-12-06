@@ -1053,25 +1053,34 @@ export default function DashboardCanais() {
                       tickFormatter={(val) => `R$ ${(val / 1000).toFixed(0)}k`}
                     />
                     <Tooltip
-                      formatter={(val: number | string | undefined, name: string) => {
-                        // `_total` e o Bruto do mes: soma de total_nf_novo dos grupos
-                        // (mesma coluna do card "Valor Total (Bruto)"). Pedido do
-                        // Silvio (06/12/2026): exibir tambem o Bruto total, nao so o NET.
-                        if (name === '_total') {
-                          return [
-                            formatCurrency(typeof val === 'number' ? val : Number(val)),
-                            TITULO_VALOR_TOTAL_BRUTO,
-                          ]
-                        }
-                        if (name === '_totalLiquido') {
-                          return [
-                            formatCurrency(typeof val === 'number' ? val : Number(val)),
-                            TITULO_VALOR_LIQUIDO_NET,
-                          ]
-                        }
-                        return [formatCurrency(typeof val === 'number' ? val : Number(val)), name]
+                      // O Bruto do mes vem no payload (_total), nao numa serie: criar
+                      // uma <Bar> invisivel para exibi-lo viraria um segundo grupo de
+                      // barras e estreitaria o empilhamento. Pedido do Silvio
+                      // (06/12/2026): mostrar o Bruto ao lado do NET no tooltip.
+                      content={({ active, payload, label }: any) => {
+                        if (!active || !payload || payload.length === 0) return null
+                        const linha = payload[0]?.payload || {}
+                        return (
+                          <div style={tooltipContentStyle as React.CSSProperties}>
+                            <div style={{ fontWeight: 700, marginBottom: 4 }}>{label}</div>
+                            <div style={{ fontWeight: 700, color: '#0B6E99' }}>
+                              {TITULO_VALOR_TOTAL_BRUTO}:{' '}
+                              {formatCurrency(Number(linha._total) || 0)}
+                            </div>
+                            <div style={{ fontWeight: 700, color: '#0F766E' }}>
+                              {TITULO_VALOR_LIQUIDO_NET}:{' '}
+                              {formatCurrency(Number(linha._totalLiquido) || 0)}
+                            </div>
+                            {payload
+                              .filter((p: any) => p.dataKey !== '_totalLiquido')
+                              .map((p: any) => (
+                                <div key={String(p.dataKey)}>
+                                  {p.name}: {formatCurrency(Number(p.value) || 0)}
+                                </div>
+                              ))}
+                          </div>
+                        )
                       }}
-                      contentStyle={tooltipContentStyle}
                     />
                     <Legend
                       verticalAlign="top"
@@ -1079,13 +1088,6 @@ export default function DashboardCanais() {
                       formatter={(value) => (
                         <span className="text-xs font-bold text-slate-700">{value}</span>
                       )}
-                    />
-                    <Bar
-                      dataKey="_total"
-                      name={TITULO_VALOR_TOTAL_BRUTO}
-                      fill="transparent"
-                      stroke="transparent"
-                      legendType="none"
                     />
                     <Bar
                       dataKey="_totalLiquido"
