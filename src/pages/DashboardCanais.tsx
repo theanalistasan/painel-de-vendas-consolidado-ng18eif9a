@@ -321,8 +321,16 @@ export default function DashboardCanais() {
   // por semana (sem1..sem5) para o empilhamento. O total do mês fica em `total`.
   const chartSemanasMes = useMemo(() => {
     return chartVendasPorMes.map((item) => {
-      const row: Record<string, unknown> = { mes: item.mes, total: item.bruto }
-      const semanas = (item as { semanas?: Array<{ semana: number; bruto: number }> }).semanas || []
+      // `total`/`totalLiquido` sao os totais do MES (Bruto e NET) e alimentam so o
+      // tooltip — nao viram serie no grafico. Pedido do Silvio (06/12/2026).
+      const row: Record<string, unknown> = {
+        mes: item.mes,
+        total: item.bruto,
+        totalLiquido: item.liquido,
+      }
+      const semanas =
+        (item as { semanas?: Array<{ semana: number; bruto: number; liquido: number }> }).semanas ||
+        []
       for (let s = 1; s <= 5; s++) {
         const achado = semanas.find((w) => w.semana === s)
         row[`sem${s}`] = achado ? achado.bruto : 0
@@ -1348,9 +1356,29 @@ export default function DashboardCanais() {
                     content={({ active, payload }) => {
                       if (!active || !payload || payload.length === 0) return null
                       const mes = payload[0]?.payload?.mes
+                      // Pedido do Silvio (06/12/2026): alem das semanas, mostrar os
+                      // DOIS totais do mes — Bruto (total_nf_novo) e NET (valor_liquido).
+                      // Vem do payload da linha, nao de serie: nao altera o grafico.
+                      const linha = payload[0]?.payload || {}
+                      const brutoMes = Number(linha.total) || 0
+                      const liquidoMes = Number(linha.totalLiquido) || 0
                       return (
                         <div className="rounded-lg border border-slate-700 bg-[#0F172A] px-3 py-2 text-xs shadow-lg">
                           <div className="font-semibold text-white capitalize">{mes}</div>
+                          <div className="mt-1 space-y-0.5 border-b border-slate-600 pb-1">
+                            <div className="flex items-center justify-between gap-4">
+                              <span className="text-slate-200">{TITULO_VALOR_TOTAL_BRUTO}</span>
+                              <span className="font-bold text-white">
+                                {formatCurrency(brutoMes)}
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-between gap-4">
+                              <span className="text-slate-200">{TITULO_VALOR_LIQUIDO_NET}</span>
+                              <span className="font-bold text-white">
+                                {formatCurrency(liquidoMes)}
+                              </span>
+                            </div>
+                          </div>
                           <div className="mt-1 space-y-0.5">
                             {payload.map((p) => (
                               <div
