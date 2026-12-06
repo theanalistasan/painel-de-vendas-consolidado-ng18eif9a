@@ -1053,10 +1053,24 @@ export default function DashboardCanais() {
                       tickFormatter={(val) => `R$ ${(val / 1000).toFixed(0)}k`}
                     />
                     <Tooltip
-                      formatter={(val: number | string | undefined, name: string) => [
-                        formatCurrency(typeof val === 'number' ? val : Number(val)),
-                        name,
-                      ]}
+                      formatter={(val: number | string | undefined, name: string) => {
+                        // `_total` e o Bruto do mes: soma de total_nf_novo dos grupos
+                        // (mesma coluna do card "Valor Total (Bruto)"). Pedido do
+                        // Silvio (06/12/2026): exibir tambem o Bruto total, nao so o NET.
+                        if (name === '_total') {
+                          return [
+                            formatCurrency(typeof val === 'number' ? val : Number(val)),
+                            TITULO_VALOR_TOTAL_BRUTO,
+                          ]
+                        }
+                        if (name === '_totalLiquido') {
+                          return [
+                            formatCurrency(typeof val === 'number' ? val : Number(val)),
+                            TITULO_VALOR_LIQUIDO_NET,
+                          ]
+                        }
+                        return [formatCurrency(typeof val === 'number' ? val : Number(val)), name]
+                      }}
                       contentStyle={tooltipContentStyle}
                     />
                     <Legend
@@ -1065,6 +1079,13 @@ export default function DashboardCanais() {
                       formatter={(value) => (
                         <span className="text-xs font-bold text-slate-700">{value}</span>
                       )}
+                    />
+                    <Bar
+                      dataKey="_total"
+                      name={TITULO_VALOR_TOTAL_BRUTO}
+                      fill="transparent"
+                      stroke="transparent"
+                      legendType="none"
                     />
                     <Bar
                       dataKey="_totalLiquido"

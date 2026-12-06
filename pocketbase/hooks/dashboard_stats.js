@@ -1410,6 +1410,38 @@ var __dashboardStatsHandler = (e) => {
         brutoMapMes[brutoRowsMes[bi].a] = toNum(brutoRowsMes[bi].b)
       }
 
+      // DEFEITO CORRIGIDO 06/12/2026 (reportado pelo Silvio): os graficos
+      // "Evolucao de Vendas por Mes" e "Evolucao de Vendas por Ano" da Visao
+      // Geral Roland rotulam a serie como "Valor Total (Bruto)", mas plotavam
+      // vendasPorMes[].faturamento / vendasPorAno[].faturamento, que saem de
+      // SUM(total_linha) = VALOR MERCADORIA. O card usa total_nf_novo = Valor
+      // Total (Bruto): colunas diferentes, numeros diferentes na tela.
+      // Medido em jul/2026: grafico 5.975.903,91 x card 6.165.494,90.
+      //
+      // Correcao: uma varredura unica na base bruta cobrindo os 18 meses
+      // (6 atuais + 6 do ano anterior + 6 do ano retrasado) devolve o Bruto de
+      // cada um. E a MESMA consulta que ja alimenta `brutoMapMes` (janela de 6
+      // meses), so que com a janela dos 3 anos — nenhuma consulta nova por mes.
+      const brutoRows18 = arrayOf(new DynamicModel({ a: '', b: '' }))
+      const brutoMap18 = {}
+      try {
+        const brutoSql18 =
+          'SELECT substr(data_lancamento, 1, 7) AS a, COALESCE(SUM(COALESCE(total_nf_novo,0)),0) AS b ' +
+          'FROM vendas WHERE ' +
+          sqlWhereVendasSemPeriodo +
+          " AND data_lancamento >= '" +
+          mesesAnoRetrasado6[0] +
+          "-01 00:00:00.000Z' AND data_lancamento < '" +
+          janelaFimIso +
+          "' " +
+          'GROUP BY substr(data_lancamento, 1, 7) ORDER BY 1 ASC'
+        $app.db().newQuery(brutoSql18).all(brutoRows18)
+        for (let bi = 0; bi < brutoRows18.length; bi++) {
+          brutoMap18[brutoRows18[bi].a] = toNum(brutoRows18[bi].b)
+        }
+      } catch (brutoErr18) {
+        console.error('dashboard_stats: bruto 18 meses (vendas) falhou:', brutoErr18)
+      }
       // Item 7 do plano: quebra SEMANAL dos 6 meses do gráfico
       // "Valor Total (Bruto) por Mês — Semanas 1 a 5" (Visão Canais).
       //
@@ -1454,9 +1486,10 @@ var __dashboardStatsHandler = (e) => {
       try {
         const semRows = arrayOf(new DynamicModel({ a: '', sem: '', bruto: '', liquido: '' }))
         const semSql =
-          // MESMA REGRA DA VISÃO (revertida em 05/12/2026): aqui, na Visão Canais,
-          // a semana continua sendo FAIXA DE DIAS DO MÊS (1-7, 8-14, 15-21, 22-28,
-          // 29-31). A regra da "semana que contém o dia 1" vale SÓ para o JP-Class.
+          // Faixa fixa de dias do mes (1-7, 8-14, 15-21, 22-28, 29-31) — REGRA
+          // VIGENTE na Visao Canais. Revertida em 06/12/2026 a pedido do Silvio,
+          // que confirmou que a regra anterior estava correta. A regra da semana
+          // que contem o dia 1 vale SO para o JP-Class (src/lib/semanas.ts).
           'SELECT substr(data_lancamento, 1, 7) AS a, ' +
           'CAST(((CAST(substr(data_lancamento, 9, 2) AS INTEGER) - 1) / 7) + 1 AS INTEGER) AS sem, ' +
           'COALESCE(SUM(COALESCE(total_nf_novo,0)),0) AS bruto, ' +
@@ -1543,15 +1576,22 @@ var __dashboardStatsHandler = (e) => {
         vendasPorMes.push({
           mes: monthNames[mo - 1] + '/' + y.slice(2),
           mesIso: ym,
-          faturamento: atual.faturamento,
+          // `faturamento` e as series dos 2 anos anteriores passam a carregar o
+          // VALOR TOTAL (BRUTO) = SUM(total_nf_novo), a mesma coluna do card
+          // "Valor Total (Bruto)" da tela. Antes vinham de SUM(total_linha)
+          // (Valor Mercadoria) e o grafico divergia do card (jul/2026:
+          // 5.975.903,91 x 6.165.494,90). `valorMercadoria` preserva o numero
+          // antigo para quem precisar dele.
+          faturamento: brutoMap18[ym] || 0,
           liquido: atual.liquido,
           bruto: brutoMapMes[ym] || 0,
+          valorMercadoria: atual.faturamento,
           devolucoes: atual.devolucoes,
           semanas: semanas,
           semanaBrutoTotal: semanaBrutoTotal,
           semanaLiquidoTotal: semanaLiquidoTotal,
-          faturamento_ano_anterior: prevYearMap[prevKey] || 0,
-          faturamento_ano_retrasado: prevYear2Map[prev2Key] || 0,
+          faturamento_ano_anterior: brutoMap18[prevKey] || 0,
+          faturamento_ano_retrasado: brutoMap18[prev2Key] || 0,
         })
       }
 
@@ -1564,11 +1604,35 @@ var __dashboardStatsHandler = (e) => {
         ' AND ano >= 2015 ' +
         'GROUP BY ano ORDER BY ano ASC'
       const anoRows = runAgg(anoSql)
+      // DEFEITO CORRIGIDO 06/12/2026: vendasPorAno tambem plotava SUM(total_linha)
+      // (Valor Mercadoria) sob o rotulo "Valor Total (Bruto)". Medido: 2026
+      // 50.181.510,84 x card 52.486.368,99 (-2.304.858,15). Agora o Bruto de cada
+      // ano sai de SUM(total_nf_novo) na base bruta `vendas`, com as MESMAS
+      // dimensoes globais (sqlWhereGlobalRestrictedVendas). `valorMercadoria`
+      // preserva o numero antigo; a variacao % e recalculada sobre o Bruto.
+      const brutoRowsAno = arrayOf(new DynamicModel({ a: '', b: '' }))
+      const brutoMapAno = {}
+      try {
+        const brutoSqlAno =
+          'SELECT CAST(substr(data_lancamento, 1, 4) AS TEXT) AS a, ' +
+          'COALESCE(SUM(COALESCE(total_nf_novo,0)),0) AS b ' +
+          'FROM vendas WHERE ' +
+          sqlWhereGlobalRestrictedVendas +
+          " AND data_lancamento >= '2015-01-01 00:00:00.000Z' " +
+          'GROUP BY 1 ORDER BY 1 ASC'
+        $app.db().newQuery(brutoSqlAno).all(brutoRowsAno)
+        for (let bi = 0; bi < brutoRowsAno.length; bi++) {
+          brutoMapAno[brutoRowsAno[bi].a] = toNum(brutoRowsAno[bi].b)
+        }
+      } catch (brutoErrAno) {
+        console.error('dashboard_stats: bruto por ano (vendas) falhou:', brutoErrAno)
+      }
       vendasPorAno = []
       let anoAnterior = null
       for (let i = 0; i < anoRows.length; i++) {
         const ano = anoRows[i].a
-        const faturamento = toNum(anoRows[i].b)
+        const faturamentoBruto = brutoMapAno[String(ano)] || 0
+        const faturamento = faturamentoBruto
         const devolucoes = toNum(anoRows[i].c)
         let variacao = null
         if (anoAnterior !== null && anoAnterior !== 0) {
@@ -1577,6 +1641,7 @@ var __dashboardStatsHandler = (e) => {
         vendasPorAno.push({
           ano: ano,
           faturamento: faturamento,
+          valorMercadoria: toNum(anoRows[i].b),
           devolucoes: devolucoes,
           variacao: variacao,
         })

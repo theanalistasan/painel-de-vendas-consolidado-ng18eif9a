@@ -611,6 +611,8 @@ export interface DashboardStatsResult {
       liquido: number
       /** Valor Total (Bruto) = SUM(total_nf_novo) linha a linha (regra Visão Canais) */
       bruto?: number
+      /** Valor Mercadoria = SUM(total_linha) — numero antigo, preservado */
+      valorMercadoria?: number
       devolucoes: number
       faturamento_ano_anterior: number
       faturamento_ano_retrasado?: number
