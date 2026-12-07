@@ -776,14 +776,15 @@ routerAdd('POST', '/backend/v1/vendas/migrar-historico/reverter', function (e) {
     const vendasAntes = countOf('SELECT COUNT(*) AS c FROM vendas')
     const historicoAntes = countOf('SELECT COUNT(*) AS c FROM vendas_historico')
 
+    // Candidatos = registros da faixa de created (os movidos hoje). Contagem
+    // sem correlação com `vendas`, que não tem índice em id.
     const totalCandidatos = countOf(
       'SELECT COUNT(*) AS c FROM vendas_historico ' +
         "WHERE created >= '" +
         CORTE_CARGA_INI +
         "' AND created <= '" +
         CORTE_CARGA_FIM +
-        "' " +
-        'AND NOT EXISTS (SELECT 1 FROM vendas v WHERE v.id = vendas_historico.id)',
+        "'",
     )
 
     // DIAGNÓSTICO (temporário): mostra o que o SQL interno enxerga, para não
@@ -836,12 +837,15 @@ routerAdd('POST', '/backend/v1/vendas/migrar-historico/reverter', function (e) {
 
     const vendasDepois = countOf('SELECT COUNT(*) AS c FROM vendas')
 
+    // ATENÇÃO: `vendas` NÃO tem PRIMARY KEY nem índice em id. O swap da
+    // consolidação recria a tabela com CREATE TABLE AS SELECT, que não copia
+    // constraints (o loop de recriação só percorre sqlite_master type='index',
+    // e o índice implícito da PK não aparece lá). Por isso:
+    //  - nunca usar "WHERE id IN (SELECT id FROM vendas)" (plano O(n*m) → 504);
+    //  - apagar por faixa de created, que é o mesmo conjunto copiado acima.
     $app
       .db()
-      .newQuery(
-        'DELETE FROM vendas_historico WHERE created >= {:ini} AND created <= {:fim} ' +
-          'AND id IN (SELECT id FROM vendas)',
-      )
+      .newQuery('DELETE FROM vendas_historico WHERE created >= {:ini} AND created <= {:fim}')
       .bind({ ini: CORTE_CARGA_INI, fim: CORTE_CARGA_FIM })
       .execute()
 
