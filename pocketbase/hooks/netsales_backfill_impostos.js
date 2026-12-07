@@ -262,14 +262,26 @@ routerAdd('POST', '/backend/v1/netsales/backfill_impostos', (e) => {
       return e.json(500, { success: false, etapa: 'segredos', erro: 'SAP sem credencial' })
     }
 
-    // notas do periodo ainda sem tributo, da propria base
+    // ── FILA DE NOTAS (reescrita em 07/12/2026) ──
+    //
+    // ANTES: WHERE (imp_10 IS NULL OR imp_10 = 0) ORDER BY chave_documento ASC
+    // Isso travava a fila: devolucao (chave em ORIN), nota de servico e nota
+    // com ICMS zero de verdade NUNCA deixam de casar com o filtro, e como o
+    // topo da fila concentrava 12+ dessas, cada chamada reprocessava as mesmas
+    // (medido: ok=12 repetido, restantes parado em 2.888).
+    //
+    // AGORA: (a) dia MAIS ANTIGO primeiro, para a fila nao empacar no topo de
+    // um mes grande; (b) exclui o que ja foi marcado `imposto_apurado`.
     const dv = arrayOf(new DynamicModel({ d: '' }))
     $app
       .db()
       .newQuery(
-        'SELECT DISTINCT chave_documento AS d FROM netsales ' +
+        'SELECT chave_documento AS d FROM netsales ' +
           'WHERE docdate >= {:de} AND docdate <= {:ate} ' +
-          'AND (imp_10 IS NULL OR imp_10 = 0) ORDER BY chave_documento ASC LIMIT {:lim}',
+          'AND (imp_10 IS NULL OR imp_10 = 0) ' +
+          'AND COALESCE(imposto_apurado, 0) = 0 ' +
+          'GROUP BY chave_documento ' +
+          'ORDER BY MIN(docdate) ASC, chave_documento ASC LIMIT {:lim}',
       )
       .bind({ de: de, ate: ate + ' 23:59:59', lim: limiteDocs })
       .all(dv)
@@ -430,6 +442,20 @@ routerAdd('POST', '/backend/v1/netsales/backfill_impostos', (e) => {
         } catch (_) {}
       }
       notasOk++
+
+      // 6) MARCA A NOTA COMO APURADA (07/12/2026)
+      //
+      // Sai da fila mesmo quando o SAP nao devolve tributo nenhum. E o que
+      // destrava devolucao (chave em ORIN, sem INV4), nota de servico e nota
+      // com ICMS zero de verdade. `imp_10` NAO muda: a cobertura do relatorio
+      // continua sendo medida por ele.
+      try {
+        $app
+          .db()
+          .newQuery('UPDATE netsales SET imposto_apurado = 1 WHERE chave_documento = {:ch}')
+          .bind({ ch: doc })
+          .execute()
+      } catch (_) {}
     }
 
     try {
@@ -438,15 +464,23 @@ routerAdd('POST', '/backend/v1/netsales/backfill_impostos', (e) => {
       sl('POST', '/Logout', null, 12)
     } catch (_) {}
 
-    const rest = arrayOf(new DynamicModel({ c: '' }))
+    // Cobertura real (imp_10) e fila pendente sao coisas diferentes desde
+    // 07/12/2026: uma nota pode estar APURADA e continuar sem imp_10 > 0.
+    const rest = arrayOf(new DynamicModel({ c: '', p: '' }))
     $app
       .db()
       .newQuery(
-        'SELECT COUNT(DISTINCT chave_documento) AS c FROM netsales ' +
-          'WHERE docdate >= {:de} AND docdate <= {:ate} AND (imp_10 IS NULL OR imp_10 = 0)',
+        'SELECT COUNT(DISTINCT chave_documento) AS c, ' +
+          'COALESCE(SUM(CASE WHEN COALESCE(imposto_apurado,0) = 0 THEN 1 ELSE 0 END),0) AS p ' +
+          'FROM (SELECT chave_documento, MAX(COALESCE(imposto_apurado,0)) AS imposto_apurado FROM netsales ' +
+          'WHERE docdate >= {:de} AND docdate <= {:ate} AND (imp_10 IS NULL OR imp_10 = 0) ' +
+          'GROUP BY chave_documento)',
       )
       .bind({ de: de, ate: ate + ' 23:59:59' })
       .all(rest)
+
+    const semTributo = rest.length ? parseInt(rest[0].c, 10) || 0 : 0
+    const filaPendente = rest.length ? parseInt(rest[0].p, 10) || 0 : 0
 
     return e.json(200, {
       success: true,
@@ -455,7 +489,12 @@ routerAdd('POST', '/backend/v1/netsales/backfill_impostos', (e) => {
       notas_ok: notasOk,
       itens_atualizados: itensAtualizados,
       erros: erros,
-      notas_restantes: rest.length ? parseInt(rest[0].c, 10) || 0 : 0,
+      // `notas_restantes` = o que a FILA ainda vai visitar (era o que o log
+      // chamava de restantes; agora nao repete nota ja apurada).
+      notas_restantes: filaPendente,
+      // `notas_sem_tributo` = cobertura: quantas seguem com imp_10 zero, ja
+      // apuradas ou nao. E o numero honesto para o relatorio.
+      notas_sem_tributo: semTributo,
       ms: Date.now() - t0,
     })
   } catch (err) {
