@@ -1487,14 +1487,14 @@ export default function DashboardCanais() {
                   showOriginSummary={true}
                   groupByMode={relatorioGroupByMode}
                   onGroupByModeChange={setRelatorioGroupByMode}
-                  defaultGroupByMode="none"
+                  defaultGroupByMode="comissao"
                   allowedGroupByModes={[
                     'none',
                     'jp_class',
                     'comissao',
+                    'cliente',
                     'nfe',
                     'pedido',
-                    'codigo_item',
                     'tipo_cliente',
                   ]}
                 />
