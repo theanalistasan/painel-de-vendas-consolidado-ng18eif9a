@@ -291,6 +291,15 @@ var __consolidarHandler = (e) => {
         status_cadastro TEXT,
         tipo_pn TEXT,
         tipo_cliente TEXT,
+        -- Imposto POR CODIGO (migration 1742900402). O consolidar_step ja grava
+        -- estas 16 colunas no staging (INSERT com imp_10..imp_42); sem elas
+        -- aqui o lote falha com "table vendas_staging has no column named
+        -- imp_10" e a consolidacao inteira para. Ficavam de fora porque esta
+        -- tabela e criada por SQL cru, fora das migrations do PocketBase.
+        imp_10 REAL, imp_13 REAL, imp_16 REAL, imp_19 REAL,
+        imp_21 REAL, imp_24 REAL, imp_25 REAL, imp_26 REAL,
+        imp_27 REAL, imp_28 REAL, imp_29 REAL, imp_30 REAL,
+        imp_39 REAL, imp_40 REAL, imp_41 REAL, imp_42 REAL,
         data_carga TEXT,
         created TEXT,
         updated TEXT

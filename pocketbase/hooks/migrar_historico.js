@@ -377,6 +377,12 @@ routerAdd('POST', '/backend/v1/vendas/migrar-historico/step', function (e) {
     'vendedor_revenda, grupo_item, vendedor_cliente, origem, ' +
     'tem_racnew, tem_netsales, ' +
     'status_cadastro, tipo_pn, tipo_cliente, ' +
+    // imp_* e serial_equipamento: colunas criadas depois deste arquivo
+    // (migrations 1742900020/1742900402). Sem elas o INSERT...SELECT deixava
+    // o serial do equipamento em branco ao migrar para o historico.
+    'imp_10, imp_13, imp_16, imp_19, imp_21, imp_24, imp_25, imp_26, ' +
+    'imp_27, imp_28, imp_29, imp_30, imp_39, imp_40, imp_41, imp_42, ' +
+    'serial_equipamento, ' +
     'data_carga, created, updated'
 
   try {
@@ -614,6 +620,260 @@ routerAdd('POST', '/backend/v1/vendas/migrar-historico/step', function (e) {
       error: 'Falha ao mover lote do histórico: ' + errorMsg,
       message: 'Falha ao mover lote do histórico: ' + errorMsg,
       stage: 'step',
+    })
+  }
+})
+
+// ---- POST /backend/v1/vendas/migrar-historico/reverter ----
+// Desfaz a migração: devolve para `vendas` os registros que o /step moveu
+// para `vendas_historico` em 07/12/2026 (acidente do botão "Migrar").
+//
+// COMO IDENTIFICA OS MOVIDOS: o INSERT do /step preserva id/created/updated
+// do original, então os movidos carregam exatamente o `created` da última
+// carga da base ativa (2026-12-05T15:09:08.547Z). O histórico anterior a
+// essa data (19.507 registros) NUNCA é tocado.
+//
+// SEGURANÇA: só copia id ausente em vendas (INSERT OR IGNORE, nunca
+// sobrescreve), confere contagem antes/depois, não apaga sem ter copiado,
+// e exige { confirmar: "REVERTER" } no corpo.
+routerAdd('POST', '/backend/v1/vendas/migrar-historico/reverter', function (e) {
+  const CORTE_CARGA = '2026-12-05 15:09:08.547Z'
+
+  const toInt = function (v) {
+    if (v === undefined || v === null || v === '') return 0
+    const n = parseInt(v, 10)
+    return isNaN(n) ? 0 : n
+  }
+  const countOf = function (sql) {
+    const rows = arrayOf(new DynamicModel({ c: '' }))
+    $app.db().newQuery(sql).all(rows)
+    return rows.length > 0 ? toInt(rows[0].c) : 0
+  }
+
+  let body = {}
+  try {
+    body = e.requestInfo().body || {}
+  } catch (_) {
+    body = {}
+  }
+  if (
+    String(body.confirmar || '')
+      .trim()
+      .toUpperCase() !== 'REVERTER'
+  ) {
+    return e.json(400, {
+      success: false,
+      error: 'Confirmação obrigatória: envie {"confirmar":"REVERTER"}.',
+    })
+  }
+
+  try {
+    const colunas = [
+      'id',
+      'tipo_documento',
+      'nf_entrega_futura',
+      'numero_sap',
+      'numero_nfe',
+      'data_lancamento',
+      'ultima_data_vencimento',
+      'docto_origem_destino',
+      'data_origem_destino',
+      'condicao_pagamento',
+      'codigo_cliente',
+      'nome_cliente',
+      'numero_linha',
+      'codigo_item',
+      'descricao_item',
+      'quantidade',
+      'qty_kg_lt',
+      'preco_item',
+      'desconto_linha',
+      'icms',
+      'pis',
+      'cofins',
+      'ipi',
+      'icms_partilha',
+      'total_linha',
+      'utilizacao',
+      'nome_vendedor',
+      'custo_item',
+      'nome_filial',
+      'conta',
+      'estado',
+      'cidade',
+      'grupo_cliente',
+      'mercado',
+      'usuario_emissor_pedido',
+      'itms_grp_nam',
+      'numero_documento_netsales',
+      'preco_unitario',
+      'total_nf_sem_frete',
+      'total_nf_novo',
+      'valor_liquido',
+      'custo_total',
+      'classificacao',
+      'vendedor_revenda',
+      'grupo_item',
+      'vendedor_cliente',
+      'origem',
+      'tem_racnew',
+      'tem_netsales',
+      'status_cadastro',
+      'tipo_pn',
+      'tipo_cliente',
+      'data_carga',
+      'created',
+      'updated',
+      'imp_10',
+      'imp_13',
+      'imp_16',
+      'imp_19',
+      'imp_21',
+      'imp_24',
+      'imp_25',
+      'imp_26',
+      'imp_27',
+      'imp_28',
+      'imp_29',
+      'imp_30',
+      'imp_39',
+      'imp_40',
+      'imp_41',
+      'imp_42',
+    ]
+
+    const existe = function (tabela, coluna) {
+      return (
+        countOf(
+          "SELECT COUNT(*) AS c FROM pragma_table_info('" +
+            tabela +
+            "') WHERE name = '" +
+            coluna +
+            "'",
+        ) > 0
+      )
+    }
+    const colsOk = []
+    const colsOmitidas = []
+    for (let i = 0; i < colunas.length; i++) {
+      const c = colunas[i]
+      if (existe('vendas', c) && existe('vendas_historico', c)) colsOk.push(c)
+      else colsOmitidas.push(c)
+    }
+    if (colsOk.length === 0) {
+      throw new Error('Nenhuma coluna em comum entre vendas e vendas_historico.')
+    }
+    const listaCols = colsOk.join(', ')
+
+    const vendasAntes = countOf('SELECT COUNT(*) AS c FROM vendas')
+    const historicoAntes = countOf('SELECT COUNT(*) AS c FROM vendas_historico')
+
+    const totalCandidatos = countOf(
+      'SELECT COUNT(*) AS c FROM vendas_historico ' +
+        "WHERE created = '" +
+        CORTE_CARGA +
+        "' " +
+        'AND NOT EXISTS (SELECT 1 FROM vendas v WHERE v.id = vendas_historico.id)',
+    )
+
+    if (totalCandidatos === 0) {
+      return e.json(200, {
+        success: true,
+        nada_a_reverter: true,
+        message: 'Nenhum registro da migração pendente de reversão.',
+        vendas: vendasAntes,
+        vendas_historico: historicoAntes,
+      })
+    }
+
+    $app
+      .db()
+      .newQuery(
+        'INSERT OR IGNORE INTO vendas (' +
+          listaCols +
+          ') SELECT ' +
+          listaCols +
+          ' FROM vendas_historico WHERE created = {:corte}',
+      )
+      .bind({ corte: CORTE_CARGA })
+      .execute()
+
+    const vendasDepois = countOf('SELECT COUNT(*) AS c FROM vendas')
+
+    $app
+      .db()
+      .newQuery(
+        'DELETE FROM vendas_historico WHERE created = {:corte} ' +
+          'AND id IN (SELECT id FROM vendas)',
+      )
+      .bind({ corte: CORTE_CARGA })
+      .execute()
+
+    const historicoDepois = countOf('SELECT COUNT(*) AS c FROM vendas_historico')
+    const restouNoHistorico = countOf(
+      "SELECT COUNT(*) AS c FROM vendas_historico WHERE created = '" + CORTE_CARGA + "'",
+    )
+
+    try {
+      $app
+        .db()
+        .newQuery(
+          'UPDATE vendas_migracao_historico_status SET status = {:st}, etapa = {:et}, ' +
+            'registros_pendentes = 0, mensagem = {:msg}, updated_at = {:now}, finished_at = {:now} ' +
+            'WHERE id = 1',
+        )
+        .bind({
+          st: 'idle',
+          et: 'revertido',
+          msg:
+            'Migração revertida em ' +
+            new Date().toISOString() +
+            ': ' +
+            (vendasDepois - vendasAntes) +
+            ' registros devolvidos a vendas.',
+          now: new Date().toISOString(),
+        })
+        .execute()
+    } catch (stErr) {
+      console.warn('[migrar_historico_reverter] status nao atualizado:', stErr)
+    }
+
+    console.log(
+      '[migrar_historico_reverter] vendas ' +
+        vendasAntes +
+        ' -> ' +
+        vendasDepois +
+        ' | historico ' +
+        historicoAntes +
+        ' -> ' +
+        historicoDepois +
+        ' | restou ' +
+        restouNoHistorico,
+    )
+
+    return e.json(200, {
+      success: true,
+      revertidos: vendasDepois - vendasAntes,
+      candidatos: totalCandidatos,
+      vendas_antes: vendasAntes,
+      vendas_depois: vendasDepois,
+      historico_antes: historicoAntes,
+      historico_depois: historicoDepois,
+      restou_no_historico: restouNoHistorico,
+      colunas_omitidas: colsOmitidas,
+      message:
+        'Reversão concluída: ' +
+        (vendasDepois - vendasAntes) +
+        ' registros devolvidos para vendas. Base ativa agora com ' +
+        vendasDepois +
+        ' registros.',
+    })
+  } catch (err) {
+    const msg = String(err && err.message ? err.message : err)
+    console.error('[migrar_historico_reverter] Falha:', msg)
+    return e.json(500, {
+      success: false,
+      error: 'Falha ao reverter a migração do histórico: ' + msg,
     })
   }
 })

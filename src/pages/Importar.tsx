@@ -1076,6 +1076,11 @@ export default function Importar() {
     total_historico: number
     duracao_s: number
   } | null>(null)
+  // Confirmação por digitação (07/12/2026): o Silvio apertou o botão Migrar por
+  // acidente e o clique disparou a movimentação. Agora o botão só ABRE um
+  // diálogo e nada executa até ele digitar MIGRAR.
+  const [migrarConfirmOpen, setMigrarConfirmOpen] = useState(false)
+  const [migrarConfirmText, setMigrarConfirmText] = useState('')
   // ===== Zeramento da Base (padrão do migrar_historico: lotes curtos + status persistido) =====
   const [zerarConfirmOpen, setZerarConfirmOpen] = useState(false)
   const [zerarConfirmText, setZerarConfirmText] = useState('')
@@ -2012,6 +2017,79 @@ export default function Importar() {
         </CardContent>
       </Card>
 
+      {/* Diálogo de confirmação da migração do histórico (digitar "MIGRAR"). */}
+      {/* Pedido do Silvio (07/12/2026): ele apertou o botão por acidente e a */}
+      {/* movimentação disparou. O clique agora só abre este diálogo. */}
+      <Dialog
+        open={migrarConfirmOpen}
+        onOpenChange={(open) => !open && !migrandoHistorico && setMigrarConfirmOpen(open)}
+      >
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-amber-700">
+              <AlertTriangle className="w-5 h-5" />
+              Migrar Histórico — mover registros da base ativa
+            </DialogTitle>
+            <DialogDescription asChild>
+              <div className="text-xs space-y-2 text-slate-600">
+                <p>
+                  Esta ação <strong>retira</strong> registros de{' '}
+                  <code className="text-[10px]">vendas</code> (base ativa) e os leva para{' '}
+                  <code className="text-[10px]">vendas_historico</code>. Os dashboards passam a
+                  mostrar menos vendas enquanto isso.
+                </p>
+                <div className="rounded border border-amber-200 bg-amber-50 p-2 text-[11px] space-y-0.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-600">Base ativa hoje</span>
+                    <span className="font-bold text-slate-800 tabular-nums">
+                      {formatNumber(counts.vendas)} registros
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-600">Pendentes de migrar</span>
+                    <span className="font-bold text-amber-800 tabular-nums">
+                      {formatNumber(migracaoHistoricoStatus?.registros_pendentes || 0)} registros
+                    </span>
+                  </div>
+                </div>
+                <p>
+                  Para confirmar, digite <code className="font-bold text-amber-700">MIGRAR</code> no
+                  campo abaixo:
+                </p>
+              </div>
+            </DialogDescription>
+          </DialogHeader>
+          <Input
+            value={migrarConfirmText}
+            onChange={(e) => setMigrarConfirmText(e.target.value)}
+            placeholder='Digite "MIGRAR" para confirmar'
+            disabled={migrandoHistorico}
+            className="font-mono"
+            autoFocus
+          />
+          <DialogFooter className="gap-2">
+            <Button
+              variant="outline"
+              onClick={() => setMigrarConfirmOpen(false)}
+              disabled={migrandoHistorico}
+            >
+              Cancelar
+            </Button>
+            <Button
+              onClick={() => {
+                setMigrarConfirmOpen(false)
+                setMigrarConfirmText('')
+                handleMigrarHistorico()
+              }}
+              disabled={migrandoHistorico || migrarConfirmText.trim().toUpperCase() !== 'MIGRAR'}
+              className="bg-amber-600 hover:bg-amber-700 text-white font-bold"
+            >
+              {migrandoHistorico ? 'Migrando...' : 'Migrar Histórico'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       {/* Diálogo de confirmação explícita do zeramento (digitar "ZERAR") */}
       <Dialog
         open={zerarConfirmOpen}
@@ -2087,14 +2165,14 @@ export default function Importar() {
         <CardHeader className="pb-3 border-b border-slate-100">
           <CardTitle className="text-base font-bold text-slate-900 flex items-center gap-2">
             <Database className="w-4 h-4 text-amber-600" />
-            Migração do Histórico (&lt; 2025)
+            Migração do Histórico (anterior a jan/2024)
           </CardTitle>
           <CardDescription className="text-xs text-slate-500">
             ETAPA 1 da segregação de dados: move os registros de{' '}
             <code className="text-[10px]">vendas</code> com data de lançamento anterior a{' '}
-            <strong>jan/2025</strong> para a base histórica separada{' '}
+            <strong>jan/2024</strong> para a base histórica separada{' '}
             <code className="text-[10px]">vendas_historico</code>. Nada é movido automaticamente — a
-            movimentação só acontece quando você clicar no botão.
+            movimentação só acontece depois de digitar <strong>MIGRAR</strong> na confirmação.
           </CardDescription>
         </CardHeader>
         <CardContent className="pt-4 space-y-4">
@@ -2120,7 +2198,10 @@ export default function Importar() {
             </div>
             <Button
               size="lg"
-              onClick={handleMigrarHistorico}
+              onClick={() => {
+                setMigrarConfirmText('')
+                setMigrarConfirmOpen(true)
+              }}
               disabled={migrandoHistorico || consolidating || rebuildingSummaries}
               className="bg-amber-600 hover:bg-amber-700 text-white font-bold px-6 py-6 rounded-xl shadow-lg shadow-amber-600/30 flex items-center justify-center gap-2 shrink-0"
             >
