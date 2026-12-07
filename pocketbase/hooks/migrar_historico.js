@@ -637,7 +637,12 @@ routerAdd('POST', '/backend/v1/vendas/migrar-historico/step', function (e) {
 // sobrescreve), confere contagem antes/depois, não apaga sem ter copiado,
 // e exige { confirmar: "REVERTER" } no corpo.
 routerAdd('POST', '/backend/v1/vendas/migrar-historico/reverter', function (e) {
-  const CORTE_CARGA = '2026-12-05 15:09:08.547Z'
+  // Corte por FAIXA de data, não por igualdade exata: o `created` gravado pelo
+  // INSERT...SELECT pode vir com outro formato/precisão do que a API mostra.
+  // Todos os registros movidos hoje têm created >= 2026-12-05; o histórico
+  // anterior é de 14–18/11, então a faixa não toca em nada legítimo.
+  const CORTE_CARGA_INI = '2026-12-05 00:00:00'
+  const CORTE_CARGA_FIM = '2026-12-31 23:59:59'
 
   const toInt = function (v) {
     if (v === undefined || v === null || v === '') return 0
@@ -770,8 +775,10 @@ routerAdd('POST', '/backend/v1/vendas/migrar-historico/reverter', function (e) {
 
     const totalCandidatos = countOf(
       'SELECT COUNT(*) AS c FROM vendas_historico ' +
-        "WHERE created = '" +
-        CORTE_CARGA +
+        "WHERE created >= '" +
+        CORTE_CARGA_INI +
+        "' AND created <= '" +
+        CORTE_CARGA_FIM +
         "' " +
         'AND NOT EXISTS (SELECT 1 FROM vendas v WHERE v.id = vendas_historico.id)',
     )
@@ -793,9 +800,9 @@ routerAdd('POST', '/backend/v1/vendas/migrar-historico/reverter', function (e) {
           listaCols +
           ') SELECT ' +
           listaCols +
-          ' FROM vendas_historico WHERE created = {:corte}',
+          ' FROM vendas_historico WHERE created >= {:ini} AND created <= {:fim}',
       )
-      .bind({ corte: CORTE_CARGA })
+      .bind({ ini: CORTE_CARGA_INI, fim: CORTE_CARGA_FIM })
       .execute()
 
     const vendasDepois = countOf('SELECT COUNT(*) AS c FROM vendas')
@@ -803,15 +810,19 @@ routerAdd('POST', '/backend/v1/vendas/migrar-historico/reverter', function (e) {
     $app
       .db()
       .newQuery(
-        'DELETE FROM vendas_historico WHERE created = {:corte} ' +
+        'DELETE FROM vendas_historico WHERE created >= {:ini} AND created <= {:fim} ' +
           'AND id IN (SELECT id FROM vendas)',
       )
-      .bind({ corte: CORTE_CARGA })
+      .bind({ ini: CORTE_CARGA_INI, fim: CORTE_CARGA_FIM })
       .execute()
 
     const historicoDepois = countOf('SELECT COUNT(*) AS c FROM vendas_historico')
     const restouNoHistorico = countOf(
-      "SELECT COUNT(*) AS c FROM vendas_historico WHERE created = '" + CORTE_CARGA + "'",
+      "SELECT COUNT(*) AS c FROM vendas_historico WHERE created >= '" +
+        CORTE_CARGA_INI +
+        "' AND created <= '" +
+        CORTE_CARGA_FIM +
+        "'",
     )
 
     try {
