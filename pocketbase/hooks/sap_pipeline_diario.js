@@ -610,7 +610,11 @@ routerAdd('POST', '/backend/v1/admin/pipeline/rodar', (e) => {
       vendedor: [],
       grupoItem: [],
       estado: [],
-      utilizacao: utilizacao,
+      // utilizacao: [] e a chave REAL que a tela envia: DEFAULT_FILTERS
+      // (src/lib/filter-persistence.ts) tem `utilizacao: []`. Aquecer com as 6
+      // "VENDA%" gravava uma entrada que nenhuma tela pedia — medido 05/12:
+      // com [] = 15,2 s a frio, com as 6 = 2,9 s (chaves diferentes).
+      utilizacao: [],
       tipoDocumento: tipoDoc,
       canal: [],
       canalClientes: [],
@@ -670,11 +674,13 @@ routerAdd('POST', '/backend/v1/admin/pipeline/rodar', (e) => {
       const mes = String(mesesAtuais[m])
       const fMes = fs([String(anoAtual)], [mes], ['NF'], utilVenda)
       alvos.push({ rotulo: 'mes-atual:all:' + mes, filtros: fMes, parts: null })
+      alvos.push({ rotulo: 'mes-atual:core:' + mes, filtros: fMes, parts: 'core' })
       alvos.push({ rotulo: 'mes-atual:charts:' + mes, filtros: fMes, parts: 'charts' })
     }
     // 2. Ano corrente inteiro (mes vazio) — recorte mais usado depois do mes.
     const fAno = fs([String(anoAtual)], [], ['NF'], utilVenda)
     alvos.push({ rotulo: 'ano-atual:all', filtros: fAno, parts: null })
+    alvos.push({ rotulo: 'ano-atual:core', filtros: fAno, parts: 'core' })
     alvos.push({ rotulo: 'ano-atual:charts', filtros: fAno, parts: 'charts' })
     // 3. Ano anterior, para o comparativo Mes x Mes Ano Anterior.
     const fAnoAnt = fs([String(anoAtual - 1)], [], ['NF'], utilVenda)
@@ -684,7 +690,10 @@ routerAdd('POST', '/backend/v1/admin/pipeline/rodar', (e) => {
     //    E' a carga mais cara (17 s medidos a frio), entao vale manter quente.
     const fTudo = fs([], [], ['NF'], utilVenda)
     alvos.push({ rotulo: 'sem-periodo:all', filtros: fTudo, parts: null })
+    alvos.push({ rotulo: 'sem-periodo:core', filtros: fTudo, parts: 'core' })
     alvos.push({ rotulo: 'sem-periodo:charts', filtros: fTudo, parts: 'charts' })
+    // Setup (Filtros Globais): pede ALL COM a lista vendedor>cliente (81,8 KB).
+    alvos.push({ rotulo: 'setup:all+vc', filtros: fTudo, parts: null, vc: true })
     // 5. Formato antigo (filtros vazios) — o cron/scripts e a Visao Geral em
     //    modo legado ainda podem pedir; era o unico alvo do aquecimento antigo.
     alvos.push({ rotulo: 'legado:sem-filtro', filtros: {}, parts: null })
@@ -698,6 +707,9 @@ routerAdd('POST', '/backend/v1/admin/pipeline/rodar', (e) => {
       const alvo = alvos[i]
       const corpo = { filters: alvo.filtros }
       if (alvo.parts) corpo.parts = alvo.parts
+      // includeVendedorCliente: o Setup (Filtros Globais) pede a lista de 81,8 KB;
+      // sem isso a montagem dele continua fria.
+      if (alvo.vc) corpo.includeVendedorCliente = true
       // 100s por chamada: o caminho HTTP interno corta em 120s. A carga "sem
       // periodo" mediu 17,4s a frio em 05/12 e as demais ficam entre 1 e 8s,
       // entao 100s da folga larga sem risco de estourar o corredor.
