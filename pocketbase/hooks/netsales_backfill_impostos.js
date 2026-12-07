@@ -29,7 +29,12 @@
 // SEM JOIN: o INNER JOIN com INV1/OINV trava o Service Layer (60 notas -> 504
 // em 120s; ate 3 notas -> 504). Duas consultas simples por nota levam ~3s.
 //
-// NAO toca em valor_liquido.
+// NAO toca em valor_liquido (para isso existe a acao 'liquido').
+//
+// ACOES:
+//   (sem acao)          -> backfill dos imp_* que faltam no periodo
+//   {"acao":"liquido"} -> refaz valor_liquido = sem_frete - impostos apurados
+//                         (em netsales E vendas). Nao toca em linha sem tributo.
 //
 // Body: {"de":"2026-12-01","ate":"2026-12-31","limite":25}
 routerAdd('POST', '/backend/v1/netsales/backfill_impostos', (e) => {
@@ -74,8 +79,135 @@ routerAdd('POST', '/backend/v1/netsales/backfill_impostos', (e) => {
   const de = String(body.de || anoAtual + '-12-01')
   const ate = String(body.ate || anoAtual + '-12-31')
   const limiteDocs = Math.min(Math.max(parseInt(body.limite, 10) || 25, 1), 40)
-  const t0 = Date.now()
   const LIMITE_MS = 92000
+
+  // ── ACAO 'liquido': refazer o valor_liquido a partir dos impostos ja apurados ──
+  //
+  // O fluxo de backfill abaixo SO preenche imp_10..imp_42. O `valor_liquido`
+  // continua o que veio da planilha/base antiga. Quando o tributo apurado e'
+  // MAIOR que o que a planilha considerou, o liquido fica ACIMA do correto
+  // (medido em dez/26: R$ 4.542,40 a maior).
+  //
+  // FORMULA (confirmada pelo Silvio em 04/12/2026):
+  //   valor_liquido = total_nf_sem_frete - impostos
+  //   impostos      = imp_10+13+16+19+21+24+25+26+27+28+29+30+39  (SEM 40/41/42)
+  // Os codigos 40 (CBS) e 41 (IBS) e 42 ficam FORA — e' a mesma regra da
+  // formula do liquido e do <vTotTrib> do XML.
+  //
+  // Linha SEM nenhum tributo apurado NAO e' tocada: o liquido da planilha e' o
+  // que existe de melhor ali, e gravar sem_frete seria inventar imposto zero.
+  if (String(body.acao || '') === 'liquido') {
+    const PARC = []
+    for (let i = 0; i < IMP.length; i++) {
+      const c = IMP[i]
+      if (c === '40' || c === '41' || c === '42') continue
+      PARC.push('COALESCE(imp_' + c + ',0)')
+    }
+    const somaImp = '(' + PARC.join(' + ') + ')'
+    const alvo =
+      'valor_liquido IS NOT NULL AND ABS(valor_liquido - (total_nf_sem_frete - ' +
+      somaImp +
+      ')) > 0.01'
+    const resumo = {}
+
+    try {
+      const antes = arrayOf(new DynamicModel({ c: '' }))
+      $app
+        .db()
+        .newQuery(
+          'SELECT COUNT(*) AS c FROM netsales WHERE docdate >= {:de} AND docdate <= {:ate} ' +
+            'AND ' +
+            somaImp +
+            ' > 0 AND ' +
+            alvo,
+        )
+        .bind({ de: de, ate: ate + ' 23:59:59' })
+        .all(antes)
+      resumo.netsales_a_mudar = antes.length ? parseInt(antes[0].c, 10) || 0 : 0
+
+      if (resumo.netsales_a_mudar > 0) {
+        $app
+          .db()
+          .newQuery(
+            'UPDATE netsales SET valor_liquido = ROUND(total_nf_sem_frete - ' +
+              somaImp +
+              ', 2) ' +
+              'WHERE docdate >= {:de} AND docdate <= {:ate} AND ' +
+              somaImp +
+              ' > 0 AND ' +
+              alvo,
+          )
+          .bind({ de: de, ate: ate + ' 23:59:59' })
+          .execute()
+      }
+
+      const antesV = arrayOf(new DynamicModel({ c: '' }))
+      $app
+        .db()
+        .newQuery(
+          'SELECT COUNT(*) AS c FROM vendas WHERE data_lancamento >= {:de} AND data_lancamento <= {:ate} ' +
+            'AND ' +
+            somaImp +
+            ' > 0 AND ' +
+            alvo,
+        )
+        .bind({ de: de, ate: ate + ' 23:59:59' })
+        .all(antesV)
+      resumo.vendas_a_mudar = antesV.length ? parseInt(antesV[0].c, 10) || 0 : 0
+
+      if (resumo.vendas_a_mudar > 0) {
+        $app
+          .db()
+          .newQuery(
+            'UPDATE vendas SET valor_liquido = ROUND(total_nf_sem_frete - ' +
+              somaImp +
+              ', 2) ' +
+              'WHERE data_lancamento >= {:de} AND data_lancamento <= {:ate} AND ' +
+              somaImp +
+              ' > 0 AND ' +
+              alvo,
+          )
+          .bind({ de: de, ate: ate + ' 23:59:59' })
+          .execute()
+      }
+
+      // Confere o total do periodo depois da correcao
+      const dep = arrayOf(new DynamicModel({ sf: '', liq: '', imp: '' }))
+      $app
+        .db()
+        .newQuery(
+          'SELECT COALESCE(SUM(total_nf_sem_frete),0) AS sf, COALESCE(SUM(valor_liquido),0) AS liq, ' +
+            'COALESCE(SUM(' +
+            somaImp +
+            '),0) AS imp FROM vendas ' +
+            'WHERE data_lancamento >= {:de} AND data_lancamento <= {:ate}',
+        )
+        .bind({ de: de, ate: ate + ' 23:59:59' })
+        .all(dep)
+      if (dep.length) {
+        resumo.sem_frete = Math.round((parseFloat(dep[0].sf) || 0) * 100) / 100
+        resumo.liquido = Math.round((parseFloat(dep[0].liq) || 0) * 100) / 100
+        resumo.impostos = Math.round((parseFloat(dep[0].imp) || 0) * 100) / 100
+      }
+    } catch (errLiq) {
+      return e.json(500, {
+        success: false,
+        acao: 'liquido',
+        erro: String(errLiq && errLiq.message ? errLiq.message : errLiq).slice(0, 300),
+        resumo: resumo,
+      })
+    }
+
+    $app.db().newQuery('DELETE FROM netsales_upsert_cursor').execute()
+    return e.json(200, {
+      success: true,
+      acao: 'liquido',
+      periodo: { de: de, ate: ate },
+      resumo: resumo,
+    })
+  }
+
+  const t0 = Date.now()
 
   const SAP_URL = String(
     $secrets.get('SAP_B1_URL') || 'https://roland.ananim.com.br/b1s/v1',
