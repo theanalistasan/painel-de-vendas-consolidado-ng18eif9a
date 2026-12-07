@@ -747,22 +747,25 @@ routerAdd('POST', '/backend/v1/vendas/migrar-historico/reverter', function (e) {
       'imp_42',
     ]
 
-    const existe = function (tabela, coluna) {
-      return (
-        countOf(
-          "SELECT COUNT(*) AS c FROM pragma_table_info('" +
-            tabela +
-            "') WHERE name = '" +
-            coluna +
-            "'",
-        ) > 0
-      )
+    // UMA leitura de pragma por tabela (antes eram 2 consultas POR COLUNA —
+    // 150 consultas por requisição, o que estourava o gateway com 504).
+    const colsDe = function (tabela) {
+      const rows = arrayOf(new DynamicModel({ name: '' }))
+      $app
+        .db()
+        .newQuery("SELECT name FROM pragma_table_info('" + tabela + "')")
+        .all(rows)
+      const set = {}
+      for (let i = 0; i < rows.length; i++) set[String(rows[i].name)] = true
+      return set
     }
+    const emVendas = colsDe('vendas')
+    const emHistorico = colsDe('vendas_historico')
     const colsOk = []
     const colsOmitidas = []
     for (let i = 0; i < colunas.length; i++) {
       const c = colunas[i]
-      if (existe('vendas', c) && existe('vendas_historico', c)) colsOk.push(c)
+      if (emVendas[c] && emHistorico[c]) colsOk.push(c)
       else colsOmitidas.push(c)
     }
     if (colsOk.length === 0) {
