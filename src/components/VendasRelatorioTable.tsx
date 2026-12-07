@@ -27,6 +27,7 @@ import { useToast } from '@/hooks/use-toast'
 import { VendasRelatorioRow } from '@/components/VendasRelatorioRow'
 import { ComissaoGroupHeader } from '@/components/ComissaoGroupHeader'
 import { JpClassGroupHeader } from '@/components/JpClassGroupHeader'
+import { RelatorioSubGroupHeader } from '@/components/RelatorioSubGroupHeader'
 import {
   PREFIXO_NAO_COMISSIONADO,
   normalizeNomeEmpresa,
@@ -279,6 +280,8 @@ export type RelatorioGroupByMode =
   | 'pedido'
   | 'codigo_item'
   | 'tipo_cliente'
+  | 'cliente'
+  | 'grupo'
 
 export {
   PREFIXO_NAO_COMISSIONADO,
@@ -342,8 +345,8 @@ export function VendasRelatorioTable({
   titleRightActions,
   groupByMode: propGroupByMode,
   onGroupByModeChange,
-  defaultGroupByMode = 'none',
-  allowedGroupByModes = ['none', 'jp_class', 'comissao'],
+  defaultGroupByMode = 'comissao',
+  allowedGroupByModes = ['none', 'jp_class', 'comissao', 'cliente'],
   hidePagination = false,
 }: VendasRelatorioTableProps) {
   const { toast } = useToast()
@@ -467,7 +470,9 @@ export function VendasRelatorioTable({
           saved === 'nfe' ||
           saved === 'pedido' ||
           saved === 'codigo_item' ||
-          saved === 'tipo_cliente') &&
+          saved === 'tipo_cliente' ||
+          saved === 'cliente' ||
+          saved === 'grupo') &&
         allowedGroupByModes.includes(saved as RelatorioGroupByMode)
       ) {
         return saved as RelatorioGroupByMode
@@ -771,6 +776,157 @@ export function VendasRelatorioTable({
     ]
   }, [items, groupByMode, buildNfeGroups])
 
+  // ── AGRUPAMENTO MULTINÍVEL ─────────────────────────────────────────────────
+  // Pedido do Silvio (07/12/2026):
+  //   - 'comissao' -> Comissão (nível 1) > Cliente (nível 2) > Grupo (nível 3)
+  //   - 'cliente'  -> Cliente (nível 1) > Grupo (nível 2)   [substitui Código do Item]
+  //
+  // Os totais de cada nível são CALCULADOS aqui, não só a hierarquia visual: o
+  // cabeçalho de Cliente e de Grupo mostra subtotal, NET e quantidade do grupo.
+  interface RelatorioNivel {
+    key: string
+    title: string
+    count: number
+    subtotal: number
+    subtotalLiquido: number
+    totalQuantidade: number
+    nfeGroups: Array<{
+      nfeKey: string
+      displayNfe: string
+      items: (VendaConsolidada & { itens_qtd?: number })[]
+      hasMultiple: boolean
+    }>
+    filhos: RelatorioNivel[]
+    nomes?: string
+  }
+
+  const montarNivel = (
+    key: string,
+    title: string,
+    gItems: (VendaConsolidada & { itens_qtd?: number })[],
+  ) => {
+    let subtotal = 0
+    let subtotalLiquido = 0
+    let totalQuantidade = 0
+    for (const it of gItems) {
+      subtotal += Number(it.total_nf_novo) || 0
+      subtotalLiquido += Number(it.valor_liquido) || 0
+      totalQuantidade += Number(it.quantidade) || 0
+    }
+    return {
+      key,
+      title,
+      count: gItems.length,
+      subtotal,
+      subtotalLiquido,
+      totalQuantidade,
+      nfeGroups: buildNfeGroups(gItems),
+      filhos: [] as RelatorioNivel[],
+    }
+  }
+
+  // Ordena por valor decrescente: quem pesa mais aparece primeiro.
+  const porValor = (a: RelatorioNivel, b: RelatorioNivel) => b.subtotal - a.subtotal
+
+  // Agrupa as linhas por uma chave, mantendo a ordem de maior valor
+  const agruparPor = (
+    gItems: (VendaConsolidada & { itens_qtd?: number })[],
+    chaveDe: (it: VendaConsolidada & { itens_qtd?: number }) => string,
+  ) => {
+    const mapa = new Map<string, (VendaConsolidada & { itens_qtd?: number })[]>()
+    for (const it of gItems) {
+      const k = chaveDe(it) || 'Sem informação'
+      if (!mapa.has(k)) mapa.set(k, [])
+      mapa.get(k)!.push(it)
+    }
+    const out: RelatorioNivel[] = []
+    mapa.forEach((lista, k) => {
+      out.push(montarNivel(k, k, lista))
+    })
+    out.sort(porValor)
+    return out
+  }
+
+  // Nível 3 (ou 2): Grupo do item
+  const comFilhosDeGrupo = (pai: RelatorioNivel) => {
+    pai.filhos = agruparPor(
+      pai.nfeGroups.flatMap((g) => g.items),
+      (it) => (it.grupo_item || '').trim(),
+    )
+    return pai
+  }
+
+  const comissaoTree = React.useMemo<RelatorioNivel[]>(() => {
+    if (groupByMode !== 'comissao') return []
+    return comissaoGroups.map((cg) => {
+      const nivel = montarNivel(cg.key, cg.title, cg.items) as RelatorioNivel & {
+        vendedoresCount?: number
+        descricao?: string
+      }
+      nivel.vendedoresCount = cg.vendedoresCount
+      nivel.descricao = cg.descricao
+      // Nível 2 = Cliente; cada cliente recebe o nível 3 = Grupo
+      nivel.filhos = agruparPor(cg.items, (it) => (it.nome_cliente || '').trim()).map((cli) =>
+        comFilhosDeGrupo(cli),
+      )
+      return nivel
+    })
+  }, [groupByMode, comissaoGroups, buildNfeGroups])
+
+  const clienteTree = React.useMemo<RelatorioNivel[]>(() => {
+    if (groupByMode !== 'cliente') return []
+    return agruparPor(items, (it) => (it.nome_cliente || '').trim()).map((cli) =>
+      comFilhosDeGrupo(cli),
+    )
+  }, [groupByMode, items, buildNfeGroups])
+
+  // Colapso dos níveis 2 e 3 (Clientes e Grupos). Chaves prefixadas para não
+  // colidir entre modos: 'c:' cliente, 'g:' grupo dentro de cliente/grupo.
+  const [collapsedSubGroups, setCollapsedSubGroups] = useState<Set<string>>(new Set())
+
+  const toggleSubGroup = React.useCallback((chave: string) => {
+    setCollapsedSubGroups((prev) => {
+      const next = new Set(prev)
+      if (next.has(chave)) next.delete(chave)
+      else next.add(chave)
+      return next
+    })
+  }, [])
+
+  const [collapsedClienteNivel1, setCollapsedClienteNivel1] = useState<Set<string>>(new Set())
+
+  // Ao trocar de modo, o nível 1 abre só no PRIMEIRO grupo e o resto colapsa.
+  // (pedido do Silvio: "abrir a visão em 3 níveis apenas do item 1")
+  // Regra: o grupo de nível 1 que abre mostra seus Clientes COLAPSADOS; o
+  // usuário abre o cliente e vê os Grupos COLAPSADOS. Assim "abrir em 3 níveis"
+  // acontece só no primeiro ramo e a tela não vira milhares de linhas.
+  useEffect(() => {
+    if (groupByMode === 'comissao') {
+      const todos = comissaoTree.map((g) => g.key)
+      setCollapsedComissaoGroups(new Set(todos.slice(1)))
+      const abertos: string[] = []
+      const primeiro = comissaoTree[0]
+      if (primeiro) {
+        for (const cli of primeiro.filhos) {
+          abertos.push('c:' + primeiro.key + ':' + cli.key)
+        }
+      }
+      setCollapsedSubGroups(new Set(abertos))
+    } else if (groupByMode === 'cliente') {
+      setCollapsedClienteNivel1(new Set(clienteTree.slice(1).map((c) => c.key)))
+      // nível 2 (Grupo): abre só no primeiro cliente
+      const abertos: string[] = []
+      const primeiroCli = clienteTree[0]
+      if (primeiroCli) {
+        for (const grp of primeiroCli.filhos) {
+          abertos.push('g:n1:' + primeiroCli.key + ':' + grp.key)
+        }
+      }
+      setCollapsedSubGroups(new Set(abertos))
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [groupByMode])
+
   const toggleCollapseNfe = React.useCallback(
     (nfeKey: string) => {
       if (isGroupedByNfe) {
@@ -916,19 +1072,25 @@ export function VendasRelatorioTable({
                 )}
               </button>
             )}
-            {/* Item 5 do plano: consolidar o relatório por Código de Item */}
-            {allowedGroupByModes.includes('codigo_item') && (
+            {/* Cliente no lugar do Código do Item (pedido do Silvio, 07/12/2026):
+                agrupa por Cliente no 1º nível e por Grupo no 2º. */}
+            {allowedGroupByModes.includes('cliente') && (
               <button
                 type="button"
-                onClick={() => setGroupByMode('codigo_item')}
-                className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors ${
-                  groupByMode === 'codigo_item'
+                onClick={() => setGroupByMode('cliente')}
+                className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors flex items-center gap-1 ${
+                  groupByMode === 'cliente'
                     ? 'bg-[#0B6E99] text-white shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
                 }`}
-                title="Consolidar em 1 linha por Código de Item (Valor Total Bruto e Valor Líquido NET)"
+                title="Agrupar por Cliente (1º nível) e por Grupo do item (2º nível)"
               >
-                Código do Item
+                Cliente
+                {groupByMode === 'cliente' && (
+                  <span className="text-[10px] bg-white/20 px-1 rounded-sm">
+                    {clienteTree.length}
+                  </span>
+                )}
               </button>
             )}
           </div>
@@ -1234,8 +1396,8 @@ export function VendasRelatorioTable({
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {groupByMode === 'comissao'
-                  ? /* MODO AGRUPADO: 1. COMISSIONADOS e 2. NÃO COMISSIONADOS */
-                    comissaoGroups.map((cGroup, gIndex) => {
+                  ? /* COMISSÃO (nível 1) > CLIENTE (nível 2) > GRUPO (nível 3) */
+                    comissaoTree.map((cGroup, gIndex) => {
                       const isCollapsed = collapsedComissaoGroups.has(cGroup.key)
                       const isComissionado = cGroup.key === 'comissionados'
 
@@ -1257,9 +1419,9 @@ export function VendasRelatorioTable({
                             onToggleCollapse={toggleCollapseComissaoGroup}
                           />
 
-                          {/* Linhas filhas (Apenas exibidas se o grupo NÃO estiver colapsado) */}
+                          {/* NÍVEIS 2 e 3: Cliente e, dentro dele, Grupo */}
                           {!isCollapsed &&
-                            (cGroup.items.length === 0 ? (
+                            (cGroup.count === 0 ? (
                               <tr>
                                 <td
                                   colSpan={columns.length + 1}
@@ -1269,17 +1431,65 @@ export function VendasRelatorioTable({
                                 </td>
                               </tr>
                             ) : (
-                              cGroup.nfeGroups.map((nfeGroup) => {
-                                const isNfeCollapsed = collapsedNfes.has(nfeGroup.nfeKey)
-                                const visibleItems = isNfeCollapsed
-                                  ? [nfeGroup.items[0]]
-                                  : nfeGroup.items
+                              cGroup.filhos.map((cli) => {
+                                const cliKey = 'c:' + cGroup.key + ':' + cli.key
+                                const cliCollapsed = collapsedSubGroups.has(cliKey)
 
                                 return (
-                                  <React.Fragment key={`${cGroup.key}_${nfeGroup.nfeKey}`}>
-                                    {visibleItems.map((item, itemIdx) =>
-                                      renderItemRow(item, itemIdx, nfeGroup),
-                                    )}
+                                  <React.Fragment key={cliKey}>
+                                    <RelatorioSubGroupHeader
+                                      nivel={2}
+                                      titulo={cli.title}
+                                      count={cli.count}
+                                      totalQuantidade={cli.totalQuantidade}
+                                      subtotal={cli.subtotal}
+                                      subtotalLiquido={cli.subtotalLiquido}
+                                      columnsCount={columns.length}
+                                      isCollapsed={cliCollapsed}
+                                      onToggleCollapse={() => toggleSubGroup(cliKey)}
+                                    />
+
+                                    {!cliCollapsed &&
+                                      cli.filhos.map((grp) => {
+                                        const grpKey = 'g:' + cliKey + ':' + grp.key
+                                        const grpCollapsed = collapsedSubGroups.has(grpKey)
+
+                                        return (
+                                          <React.Fragment key={grpKey}>
+                                            <RelatorioSubGroupHeader
+                                              nivel={3}
+                                              titulo={grp.title}
+                                              count={grp.count}
+                                              totalQuantidade={grp.totalQuantidade}
+                                              subtotal={grp.subtotal}
+                                              subtotalLiquido={grp.subtotalLiquido}
+                                              columnsCount={columns.length}
+                                              isCollapsed={grpCollapsed}
+                                              onToggleCollapse={() => toggleSubGroup(grpKey)}
+                                            />
+
+                                            {!grpCollapsed &&
+                                              grp.nfeGroups.map((nfeGroup) => {
+                                                const isNfeCollapsed = collapsedNfes.has(
+                                                  nfeGroup.nfeKey,
+                                                )
+                                                const visibleItems = isNfeCollapsed
+                                                  ? [nfeGroup.items[0]]
+                                                  : nfeGroup.items
+
+                                                return (
+                                                  <React.Fragment
+                                                    key={`${grpKey}_${nfeGroup.nfeKey}`}
+                                                  >
+                                                    {visibleItems.map((item, itemIdx) =>
+                                                      renderItemRow(item, itemIdx, nfeGroup),
+                                                    )}
+                                                  </React.Fragment>
+                                                )
+                                              })}
+                                          </React.Fragment>
+                                        )
+                                      })}
                                   </React.Fragment>
                                 )
                               })
@@ -1287,111 +1497,178 @@ export function VendasRelatorioTable({
                         </React.Fragment>
                       )
                     })
-                  : groupByMode === 'jp_class'
-                    ? /* MODO AGRUPADO POR JP-CLASS */
-                      jpClassGroups.map((jpGroup) => {
-                        const isCollapsed = collapsedJpGroups.has(jpGroup.key)
-                        const badgeStyle = getJpClassBadgeStyle(jpGroup.key)
+                  : groupByMode === 'cliente'
+                    ? /* CLIENTE (nível 1) > GRUPO (nível 2) — substitui Código do Item */
+                      clienteTree.map((cli) => {
+                        const cliKey = 'n1:' + cli.key
+                        const cliCollapsed = collapsedClienteNivel1.has(cli.key)
 
                         return (
-                          <React.Fragment key={jpGroup.key}>
-                            {/* Cabeçalho do Grupo JP-Class */}
-                            <JpClassGroupHeader
-                              groupKey={jpGroup.key}
-                              title={jpGroup.title}
-                              isCollapsed={isCollapsed}
-                              badgeClassName={badgeStyle.className}
-                              count={jpGroup.count}
-                              totalQuantidade={jpGroup.totalQuantidade}
-                              subtotal={jpGroup.subtotal}
-                              subtotalLiquido={jpGroup.subtotalLiquido}
+                          <React.Fragment key={cliKey}>
+                            <RelatorioSubGroupHeader
+                              nivel={2}
+                              titulo={cli.title}
+                              count={cli.count}
+                              totalQuantidade={cli.totalQuantidade}
+                              subtotal={cli.subtotal}
+                              subtotalLiquido={cli.subtotalLiquido}
                               columnsCount={columns.length}
-                              onToggleCollapse={toggleCollapseJpGroup}
+                              isCollapsed={cliCollapsed}
+                              onToggleCollapse={() =>
+                                setCollapsedClienteNivel1((prev) => {
+                                  const next = new Set(prev)
+                                  if (next.has(cli.key)) next.delete(cli.key)
+                                  else next.add(cli.key)
+                                  return next
+                                })
+                              }
                             />
 
-                            {/* Linhas detalhadas quando o grupo JP-Class estiver expandido */}
-                            {!isCollapsed &&
-                              jpGroup.nfeGroups.map((nfeGroup) => {
-                                const isNfeCollapsed = collapsedNfes.has(nfeGroup.nfeKey)
-                                const visibleItems = isNfeCollapsed
-                                  ? [nfeGroup.items[0]]
-                                  : nfeGroup.items
+                            {!cliCollapsed &&
+                              cli.filhos.map((grp) => {
+                                const grpKey = 'g:' + cliKey + ':' + grp.key
+                                const grpCollapsed = collapsedSubGroups.has(grpKey)
 
                                 return (
-                                  <React.Fragment key={`${jpGroup.key}_${nfeGroup.nfeKey}`}>
-                                    {visibleItems.map((item, itemIdx) =>
-                                      renderItemRow(item, itemIdx, nfeGroup),
-                                    )}
+                                  <React.Fragment key={grpKey}>
+                                    <RelatorioSubGroupHeader
+                                      nivel={3}
+                                      titulo={grp.title}
+                                      count={grp.count}
+                                      totalQuantidade={grp.totalQuantidade}
+                                      subtotal={grp.subtotal}
+                                      subtotalLiquido={grp.subtotalLiquido}
+                                      columnsCount={columns.length}
+                                      isCollapsed={grpCollapsed}
+                                      onToggleCollapse={() => toggleSubGroup(grpKey)}
+                                    />
+
+                                    {!grpCollapsed &&
+                                      grp.nfeGroups.map((nfeGroup) => {
+                                        const isNfeCollapsed = collapsedNfes.has(nfeGroup.nfeKey)
+                                        const visibleItems = isNfeCollapsed
+                                          ? [nfeGroup.items[0]]
+                                          : nfeGroup.items
+
+                                        return (
+                                          <React.Fragment key={`${grpKey}_${nfeGroup.nfeKey}`}>
+                                            {visibleItems.map((item, itemIdx) =>
+                                              renderItemRow(item, itemIdx, nfeGroup),
+                                            )}
+                                          </React.Fragment>
+                                        )
+                                      })}
                                   </React.Fragment>
                                 )
                               })}
                           </React.Fragment>
                         )
                       })
-                    : /* MODO SEM AGRUPAMENTO OU CONSOLIDADO NO BACKEND (1 linha por NF/Pedido/Tipo) */
-                      isBackendGrouped
-                      ? groupByMode === 'tipo_cliente'
-                        ? (() => {
-                            const totalClientes = items.reduce(
-                              (s, x) =>
-                                s +
-                                (Number(
-                                  (x as unknown as { clientes_distintos?: number })
-                                    .clientes_distintos,
-                                ) || 0),
-                              0,
-                            )
-                            return items.map((item, idx) => (
+                    : groupByMode === 'jp_class'
+                      ? /* MODO AGRUPADO POR JP-CLASS */
+                        jpClassGroups.map((jpGroup) => {
+                          const isCollapsed = collapsedJpGroups.has(jpGroup.key)
+                          const badgeStyle = getJpClassBadgeStyle(jpGroup.key)
+
+                          return (
+                            <React.Fragment key={jpGroup.key}>
+                              {/* Cabeçalho do Grupo JP-Class */}
+                              <JpClassGroupHeader
+                                groupKey={jpGroup.key}
+                                title={jpGroup.title}
+                                isCollapsed={isCollapsed}
+                                badgeClassName={badgeStyle.className}
+                                count={jpGroup.count}
+                                totalQuantidade={jpGroup.totalQuantidade}
+                                subtotal={jpGroup.subtotal}
+                                subtotalLiquido={jpGroup.subtotalLiquido}
+                                columnsCount={columns.length}
+                                onToggleCollapse={toggleCollapseJpGroup}
+                              />
+
+                              {/* Linhas detalhadas quando o grupo JP-Class estiver expandido */}
+                              {!isCollapsed &&
+                                jpGroup.nfeGroups.map((nfeGroup) => {
+                                  const isNfeCollapsed = collapsedNfes.has(nfeGroup.nfeKey)
+                                  const visibleItems = isNfeCollapsed
+                                    ? [nfeGroup.items[0]]
+                                    : nfeGroup.items
+
+                                  return (
+                                    <React.Fragment key={`${jpGroup.key}_${nfeGroup.nfeKey}`}>
+                                      {visibleItems.map((item, itemIdx) =>
+                                        renderItemRow(item, itemIdx, nfeGroup),
+                                      )}
+                                    </React.Fragment>
+                                  )
+                                })}
+                            </React.Fragment>
+                          )
+                        })
+                      : /* MODO SEM AGRUPAMENTO OU CONSOLIDADO NO BACKEND (1 linha por NF/Pedido/Tipo) */
+                        isBackendGrouped
+                        ? groupByMode === 'tipo_cliente'
+                          ? (() => {
+                              const totalClientes = items.reduce(
+                                (s, x) =>
+                                  s +
+                                  (Number(
+                                    (x as unknown as { clientes_distintos?: number })
+                                      .clientes_distintos,
+                                  ) || 0),
+                                0,
+                              )
+                              return items.map((item, idx) => (
+                                <VendasRelatorioRow
+                                  key={item.id ?? idx}
+                                  item={item}
+                                  itemIdx={idx}
+                                  nfeKey={item.tipo_cliente || item.id || String(idx)}
+                                  displayNfe={item.tipo_cliente || '-'}
+                                  groupItemsLength={1}
+                                  hasMultiple={false}
+                                  isCollapsed={false}
+                                  isGroupedByNfe={false}
+                                  isGroupedByPedido={false}
+                                  isGroupedByTipoCliente={true}
+                                  totalClientesDistintos={totalClientes}
+                                  columns={columns}
+                                  columnWidths={columnWidths}
+                                  expandedCols={expandedCols}
+                                  onToggleCollapseNfe={toggleCollapseNfe}
+                                />
+                              ))
+                            })()
+                          : items.map((item, idx) => (
                               <VendasRelatorioRow
                                 key={item.id ?? idx}
                                 item={item}
                                 itemIdx={idx}
-                                nfeKey={item.tipo_cliente || item.id || String(idx)}
-                                displayNfe={item.tipo_cliente || '-'}
+                                nfeKey={item.numero_nfe || item.id || String(idx)}
+                                displayNfe={item.numero_nfe || '-'}
                                 groupItemsLength={1}
                                 hasMultiple={false}
                                 isCollapsed={false}
-                                isGroupedByNfe={false}
-                                isGroupedByPedido={false}
-                                isGroupedByTipoCliente={true}
-                                totalClientesDistintos={totalClientes}
+                                isGroupedByNfe={groupByMode === 'nfe'}
+                                isGroupedByPedido={groupByMode === 'pedido'}
                                 columns={columns}
                                 columnWidths={columnWidths}
                                 expandedCols={expandedCols}
                                 onToggleCollapseNfe={toggleCollapseNfe}
                               />
                             ))
-                          })()
-                        : items.map((item, idx) => (
-                            <VendasRelatorioRow
-                              key={item.id ?? idx}
-                              item={item}
-                              itemIdx={idx}
-                              nfeKey={item.numero_nfe || item.id || String(idx)}
-                              displayNfe={item.numero_nfe || '-'}
-                              groupItemsLength={1}
-                              hasMultiple={false}
-                              isCollapsed={false}
-                              isGroupedByNfe={groupByMode === 'nfe'}
-                              isGroupedByPedido={groupByMode === 'pedido'}
-                              columns={columns}
-                              columnWidths={columnWidths}
-                              expandedCols={expandedCols}
-                              onToggleCollapseNfe={toggleCollapseNfe}
-                            />
-                          ))
-                      : groupedRows.map((group) => {
-                          const isCollapsed = collapsedNfes.has(group.nfeKey)
-                          const visibleItems = isCollapsed ? [group.items[0]] : group.items
+                        : groupedRows.map((group) => {
+                            const isCollapsed = collapsedNfes.has(group.nfeKey)
+                            const visibleItems = isCollapsed ? [group.items[0]] : group.items
 
-                          return (
-                            <React.Fragment key={group.nfeKey}>
-                              {visibleItems.map((item, itemIdx) =>
-                                renderItemRow(item, itemIdx, group),
-                              )}
-                            </React.Fragment>
-                          )
-                        })}
+                            return (
+                              <React.Fragment key={group.nfeKey}>
+                                {visibleItems.map((item, itemIdx) =>
+                                  renderItemRow(item, itemIdx, group),
+                                )}
+                              </React.Fragment>
+                            )
+                          })}
               </tbody>
             </table>
           </div>
