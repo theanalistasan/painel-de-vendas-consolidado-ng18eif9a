@@ -93,11 +93,19 @@ routerAdd('POST', '/backend/v1/netsales/backfill_impostos', (e) => {
     return { status: Number(res.statusCode) || 0, raw: String(res.raw || '') }
   }
   // cria a consulta rotacionando 6 codigos (orfao -2035 nao bloqueia)
+  //
+  // 07/12/2026: o laco abaixo TENTAVA APAGAR 6 consultas antes de criar cada
+  // uma. Uma consulta orfa no SAP faz o DELETE pendurar ate o timeout (16s),
+  // 6 tentativas = 96s antes de qualquer leitura — e a rota inteira morria no
+  // 504 de 120s do gateway (medido: 504 ate com limite:3). Agora o DELETE e'
+  // uma tentativa so, com timeout curto, e o nome e' UNICO por chamada, entao
+  // consulta orfa de rodada anterior nao colide nem precisa ser apagada antes.
   const criarConsulta = (prefixo, sql) => {
-    for (let ci = 1; ci <= 6; ci++) {
-      const cand = prefixo + ci
+    const sufixo = String(Date.now()).slice(-6)
+    for (let ci = 1; ci <= 2; ci++) {
+      const cand = prefixo + sufixo + ci
       try {
-        slDel("/SQLQueries('" + cand + "')", 16)
+        slDel("/SQLQueries('" + cand + "')", 8)
       } catch (_) {}
       const cr = sl('POST', '/SQLQueries', { SqlCode: cand, SqlName: cand, SqlText: sql }, 35)
       if (cr.status === 201 || cr.status === 200 || cr.status === 204) return cand
