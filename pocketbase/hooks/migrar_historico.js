@@ -783,6 +783,31 @@ routerAdd('POST', '/backend/v1/vendas/migrar-historico/reverter', function (e) {
         'AND NOT EXISTS (SELECT 1 FROM vendas v WHERE v.id = vendas_historico.id)',
     )
 
+    // DIAGNÓSTICO (temporário): mostra o que o SQL interno enxerga, para não
+    // repetir tentativa às cegas.
+    if (String(body.diagnostico || '') === '1') {
+      const diag = arrayOf(new DynamicModel({ a: '', b: '', c: '', d: '', e: '' }))
+      $app
+        .db()
+        .newQuery(
+          'SELECT (SELECT COUNT(*) FROM vendas_historico) AS a, ' +
+            "(SELECT COUNT(*) FROM vendas_historico WHERE created >= '2026-12-05 00:00:00') AS b, " +
+            '(SELECT MIN(created) FROM vendas_historico) AS c, ' +
+            '(SELECT MAX(created) FROM vendas_historico) AS d, ' +
+            '(SELECT typeof(created) FROM vendas_historico LIMIT 1) AS e',
+        )
+        .all(diag)
+      return e.json(200, {
+        success: true,
+        diagnostico: true,
+        total_historico: diag.length > 0 ? String(diag[0].a) : '',
+        com_created_2026_12_05: diag.length > 0 ? String(diag[0].b) : '',
+        created_min: diag.length > 0 ? String(diag[0].c) : '',
+        created_max: diag.length > 0 ? String(diag[0].d) : '',
+        created_typeof: diag.length > 0 ? String(diag[0].e) : '',
+      })
+    }
+
     if (totalCandidatos === 0) {
       return e.json(200, {
         success: true,
@@ -790,6 +815,7 @@ routerAdd('POST', '/backend/v1/vendas/migrar-historico/reverter', function (e) {
         message: 'Nenhum registro da migração pendente de reversão.',
         vendas: vendasAntes,
         vendas_historico: historicoAntes,
+        debug_candidatos: totalCandidatos,
       })
     }
 
