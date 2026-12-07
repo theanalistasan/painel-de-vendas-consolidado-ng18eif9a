@@ -17,6 +17,23 @@ routerAdd('POST', '/backend/v1/vendas/reconstruir-resumos', (e) => {
   }
   requireRoleRoute(e, 'admin')
 
+  // ── INVALIDA O CACHE DO DASHBOARD ──────────────────────────────────
+  //
+  // O `dashboard/stats` guarda a resposta por 30 MIN e serve o card direto do
+  // cache. Esta rota reescreve `resumo_vendas_mensal`, que e' a fonte dos KPIs
+  // de faturamento/NET — sem limpar o cache, a tela continua mostrando o numero
+  // de ANTES da reconstrucao por meia hora (aconteceu em 07/12/2026: o liquido
+  // de dez/26 foi corrigido em `vendas` e no resumo, e o card seguia em
+  // R$ 516.153,42 contra R$ 511.611,02 no banco).
+  //
+  // Limpa no INICIO: se a reconstrucao falhar no meio, e' melhor recalcular do
+  // que servir numero velho.
+  try {
+    if (typeof globalThis !== 'undefined' && globalThis.__skipDashboardCache) {
+      globalThis.__skipDashboardCache.clear()
+    }
+  } catch (_) {}
+
   let body = {}
   try {
     body = e.requestInfo().body || {}
