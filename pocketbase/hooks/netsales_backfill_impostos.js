@@ -16,7 +16,19 @@
 // SEM JOIN: o INNER JOIN com INV1/OINV trava o Service Layer (60 notas -> 504
 // em 120s; ate 3 notas -> 504). Duas consultas simples por nota levam ~3s.
 //
-// Contorna o -2035 (consulta orfa) rotacionando 6 codigos por consulta.
+// ═══ CAUSA RAIZ DO IMPOSTO FALTANDO (medida em 07/12/2026) ═══
+// O Service Layer CORTA TODA RESPOSTA DE SQL EM 20 LINHAS, sem erro e sem
+// aviso. Uma nota com 6 itens tem 72 linhas na INV4 (6 itens x ~12 StaType) e
+// vinham so as 20 primeiras — sempre na ordem fisica, que comeca pelos tipos
+// de valor ZERO (29, 30, 39, 42). Resultado: o ICMS (10) quase nunca chegava e
+// a cobertura ficava artificialmente baixa (dez/26: 88 de 182 linhas).
+// Prova na NF 96660: sem paginar, R$ 147,08 de tributo; paginando com $skip,
+// R$ 1.243,78 — exatamente o SUM por StaType direto no INV4.
+// Por isso TODA leitura abaixo pagina com $skip de 20 em 20 ate esgotar.
+//
+// SEM JOIN: o INNER JOIN com INV1/OINV trava o Service Layer (60 notas -> 504
+// em 120s; ate 3 notas -> 504). Duas consultas simples por nota levam ~3s.
+//
 // NAO toca em valor_liquido.
 //
 // Body: {"de":"2026-12-01","ate":"2026-12-31","limite":25}
@@ -186,50 +198,56 @@ routerAdd('POST', '/backend/v1/netsales/backfill_impostos', (e) => {
     let notasOk = 0
     const erros = []
 
+    // Le TODAS as linhas de uma SQLQuery, paginando de 20 em 20.
+    // O Service Layer corta em 20 por resposta (ver o bloco la em cima).
+    const lerTudo = (code, doc) => {
+      const out = []
+      let skip = 0
+      for (let p = 0; p < 40; p++) {
+        const r = sl(
+          'POST',
+          "/SQLQueries('" + code + "')/List?$skip=" + skip,
+          { ParamList: "pd='" + doc + "'" },
+          22,
+        )
+        if (r.status !== 200) return { ok: false, status: r.status, rows: out }
+        let v = []
+        try {
+          v = JSON.parse(r.raw || '{}').value || []
+        } catch (_) {
+          v = []
+        }
+        for (let k = 0; k < v.length; k++) out.push(v[k])
+        if (v.length < 20) break
+        skip += 20
+      }
+      return { ok: true, status: 200, rows: out }
+    }
+
     for (let i = 0; i < docs.length; i++) {
       if (Date.now() - t0 > LIMITE_MS) break
       const doc = String(docs[i])
 
-      // 1) LineNum -> ItemCode
-      const ri = sl(
-        'POST',
-        "/SQLQueries('" + qItem + "')/List",
-        { ParamList: "pd='" + doc + "'" },
-        22,
-      )
-      if (ri.status !== 200) {
+      // 1) LineNum -> ItemCode  (paginado)
+      const ri = lerTudo(qItem, doc)
+      if (!ri.ok) {
         if (erros.length < 3) erros.push('item ' + doc + ': ' + ri.status)
         continue
       }
-      let itens = []
-      try {
-        itens = JSON.parse(ri.raw || '{}').value || []
-      } catch (_) {
-        itens = []
-      }
+      const itens = ri.rows
       const itemDaLinha = {}
       for (let k = 0; k < itens.length; k++) {
         const ln = parseInt(itens[k].linha, 10)
         if (!isNaN(ln)) itemDaLinha[ln] = String(itens[k].item || '')
       }
 
-      // 2) LineNum -> StaType -> valor
-      const rt = sl(
-        'POST',
-        "/SQLQueries('" + qTrib + "')/List",
-        { ParamList: "pd='" + doc + "'" },
-        22,
-      )
-      if (rt.status !== 200) {
+      // 2) LineNum -> StaType -> valor  (paginado)
+      const rt = lerTudo(qTrib, doc)
+      if (!rt.ok) {
         if (erros.length < 3) erros.push('trib ' + doc + ': ' + rt.status)
         continue
       }
-      let tribs = []
-      try {
-        tribs = JSON.parse(rt.raw || '{}').value || []
-      } catch (_) {
-        tribs = []
-      }
+      const tribs = rt.rows
 
       // 3) junta por ItemCode (soma as linhas do mesmo item na nota)
       const porItem = {}
