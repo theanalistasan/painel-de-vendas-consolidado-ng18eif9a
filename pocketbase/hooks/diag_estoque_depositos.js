@@ -135,15 +135,24 @@ routerAdd('POST', '/backend/v1/diag/estoque-depositos', (e) => {
     "WHERE T1.\"validFor\" = 'Y' AND T0.\"WhsCode\" IN ('01','3000.01') " +
     'ORDER BY T1."ItemCode", T0."WhsCode"'
 
-  // Variacao C: o OR com COALESCE (a clausula de movimento)
+  // Variacao C: o OR + a clausula de movimento, com IFNULL (o SAP B1 aceita)
   const SQL_C =
+    'SELECT TOP 20 T1."ItemCode" AS "codigo_item", T0."WhsCode" AS "deposito", ' +
+    'T0."OnHand" AS "quantidade_estoque" FROM "OITM" T1 ' +
+    'LEFT JOIN "OITW" T0 ON T1."ItemCode" = T0."ItemCode" ' +
+    "WHERE T1.\"validFor\" = 'Y' AND ( T0.\"WhsCode\" IN ('01','20') " +
+    'OR ( T0."WhsCode" IN (\'30\',\'11\') AND ( IFNULL(T0."OnHand",0) <> 0 ) ) ) ' +
+    'ORDER BY T1."ItemCode", T0."WhsCode"'
+
+  // Variacao E: a MESMA clausula com COALESCE, para comparar lado a lado.
+  // O diagnostico do caso C mostrou o SAP recusando COALESCE na posicao 277.
+  const SQL_E =
     'SELECT TOP 20 T1."ItemCode" AS "codigo_item", T0."WhsCode" AS "deposito", ' +
     'T0."OnHand" AS "quantidade_estoque" FROM "OITM" T1 ' +
     'LEFT JOIN "OITW" T0 ON T1."ItemCode" = T0."ItemCode" ' +
     "WHERE T1.\"validFor\" = 'Y' AND ( T0.\"WhsCode\" IN ('01','20') " +
     'OR ( T0."WhsCode" IN (\'30\',\'11\') AND ( COALESCE(T0."OnHand",0) <> 0 ) ) ) ' +
     'ORDER BY T1."ItemCode", T0."WhsCode"'
-
   // Variacao D: a coluna SWW que a consulta de hoje traz e esta nao trouxe
   const SQL_D =
     'SELECT TOP 20 T1."ItemCode" AS "codigo_item", T1."SWW" AS "item_code", ' +
@@ -161,8 +170,9 @@ routerAdd('POST', '/backend/v1/diag/estoque-depositos', (e) => {
     { nome: 'hoje (2 depositos)', sql: SQL_HOJE },
     { nome: 'A: varios depositos inteiros', sql: SQL_A },
     { nome: 'B: codigo com ponto (3000.01)', sql: SQL_B },
-    { nome: 'C: OR + COALESCE (movimento)', sql: SQL_C },
+    { nome: 'C: OR + IFNULL (movimento)', sql: SQL_C },
     { nome: 'D: coluna SWW', sql: SQL_D },
+    { nome: 'E: OR + COALESCE (movimento)', sql: SQL_E },
   ]
   const de = CASO >= 0 ? CASO : 0
   const ate = CASO >= 0 ? CASO : casos.length - 1
