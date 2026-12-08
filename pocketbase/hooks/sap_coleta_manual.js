@@ -666,6 +666,14 @@ routerAdd('POST', '/backend/v1/admin/pedidos-abertos/coletar-sap', (e) => {
         rec.set('qtd_aberto', r.qtd_aberto)
         rec.set('em_estoque', r.em_estoque)
         rec.set('em_transito', r.em_transito)
+        // Outros depósitos vendáveis (08/12/2026): sem estas 4 linhas os campos
+        // saíam nulos na base, mesmo calculados — o `set` é explícito, campo não
+        // listado aqui simplesmente não é gravado. Foi o que aconteceu na 1ª
+        // rodada depois da migration: tudo calculado, tudo NULL no banco.
+        rec.set('em_estoque_outros', r.em_estoque_outros)
+        rec.set('em_transito_outros', r.em_transito_outros)
+        rec.set('deposito_outros', r.deposito_outros)
+        rec.set('deposito_outros_qtd', r.deposito_outros_qtd)
         rec.set('deposito', r.deposito)
         rec.set('preco_unitario', r.preco_unitario)
         rec.set('desconto_percentual', r.desconto_percentual)
