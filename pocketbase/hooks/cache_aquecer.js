@@ -17,10 +17,12 @@
 //      de propósito, para não servir número velho)
 //
 // GATILHOS
-//   a) cron `cache_aquecer_painel` — a cada 10 min, das 11h às 21h UTC
-//      (08:00–18:00 BRT, dentro da janela do Silvio). Cobre publicação feita
-//      por qualquer pessoa (eu, o time do Skip, rollback). Custa quase nada
-//      quando o cache já está quente: a SONDA abaixo responde em ~50 ms.
+//   a) cron `cache_aquecer_painel` — a cada 10 min, 24h por dia, 7 dias por
+//      semana (pedido do Silvio, 07/12/2026: "o painel é usado por gestores a
+//      qualquer hora do dia"). Cobre publicação feita por qualquer pessoa (eu,
+//      o time do Skip, rollback) e o cache expirado fora do expediente. Custa
+//      quase nada quando o cache já está quente: a SONDA abaixo responde em
+//      ~50 ms.
 //   b) `consolidar_step.js` — dispara ao CONCLUIR a consolidação, ponto em que
 //      o dado do NetSales fica visível. Fire-and-forget.
 //   c) `import_netsales_v4.js` — dispara ao concluir a importação de planilha.
@@ -333,10 +335,19 @@ routerAdd('POST', '/backend/v1/cache/aquecer', (e) => {
 // detecta é este job: chama a rota, que SONDA primeiro. Se o cache está
 // quente, custa uma chamada de ~50 ms; se o processo acabou de subir, aquece.
 //
-// JANELA: 11h–21h UTC = 08:00–18:00 BRT, seg–sáb. Fora disso o painel não está
-// em uso e acordar a instância só gastaria recurso — regra do Silvio de nada
-// rodando entre 20h e 08h BRT.
-cronAdd('cache_aquecer_painel', '*/10 11-21 * * 1-6', () => {
+// JANELA: 24h, 7 dias (pedido do Silvio, 07/12/2026).
+//
+// ANTES era 11h–21h UTC = 08:00–18:00 BRT, seg–sáb, com a ideia de que fora do
+// expediente o painel não era usado. Errado: os gestores abrem o painel a
+// qualquer hora, e fora da janela o cache ficava 30 min sem renovar e caía
+// para frio — e frio aqui custa 17,3 s contra um teto de 25 s no backend.
+//
+// O custo por tick é assimétrico e barato: com o cache quente a SONDA responde
+// em ~50 ms e a rota encerra sem aquecer nada. Só paga os ~57 s quando o
+// processo reiniciou (deploy) ou o cache expirou. 144 ticks/dia, quase todos de
+// 50 ms, é mais barato do que uma única tela travada.
+//
+cronAdd('cache_aquecer_painel', '*/10 * * * *', () => {
   const INICIO = new Date().toISOString()
   let statusCode = 0
   let jaQuente = false
