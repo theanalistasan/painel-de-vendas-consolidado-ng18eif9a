@@ -95,12 +95,17 @@ routerAdd('POST', '/backend/v1/admin/estoque/coletar-sap', (e) => {
     //
     // CÓDIGOS: '01' e '20' são como estão no SAP; os SC têm ponto (3000.01) e
     // por isso precisam de comparação TEXTUAL — é o WhsCode real do OITW.
+    //
+    // IFNULL E NÃO COALESCE: o Service Layer do SAP B1 recusa COALESCE com
+    // 'Invalid SQL syntax' (provado em 08/12 pela rota /diag/estoque-depositos:
+    // IFNULL ACEITA e executa; COALESCE RECUSA 400 na MESMA cláusula). O
+    // COALESCE que aparece nos outros hooks é SQLite do PocketBase, outro banco.
     " AND ( T0.\"WhsCode\" IN ('01','20')" +
     " OR ( T0.\"WhsCode\" IN ('02','03','11','12','30','80','90','100','110'," +
     "'3000.01','3000.02','3000.03','3000.11','3000.12','3000.30','3000.80'," +
     "'3000.90','3000.100','3000.110')" +
-    ' AND ( COALESCE(T0.\"OnHand\",0) <> 0 OR COALESCE(T0.\"OnOrder\",0) <> 0' +
-    ' OR COALESCE(T0.\"IsCommited\",0) <> 0 ) ) )' +
+    ' AND ( IFNULL(T0.\"OnHand\",0) <> 0 OR IFNULL(T0.\"OnOrder\",0) <> 0' +
+    ' OR IFNULL(T0.\"IsCommited\",0) <> 0 ) ) )' +
     ' AND T1."MatGrp" IN (1,2,4,5,30)' +
     ' AND (T1."ItemCode" > :pc OR (T1."ItemCode" = :pc AND T0."WhsCode" > :pw))' +
     ' ORDER BY T1."ItemCode", T0."WhsCode"'
