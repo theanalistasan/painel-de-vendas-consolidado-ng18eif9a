@@ -453,10 +453,25 @@ var __dashboardStatsHandler = (e) => {
     // O flag da lista também entra na chave: uma entrada sem `vendedorCliente`
     // não pode ser servida a uma requisição que a pede (o Setup veria o
     // dropdown vazio). `includeVendedorCliente` está declarado acima.
+    //
+    // 08/12/2026 — DUAS CORREÇÕES NA CHAVE (achadas ao otimizar a Visão Canais):
+    //
+    // 1) `skipHistoricos` NÃO entrava na chave. A Visão Geral passou a mandar
+    //    skipHistoricos=true (0.0.741) e a Visão Canais não; como as duas usam
+    //    os MESMOS filters, as duas caíam na MESMA entrada de cache. Efeito:
+    //    quem abrisse a Canais depois da Geral recebia os 3 gráficos históricos
+    //    VAZIOS (foram pulados no cálculo).
+    //    Agora o flag entra na chave: payloads diferentes, entradas diferentes.
+    //
+    // 2) Sufixo -v5: a mudança acima muda o formato da chave, então o cache
+    //    antigo (v4) precisa ser descartado de uma vez. Sem isso, entradas
+    //    velhas de 'core' — gravadas ANTES do skipHistoricos existir — seriam
+    //    lidas pela tela.
     const cacheKey =
-      'v4:' +
+      'v5:' +
       (parts === 'all' ? '' : parts + ':') +
       (includeVendedorCliente ? 'vc:' : '') +
+      (skipHist ? 'sh:' : '') +
       stableCacheKey(f || {})
     const now = Date.now()
     let cachedEntry = null

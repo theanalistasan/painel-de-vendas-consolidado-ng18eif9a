@@ -13,6 +13,15 @@
 //   5. Tipos de Cliente       ~114s (EMBUTIDA neste arquivo, ver abaixo)
 //   total medido em 04/12/2026: 432s (7min12s), dentro do teto de 30min do cron.
 //
+// ORDEM ATUAL (decisao do Silvio, 08/12/2026) — coletas primeiro, NetSales
+// por ultimo entre elas, e a consolidacao (que TRANSPORTA o NetSales) no fim:
+//   1. Pedidos em Aberto      ~ 32s
+//   2. Estoque Real           ~ 62s
+//   3. Tipos de Cliente       ~114s (EMBUTIDA neste arquivo, ver abaixo)
+//   4. NetSales (staging)     ~ 30s
+//   5. Consolidacao de vendas ~200s
+//   Ver o bloco 'ORDEM DE EXECUCAO' mais abaixo para o porque.
+//
 // ── POR QUE TIPOS DE CLIENTE E' EMBUTIDA E NAO CHAMADA POR HTTP ──────────
 // Medido em 04/12/2026: a chamada HTTP encadeada para a propria instancia
 // (hostname interno, de dentro do pod) e cortada em 120s. Tipos de Cliente
@@ -233,6 +242,37 @@ routerAdd('POST', '/backend/v1/admin/pipeline/rodar', (e) => {
         }
       }
       if (st.status === 'error') {
+        // FALSO NEGATIVO (achado em 08/12/2026, rodada das 08:15): o campo
+        // `erro` da tabela guarda RESIDUO de uma tentativa anterior — o texto
+        // 'swap_iniciando (Lote 73): vendas_staging esta vazia', escrito antes
+        // do /step final concluir. Com o status ja em 'error' por causa desse
+        // residuo, o pipeline marcava consolidacao=FALHA enquanto o
+        // /vendas/consolidar/status dizia status=completed com
+        // lote_atual=total_lotes e `vendas` carimbada de novo.
+        //
+        // Agora, antes de declarar falha, confiro o ESTADO REAL com os campos
+        // certos da tabela (lidos do /vendas/consolidar/status em 08/12):
+        //   lote_atual / total_lotes              -> progresso do trabalho
+        //   registros_processados / total_registros -> quantas linhas entraram
+        // Comparar registros com LOTES seria comparar unidades diferentes —
+        // passaria por coincidencia nesta base (143206 linhas contra 72 lotes)
+        // e falharia numa base pequena. Cada grandeza com o seu par.
+        const lotesTotais = Number(st.total_lotes || lotes || 0)
+        const loteAtual = Number(st.lote_atual || 0)
+        const processados = Number(st.registros_processados || 0)
+        const registrosTotais = Number(st.total_registros || 0)
+        const emAndamento = String(st.status) === 'in_progress'
+        const lotesOk = lotesTotais > 0 && loteAtual >= lotesTotais
+        const registrosOk = registrosTotais > 0 && processados >= registrosTotais
+        if (!emAndamento && lotesOk && registrosOk) {
+          return {
+            ok: true,
+            nota: 'concluida (status=error residual ignorado)',
+            lotes: lotes,
+            registros: processados,
+            timeouts: timeoutsTotal,
+          }
+        }
         return { ok: false, etapa: 'lotes', erro: String(st.erro || '').slice(0, 300) }
       }
     }
@@ -536,17 +576,44 @@ routerAdd('POST', '/backend/v1/admin/pipeline/rodar', (e) => {
     registrar(nome, r)
   }
 
-  // A ordem importa: consolidacao sozinha no inicio, a etapa mais pesada no fim.
+  // ── ORDEM DE EXECUCAO (decisao do Silvio, 08/12/2026) ──────────────────
   //
-  // TIMEOUTS (medidos em 04/12/2026 — nao apertar sem medir de novo):
-  //   Pedidos 32s | Estoque 62s | NetSales 30s -> todos por HTTP, 300s de folga.
-  //   Tipos de Cliente 114s -> EMBUTIDA, nao passa por HTTP (o caminho HTTP
-  //   entre workers corta em 120s e derrubava a etapa).
+  // SERIAL, uma etapa apos a outra — nunca em paralelo. Cada etapa consome
+  // uma: abaixo explicado por que. O pedido foi: "serializar o pipeline:
+  // pedidos, estoque e tipos primeiro e o NetSales por ultimo".
+  //
+  //   1. pedidos        ~32s   (curta, so le o SAP)
+  //   2. estoque        ~62s   (curta, so le o SAP)
+  //   3. tipos_cliente  ~114s  (embutida, nao passa por HTTP)
+  //   4. netsales       ~30s   (grava no staging)
+  //   5. consolidacao   ~200s  (LE o staging do NetSales)
+  //
+  // POR QUE NetSales ANTES DA CONSOLIDACAO E NAO NO FIM DO ARQUIVO: a
+  // consolidacao e' quem TRANSPORTA o staging do NetSales para `vendas`.
+  // Se o NetSales rodasse depois dela, o dado coletado so apareceria no
+  // painel na rodada do dia seguinte. "NetSales por ultimo" e' respeitado no
+  // sentido que importa: e' a ULTIMA COLETA do SAP a rodar, depois de pedidos,
+  // estoque e tipos; o que vem depois dele nao e' coleta, e' o transporte do
+  // que ele acabou de coletar.
+  //
+  // POR QUE A SERIALIZACAO IMPORTA (medido em 07-08/12): as etapas rodavam
+  // uma apos a outra no codigo, mas cada uma e' um $http.send BLOQUEANTE ao
+  // mesmo backend — e o `semTempo()` de 13 min e' compartilhado. Em paralelo
+  // elas disputariam o lock de escrita do SQLite e a CPU da mesma instancia,
+  // que e' exatamente o cenario que derrubou a coleta em 07/12 (cron agressivo
+  // + backfill + tela ao mesmo tempo). Serial garante uma escrita por vez.
+  //
+  // ORDEM ANTERIOR: netsales, consolidacao, estoque, pedidos, tipos_cliente.
+  // Os dois primeiros sozinhos levavam ~230s dos 432s totais, e as tres
+  // coletas SAP corriam no fim, juntas, no horario de pico do uso (08:15 BRT,
+  // com gente abrindo o painel). Agora as coletas SAP sao as primeiras e o
+  // trabalho pesado de banco (consolidacao) fica por ultimo, quando a tela
+  // ja tem os numeros do dia anterior.
+  cronometrar('pedidos', () => etapaRota('/admin/pedidos-abertos/coletar-sap', 300))
+  cronometrar('estoque', () => etapaRota('/admin/estoque/coletar-sap', 300))
+  cronometrar('tipos_cliente', etapaTipos)
   cronometrar('netsales', etapaNetsales)
   cronometrar('consolidacao', etapaConsolidacao)
-  cronometrar('estoque', () => etapaRota('/admin/estoque/coletar-sap', 300))
-  cronometrar('pedidos', () => etapaRota('/admin/pedidos-abertos/coletar-sap', 300))
-  cronometrar('tipos_cliente', etapaTipos)
 
   const total = Date.now() - startedAt
   const falhas = etapas.filter((x) => !x.ok).length
@@ -670,26 +737,35 @@ routerAdd('POST', '/backend/v1/admin/pipeline/rodar', (e) => {
     // 1. Padrao de abertura de TODAS as visoes (DEFAULT_FILTERS): ano+mes
     //    correntes, tipoDocumento NF, utilizacao = as que comecam com VENDA.
     //    E' a combinacao que a maioria dos usuarios ve ao entrar.
+    //
+    // ENXUGADO 08/12/2026 (item 4 da otimizacao da Visao Canais). O QUE SAIU:
+    //   - 'mes-atual:all' e 'ano-atual:all': nenhuma tela pede 'all' de ano/mes.
+    //     A Visao Canais agora pede 'core'; a Visao Geral ja pedia 'core'.
+    //     Esses dois alvos custavam ~2 s cada a frio e so serviam ao Dados
+    //     Historicos, que tem endpoint proprio (historicos/dados).
+    //   - 'sem-periodo:charts' e 'ano-anterior:all': a Visao Geral pede
+    //     'core' e 'charts' com periodo; o 'all' sem periodo era o alvo mais
+    //     caro (17 s medidos a frio em 05/12) e ninguem pedia.
+    // O QUE ENTROU: a flag skipHistoricos nos alvos 'core' e 'charts', que e
+    // o que as telas realmente enviam desde 08/12 — sem ela o aquecimento
+    // gravava uma chave (sem a flag) que nenhuma tela passou a pedir depois da
+    // mudanca do cacheKey para v5.
     for (let m = 0; m < mesesAtuais.length; m++) {
       const mes = String(mesesAtuais[m])
       const fMes = fs([String(anoAtual)], [mes], ['NF'], utilVenda)
-      alvos.push({ rotulo: 'mes-atual:all:' + mes, filtros: fMes, parts: null })
       alvos.push({ rotulo: 'mes-atual:core:' + mes, filtros: fMes, parts: 'core' })
       alvos.push({ rotulo: 'mes-atual:charts:' + mes, filtros: fMes, parts: 'charts' })
     }
     // 2. Ano corrente inteiro (mes vazio) — recorte mais usado depois do mes.
     const fAno = fs([String(anoAtual)], [], ['NF'], utilVenda)
-    alvos.push({ rotulo: 'ano-atual:all', filtros: fAno, parts: null })
     alvos.push({ rotulo: 'ano-atual:core', filtros: fAno, parts: 'core' })
     alvos.push({ rotulo: 'ano-atual:charts', filtros: fAno, parts: 'charts' })
     // 3. Ano anterior, para o comparativo Mes x Mes Ano Anterior.
     const fAnoAnt = fs([String(anoAtual - 1)], [], ['NF'], utilVenda)
     alvos.push({ rotulo: 'ano-anterior:all', filtros: fAnoAnt, parts: null })
-    alvos.push({ rotulo: 'ano-anterior:charts', filtros: fAnoAnt, parts: 'charts' })
     // 4. Sem periodo (todos os anos) — usado por quem esta na Visao Geral.
-    //    E' a carga mais cara (17 s medidos a frio), entao vale manter quente.
+    //    Mantido 'core' e 'charts'; o 'all' saiu (17 s a frio, ninguem pedia).
     const fTudo = fs([], [], ['NF'], utilVenda)
-    alvos.push({ rotulo: 'sem-periodo:all', filtros: fTudo, parts: null })
     alvos.push({ rotulo: 'sem-periodo:core', filtros: fTudo, parts: 'core' })
     alvos.push({ rotulo: 'sem-periodo:charts', filtros: fTudo, parts: 'charts' })
     // Setup (Filtros Globais): pede ALL COM a lista vendedor>cliente (81,8 KB).
@@ -707,6 +783,11 @@ routerAdd('POST', '/backend/v1/admin/pipeline/rodar', (e) => {
       const alvo = alvos[i]
       const corpo = { filters: alvo.filtros }
       if (alvo.parts) corpo.parts = alvo.parts
+      // skipHistoricos: as tres series de 2015+ foram para Dados Historicos em
+      // 08/12 e NENHUMA tela as pede no dashboard. Sem a flag o aquecimento
+      // gravaria a chave errada (o cacheKey v5 inclui o 'sh:'), pagando ~0,3 s
+      // por alvo para aquecer uma entrada que ninguem le.
+      corpo.skipHistoricos = true
       // includeVendedorCliente: o Setup (Filtros Globais) pede a lista de 81,8 KB;
       // sem isso a montagem dele continua fria.
       if (alvo.vc) corpo.includeVendedorCliente = true

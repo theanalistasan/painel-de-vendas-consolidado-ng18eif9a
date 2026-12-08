@@ -180,12 +180,23 @@ routerAdd('POST', '/backend/v1/cache/aquecer', (e) => {
 
   // 1º alvo = a SONDA: é a combinação que a DashboardCanais pede ao abrir
   // (sem `parts`, mês corrente). É também a carga mais cara quando fria.
+  //
+  // ENXUGADO 08/12/2026 (itens 4 e 5 da otimização da Visão Canais). As telas
+  // deixaram de pedir 'all': a Visão Canais agora pede 'core' + 'charts' e a
+  // Visão Geral já pedia. Aquecer 'all' era pagar o dobro por uma entrada que
+  // nenhum consumidor lê. Também saiu 'sem-periodo:all', a carga mais cara
+  // (17 s a frio).
+  //
+  // ORDEM IMPORTA: alvos[0] é a SONDA (ver abaixo). Ela precisa ser o alvo que
+  // SEPARA quente de frio com folga — 'charts', que a frio mede 1,7–2,1 s e a
+  // quente 0,03 s. 'core' a frio é 0,48 s: perto demais do limiar para servir
+  // de sonda.
   const alvos = []
   for (let m = 0; m < meses.length; m++) {
     alvos.push({
-      rotulo: 'mes-atual:all:' + meses[m],
+      rotulo: 'mes-atual:charts:' + meses[m],
       filtros: fs([String(anoAtual)], [String(meses[m])]),
-      parts: null,
+      parts: 'charts',
       vc: false,
     })
     alvos.push({
@@ -194,20 +205,8 @@ routerAdd('POST', '/backend/v1/cache/aquecer', (e) => {
       parts: 'core',
       vc: false,
     })
-    alvos.push({
-      rotulo: 'mes-atual:charts:' + meses[m],
-      filtros: fs([String(anoAtual)], [String(meses[m])]),
-      parts: 'charts',
-      vc: false,
-    })
   }
   // Ano corrente: o recorte mais usado depois do mês.
-  alvos.push({
-    rotulo: 'ano-atual:all',
-    filtros: fs([String(anoAtual)], []),
-    parts: null,
-    vc: false,
-  })
   alvos.push({
     rotulo: 'ano-atual:core',
     filtros: fs([String(anoAtual)], []),
@@ -227,8 +226,7 @@ routerAdd('POST', '/backend/v1/cache/aquecer', (e) => {
     parts: null,
     vc: false,
   })
-  // Sem período: Visão Geral e a abertura de quem não escolheu recorte.
-  alvos.push({ rotulo: 'sem-periodo:all', filtros: fs([], []), parts: null, vc: false })
+  // Sem período: abertura de quem não escolheu recorte (Visão Geral).
   alvos.push({ rotulo: 'sem-periodo:core', filtros: fs([], []), parts: 'core', vc: false })
   alvos.push({ rotulo: 'sem-periodo:charts', filtros: fs([], []), parts: 'charts', vc: false })
   // Setup (Filtros Globais): pede ALL COM a lista vendedor>cliente.
@@ -238,6 +236,11 @@ routerAdd('POST', '/backend/v1/cache/aquecer', (e) => {
     const body = { filters: alvo.filtros }
     if (alvo.parts) body.parts = alvo.parts
     if (alvo.vc) body.includeVendedorCliente = true
+    // skipHistoricos: as três séries de 2015+ foram para Dados Históricos em
+    // 08/12 e nenhuma tela as pede no dashboard. Sem esta flag o aquecimento
+    // gravaria a chave v4/sem-'sh' (o cacheKey v5 inclui 'sh:'), pagando ~0,3 s
+    // por alvo para aquecer uma entrada que ninguém lê.
+    body.skipHistoricos = true
     return body
   }
 
@@ -347,7 +350,18 @@ routerAdd('POST', '/backend/v1/cache/aquecer', (e) => {
 // processo reiniciou (deploy) ou o cache expirou. 144 ticks/dia, quase todos de
 // 50 ms, é mais barato do que uma única tela travada.
 //
-cronAdd('cache_aquecer_painel', '*/10 * * * *', () => {
+// DE 10 PARA 20 MIN (item 5, 08/12/2026) — por que dá para espaçar:
+//   - O TTL do cache é 30 min (dashboard_stats.js). Com 10 min eu renovava de
+//     madrugada um cache que ninguém estava lendo; com 20 min ainda são dois
+//     ticks dentro do TTL, e o cache não chega a expirar no uso normal.
+//   - Metade dos ticks = metade do custo. O pior caso após um deploy vira até
+//     20 min de painel frio em vez de 10 — mas todo deploy vem acompanhado do
+//     aquecimento do pipeline/consolidação, então na prática reaquece na hora.
+//   - O cron roda no MESMO processo que atende as requisições. Um tick frio
+//     custa 42–51 s (medido em 08/12; o alvo 'sem-periodo:all' de 17 s era o
+//     maior vilão e saiu da lista). Menos ticks, menos disputa de CPU com quem
+//     está usando o painel — foi o que motivou esta mudança.
+cronAdd('cache_aquecer_painel', '*/20 * * * *', () => {
   const INICIO = new Date().toISOString()
   let statusCode = 0
   let jaQuente = false

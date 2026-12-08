@@ -173,6 +173,8 @@ export default function DashboardCanais() {
     try {
       const res = await fetchDashboardStats(activeFilters as unknown as Record<string, unknown>, {
         signal: currentController.signal,
+        parts: 'core',
+        skipHistoricos: true,
       })
 
       if (seq !== requestSeqRef.current) {
@@ -198,6 +200,17 @@ export default function DashboardCanais() {
       // frio) para ver qualquer número, porque os gráficos respondem pela
       // maior parte do tempo de processamento.
       // `charts` vazio: os gráficos chegam na segunda requisição logo abaixo.
+      //
+      // CORRIGIDO 08/12/2026: este comentário prometia 'core' desde 18/11, mas a
+      // chamada não passava `parts` — o backend tratava como 'all', calculava
+      // TUDO e a segunda chamada refazia os gráficos. Medido a frio: 2,13 s +
+      // 1,92 s para entregar o que custa 0,48 s (core) + 2,11 s (charts).
+      // O primeiro número na tela cai de 2,13 s para 0,48 s.
+      //
+      // skipHistoricos: as três séries de 2015+ (Evolução por Ano, Tendências)
+      // foram para Dados Históricos e esta tela não usa nenhuma. Sem a flag o
+      // backend varria 2015→hoje a cada abertura (custo FIXO de ~0,3 s: um dia
+      // de filtro custa o mesmo que um ano).
       setData({ ...res, charts: res.charts || {} } as DashboardStatsResult)
       setLoading(false)
 
@@ -205,6 +218,7 @@ export default function DashboardCanais() {
       fetchDashboardStats(activeFilters as unknown as Record<string, unknown>, {
         signal: currentController.signal,
         parts: 'charts',
+        skipHistoricos: true,
       })
         .then((chartsRes) => {
           if (seq !== requestSeqRef.current) return
