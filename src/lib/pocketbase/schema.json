@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-08T20:20:34.549Z",
+  "generatedAt": "2026-12-08T20:23:56.235Z",
   "collections": [
     {
       "name": "users",
@@ -1502,6 +1502,30 @@
         {
           "name": "grupo_item_derivado",
           "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "em_estoque_outros",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "em_transito_outros",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "deposito_outros",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "deposito_outros_qtd",
+          "type": "number",
           "required": false,
           "system": false
         }
