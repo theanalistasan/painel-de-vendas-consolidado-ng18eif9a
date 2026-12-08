@@ -2492,8 +2492,16 @@ var __dashboardStatsHandler = (e) => {
         }
 
         // Ordena por mês (mesmo resultado do antigo ORDER BY 1 ASC)
-        const periodos = Object.keys(equipPorMes)
-          .concat(Object.keys(insumoPorMes))
+        //
+        // `|| {}` (08/12/2026): com skipHistoricos=true as duas series nao sao
+        // calculadas e equipPorMes/insumoPorMes continuam null. Sem esta guarda
+        // Object.keys(null) lancava 'TypeError: Cannot convert undefined or
+        // null to object' a CADA requisicao da Visao Geral e da Visao Canais —
+        // o catch abaixo engolia e devolvia as series vazias (que e' o
+        // esperado), mas o console.error enchia o log de erro nivel 8 e
+        // mascarava falhas de verdade.
+        const periodos = Object.keys(equipPorMes || {})
+          .concat(Object.keys(insumoPorMes || {}))
           .filter((v, i, arr) => arr.indexOf(v) === i)
           .sort()
         for (let i = 0; i < periodos.length; i++) {
