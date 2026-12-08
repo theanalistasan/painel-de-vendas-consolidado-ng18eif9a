@@ -500,7 +500,46 @@ routerAdd('POST', '/backend/v1/admin/pedidos-abertos/coletar-sap', (e) => {
         break
       }
     }
-    if (!achou) semEstoqueDep++
+    // ── OUTROS DEPÓSITOS VENDÁVEIS (pedido do Silvio, 08/12/2026) ────────
+    //
+    // POR QUE: o gerente comercial precisa achar um item que NÃO existe no
+    // depósito do pedido mas existe no 20 ou no 30, para pedir transferência.
+    // O sub-grupo antigo "Aberta (Zero)" queria dizer "zero no depósito DA
+    // LINHA" — não "zero em todo lugar" — e era isso que o fazia não achar.
+    //
+    // O DADO JÁ VINHA E ERA JOGADO FORA: `ItemWarehouseInfoCollection` traz a
+    // posição de TODOS os depósitos de cada item; o laço acima para no depósito
+    // da linha e descarta o resto. Aqui aproveito o mesmo payload — nenhuma
+    // consulta nova no SAP.
+    //
+    // VENDÁVEIS (regra do Silvio): 1, 20 e 30. Só o 20 e o 30 entram aqui
+    // porque o 1 é o próprio nó "Em Estoque (Depósito 01)" da cascata — somar
+    // o 1 neste campo faria o item aparecer como "tem em outro depósito"
+    // quando na verdade já está no primeiro nó.
+    // Os não-vendáveis (110 A-Baixar, 100 Uso e Consumo, 12 Garantia
+    // Descarte, 02, 03) NÃO entram: mandar transferir sucata ou material de
+    // uso interno seria pior que não mostrar nada.
+    let emEstoqueOutros = 0
+    let emTransitoOutros = 0
+    let depOutros = ''
+    let depOutrosQtd = 0
+    for (let wi = 0; wi < whs.length; wi++) {
+      const codDep = String(whs[wi].WarehouseCode || '')
+      // '20' e '30' (o SAP devolve com zero à esquerda; o 30 vem '30')
+      const ehOutroVendavel =
+        codDep !== wcode &&
+        (codDep === '20' || codDep === '30' || codDep === '020' || codDep === '030')
+      if (!ehOutroVendavel) continue
+      const qtdDep = Number(whs[wi].InStock || 0)
+      emEstoqueOutros += qtdDep
+      emTransitoOutros += Number(whs[wi].Ordered || 0)
+      // Guarda o depósito com MAIOR saldo, para o badge da tela
+      // ("30 · Terceiros: 12 un"). Desempate: o primeiro encontrado.
+      if (qtdDep > depOutrosQtd) {
+        depOutrosQtd = qtdDep
+        depOutros = codDep
+      }
+    }
 
     const qtd = Number(l.Quantity || 0)
     const qtdAberto = Number(
@@ -545,6 +584,10 @@ routerAdd('POST', '/backend/v1/admin/pedidos-abertos/coletar-sap', (e) => {
       qtd_aberto: qtdAberto,
       em_estoque: emEstoque,
       em_transito: emTransito,
+      em_estoque_outros: Math.round(emEstoqueOutros * 10000) / 10000,
+      em_transito_outros: Math.round(emTransitoOutros * 10000) / 10000,
+      deposito_outros: depOutros,
+      deposito_outros_qtd: Math.round(depOutrosQtd * 10000) / 10000,
       deposito: wcode,
       preco_unitario: preco,
       desconto_percentual: descPerc,

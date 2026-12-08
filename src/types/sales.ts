@@ -356,6 +356,16 @@ export interface PedidoAberto extends RecordModel {
   qtd_aberto: number
   em_estoque: number
   em_transito: number
+  /** Σ InStock nos depósitos VENDÁVEIS (20, 30) que não são o da linha.
+   *  Alimenta o nó "Aberta (zero e outros depósitos)" — regra do Silvio,
+   *  08/12/2026: os depósitos vendáveis são 01, 20 e 30. O 01 fica de fora
+   *  deste campo porque ele é o próprio nó "Em Estoque (Depósito 01)". */
+  em_estoque_outros?: number
+  em_transito_outros?: number
+  /** Depósito com maior saldo entre os vendáveis, para o badge
+   *  "30 · Terceiros: 12 un". Vazio quando não há estoque em outro. */
+  deposito_outros?: string
+  deposito_outros_qtd?: number
   deposito: string
   preco_unitario: number
   desconto_percentual: number

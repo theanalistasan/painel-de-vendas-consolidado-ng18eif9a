@@ -482,6 +482,12 @@ routerAdd(
         'CAST(COALESCE(qtd_aberto, 0.0) AS REAL) AS qtd_aberto, ' +
         'CAST(COALESCE(em_estoque, 0.0) AS REAL) AS em_estoque, ' +
         'CAST(COALESCE(em_transito, 0.0) AS REAL) AS em_transito, ' +
+        // Outros depósitos vendáveis (08/12/2026): alimentam o sub-grupo
+        // "Aberta (zero e outros depósitos)" — ver migration 1742900430.
+        'CAST(COALESCE(em_estoque_outros, 0.0) AS REAL) AS em_estoque_outros, ' +
+        'CAST(COALESCE(em_transito_outros, 0.0) AS REAL) AS em_transito_outros, ' +
+        "COALESCE(deposito_outros, '') AS deposito_outros, " +
+        'CAST(COALESCE(deposito_outros_qtd, 0.0) AS REAL) AS deposito_outros_qtd, ' +
         'deposito, ' +
         'CAST(COALESCE(preco_unitario, 0.0) AS REAL) AS preco_unitario, ' +
         'CAST(COALESCE(desconto_percentual, 0.0) AS REAL) AS desconto_percentual, ' +

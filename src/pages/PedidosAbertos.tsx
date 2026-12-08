@@ -56,6 +56,31 @@ import {
 
 const PAGE_SIZE = 25
 
+// Nome curto do depósito para o badge do nó "Aberta (zero e outros depósitos)".
+// Regra do Silvio (08/12/2026): os depósitos VENDÁVEIS em Pedidos em Aberto são
+// 01, 20 e 30. 01 não aparece aqui porque é o próprio nó "Em Estoque".
+// O SAP devolve com zero à esquerda em alguns casos, então normalizo.
+const NOMES_DEPOSITO_CURTO: Record<string, string> = {
+  '1': 'Cotia',
+  '2': 'Laboratório',
+  '3': 'Recompra',
+  '11': 'Fatura DT',
+  '12': 'Garantia Descarte',
+  '20': 'Itajaí',
+  '30': 'Terceiros',
+  '100': 'Uso e Consumo',
+  '110': 'A-Baixar',
+}
+
+const nomeDepositoCurto = (codigo: string): string => {
+  const c = String(codigo || '').trim()
+  if (!c) return ''
+  // '01' -> '1', mas '3000.01' fica como está
+  const norm = /^\d+$/.test(c) ? String(parseInt(c, 10)) : c
+  const nome = NOMES_DEPOSITO_CURTO[norm]
+  return nome || `Depósito ${norm}`
+}
+
 type PedidosAbertosSortColumn =
   | 'nome_canal'
   | 'numero_pedido'
@@ -3496,13 +3521,30 @@ export default function PedidosAbertos() {
                               else porStatus.aberta.push(item)
                             }
                             // Terceiro nivel: 'Aberta' se divide pela disponibilidade do item.
-                            // estoque = tem saldo fisico; transito = sem fisico mas com transito;
-                            // zero = sem estoque fisico E sem transito.
-                            const disp = (it: PedidoAberto): 'estoque' | 'transito' | 'zero' => {
+                            //
+                            // REGRA DO SILVIO (08/12/2026):
+                            //   estoque  = tem saldo físico NO DEPÓSITO 01 (o oficial de vendas)
+                            //   transito = sem físico em 01, mas com trânsito
+                            //   outros   = sem físico e sem trânsito, MAS existe estoque
+                            //              num depósito VENDÁVEL que não é o da linha
+                            //              (20 Itajaí ou 30 Terceiros) — é o caso em que o
+                            //              Comercial pede transferência do 30 para o 01
+                            //   zero     = não existe em lugar nenhum vendável
+                            //
+                            // POR QUE 4 ESTADOS E NÃO 3: o nó antigo "Aberta (Zero)" juntava
+                            // "não tem no meu depósito" com "não tem em lugar nenhum", e era
+                            // por isso que o gerente não achava o item do depósito 30.
+                            // Agora o nó de 'outros' EXIGE que exista estoque em outro
+                            // depósito vendável e diz QUAL (badge "30 · Terceiros: 12 un").
+                            const disp = (
+                              it: PedidoAberto,
+                            ): 'estoque' | 'transito' | 'outros' | 'zero' => {
                               const est = Number(it.em_estoque) || 0
                               const tra = Number(it.em_transito) || 0
                               if (est > 0) return 'estoque'
                               if (tra > 0) return 'transito'
+                              const outros = Number(it.em_estoque_outros) || 0
+                              if (outros > 0) return 'outros'
                               return 'zero'
                             }
                             const nos: {
@@ -3510,7 +3552,7 @@ export default function PedidosAbertos() {
                               titulo: string
                               descricao: string
                               linhas: typeof group.items
-                              tom: 'fechada' | 'estoque' | 'transito' | 'zero'
+                              tom: 'fechada' | 'estoque' | 'transito' | 'outros' | 'zero'
                             }[] = [
                               {
                                 chave: 'fechada',
@@ -3521,8 +3563,8 @@ export default function PedidosAbertos() {
                               },
                               {
                                 chave: 'aberta-estoque',
-                                titulo: 'Aberta (Estoque Físico)',
-                                descricao: 'disponível em estoque físico',
+                                titulo: 'Em Estoque (Depósito 01)',
+                                descricao: 'disponível no depósito oficial de vendas',
                                 linhas: porStatus.aberta.filter((i) => disp(i) === 'estoque'),
                                 tom: 'estoque',
                               },
@@ -3534,9 +3576,17 @@ export default function PedidosAbertos() {
                                 tom: 'transito',
                               },
                               {
+                                chave: 'aberta-outros',
+                                titulo: 'Aberta (zero e outros depósitos)',
+                                descricao:
+                                  'sem estoque no Depósito 01, disponível em outro depósito vendável',
+                                linhas: porStatus.aberta.filter((i) => disp(i) === 'outros'),
+                                tom: 'outros',
+                              },
+                              {
                                 chave: 'aberta-zero',
-                                titulo: 'Aberta (Zero)',
-                                descricao: 'sem estoque físico e sem trânsito',
+                                titulo: 'Aberta (Sem estoque em nenhum depósito)',
+                                descricao: 'não existe em nenhum depósito vendável (01, 20 ou 30)',
                                 linhas: porStatus.aberta.filter((i) => disp(i) === 'zero'),
                                 tom: 'zero',
                               },
@@ -3562,6 +3612,16 @@ export default function PedidosAbertos() {
                                 botao: 'hover:bg-sky-200/60 text-sky-800',
                                 badge: 'text-sky-800 border-sky-300',
                                 titulo: 'text-sky-900',
+                              },
+                              // Âmbar: nem verde (tem no 01), nem azul (vem em
+                              // trânsito), nem vermelho (não existe). É o caso de
+                              // TRANSFERÊNCIA — existe, mas em outro depósito.
+                              outros: {
+                                linha: 'bg-amber-50/80 hover:bg-amber-100/70',
+                                ponto: 'bg-amber-500',
+                                botao: 'hover:bg-amber-200/60 text-amber-900',
+                                badge: 'text-amber-900 border-amber-400',
+                                titulo: 'text-amber-900',
                               },
                               zero: {
                                 linha: 'bg-rose-50/80 hover:bg-rose-100/70',
@@ -3672,6 +3732,37 @@ export default function PedidosAbertos() {
                                             ? ` • ${formatNumber(totalQtdAberto)} un. a faturar`
                                             : ''}
                                         </Badge>
+                                        {/* Onde está o estoque, quando o nó é o de
+                                            transferência: é o que o Comercial precisa
+                                            ver para pedir a transferência do 30 para o 01.
+                                            Ex.: "Disponível no 30 · Terceiros: 12 un". */}
+                                        {no.tom === 'outros' &&
+                                          (() => {
+                                            const porDep: Record<string, number> = {}
+                                            for (let li = 0; li < linhas.length; li++) {
+                                              const d = String(linhas[li].deposito_outros || '')
+                                              const q = Number(linhas[li].deposito_outros_qtd) || 0
+                                              if (d && q > 0) porDep[d] = (porDep[d] || 0) + q
+                                            }
+                                            const chaves = Object.keys(porDep).sort(
+                                              (a, b) => porDep[b] - porDep[a],
+                                            )
+                                            if (chaves.length === 0) return null
+                                            return (
+                                              <Badge
+                                                variant="outline"
+                                                className="text-[10px] font-bold bg-amber-100/70 text-amber-900 border-amber-400"
+                                              >
+                                                {chaves
+                                                  .slice(0, 3)
+                                                  .map(
+                                                    (d) =>
+                                                      `${d} · ${nomeDepositoCurto(d)}: ${formatNumber(porDep[d])} un`,
+                                                  )
+                                                  .join('  |  ')}
+                                              </Badge>
+                                            )
+                                          })()}
                                         <span className="text-[10px] text-slate-400">
                                           {subAberto ? 'Recolher ▲' : 'Ver itens ▼'}
                                         </span>

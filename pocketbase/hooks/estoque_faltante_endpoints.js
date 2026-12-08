@@ -1433,15 +1433,30 @@ routerAdd(
 
     if (top20Vendidos.length > 0 && totalEstoqueSapCount > 0) {
       try {
+        // AGREGADO POR ITEM (corrigido 08/12/2026, ao ligar os 9 depósitos).
+        //
+        // Antes: `SELECT codigo_item, quantidade_estoque, em_transito FROM
+        // estoque_sap WHERE codigo_item IN (...)` SEM GROUP BY, e o resultado
+        // ia para `estMap[c] = {...}` dentro de um laço — ou seja, LAST WRITE
+        // WINS: quando o item tinha linha em vários depósitos, a posição que
+        // ficava era a ÚLTIMA que o SQLite devolvesse, sem critério. Com 2
+        // depósitos já era ambíguo; com 9 o número passou a mudar sozinho.
+        //
+        // Agora: soma por item, e só dos depósitos VENDÁVEIS (1, 20, 30). O
+        // restante (110 A-Baixar, 100 Uso e Consumo, 12 Garantia Descarte) não
+        // é estoque disponível para venda e inflaria a cobertura em meses.
+        // O depósito vem normalizado na coleta ('01' -> '1'), então comparar
+        // com '1','20','30' é o certo aqui.
         const cods = top20Vendidos.map((t) => "'" + String(t.codigo_item).replace(/'/g, "''") + "'")
         const eSql =
           'SELECT codigo_item, ' +
-          'CAST(COALESCE(quantidade_estoque, 0.0) AS REAL) AS qtd_est, ' +
-          'CAST(COALESCE(em_transito, 0.0) AS REAL) AS em_tr, ' +
-          'data_carga ' +
+          'CAST(SUM(COALESCE(quantidade_estoque, 0.0)) AS REAL) AS qtd_est, ' +
+          'CAST(SUM(COALESCE(em_transito, 0.0)) AS REAL) AS em_tr, ' +
+          'MAX(data_carga) AS data_carga ' +
           'FROM estoque_sap WHERE codigo_item IN (' +
           cods.join(',') +
-          ')'
+          ") AND TRIM(COALESCE(deposito,'')) IN ('1','20','30') " +
+          'GROUP BY codigo_item'
 
         const eRows = arrayOf(
           new DynamicModel({
