@@ -562,6 +562,15 @@ routerAdd(
           qtd_aberto: toNum(r.qtd_aberto),
           em_estoque: toNum(r.em_estoque),
           em_transito: toNum(r.em_transito),
+          // Outros depósitos vendáveis (08/12/2026). O SELECT já trazia estes
+          // campos, mas o objeto é montado CAMPO A CAMPO neste push — o que
+          // não é listado aqui simplesmente não chega ao front. Foi por isso
+          // que a cascata ficou com o nó "zero e outros depósitos" sempre
+          // vazio: o dado existia no banco e morria nesta função.
+          em_estoque_outros: toNum(r.em_estoque_outros),
+          em_transito_outros: toNum(r.em_transito_outros),
+          deposito_outros: r.deposito_outros || '',
+          deposito_outros_qtd: toNum(r.deposito_outros_qtd),
           deposito: r.deposito || '',
           preco_unitario: toNum(r.preco_unitario),
           desconto_percentual: toNum(r.desconto_percentual),
