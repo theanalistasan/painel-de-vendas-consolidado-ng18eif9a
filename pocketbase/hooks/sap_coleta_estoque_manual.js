@@ -58,7 +58,13 @@ routerAdd('POST', '/backend/v1/admin/estoque/coletar-sap', (e) => {
   // fecha a base de ~5.596 linhas em ~281 páginas (era TOP 19 -> ~295 idas).
   const TOP_N = 20
   const MIN_LINHAS = 1000
-  const MAX_PAGINAS = 600
+  // MAX_PAGINAS 600 -> 1500 (08/12/2026). Com 19 depósitos o teto antigo
+  // (20 x 600 = 12.000 linhas) ficaria perto demais do movimento real e, ao
+  // ultrapassar, a coleta NÃO trunca: lança erro e a base fica sem carga do dia.
+  // 1500 páginas = 30.000 linhas de teto, com folga para o filtro de movimento.
+  // O limite de TEMPO continua sendo o corredor HTTP de ~120 s, e é ele que o
+  // filtro de movimento endereça — este teto só evita o erro seco.
+  const MAX_PAGINAS = 1500
 
   const SQL_ESTOQUE =
     'SELECT TOP ' +
@@ -74,7 +80,27 @@ routerAdd('POST', '/backend/v1/admin/estoque/coletar-sap', (e) => {
     ' LEFT JOIN "OITW" T0 ON T1."ItemCode" = T0."ItemCode"' +
     ' LEFT JOIN "OITB" T2 ON T2."ItmsGrpCod" = T1."ItmsGrpCod"' +
     ' WHERE T1."validFor" = \'Y\'' +
-    " AND T0.\"WhsCode\" IN ('01','20')" +
+    // ── DEPÓSITOS (08/12/2026, pedido do gerente comercial via Silvio) ──────
+    // Antes: IN ('01','20') — só os dois de venda, 5.598 linhas.
+    //
+    // Agora: os 19 depósitos que o gerente quer ver no Estoque Real. MAS o
+    // teto da coleta é TOP 20 x MAX_PAGINAS(600) = 12.000 linhas, e passar dele
+    // não trunca: lança erro e a base FICA SEM CARGA. 2.797 itens x 19 = 53.143
+    // linhas no pior caso, muito acima do teto.
+    //
+    // Saída: os dois de venda continuam vindo INTEIROS e os outros 17 só quando
+    // têm movimento (OnHand, OnOrder ou IsCommited diferente de zero). É a
+    // mesma regra que o Silvio deu para o Pedidos em Aberto, e ela corta a maior
+    // parte das linhas vazias: um item sem nada no depósito não informa nada.
+    //
+    // CÓDIGOS: '01' e '20' são como estão no SAP; os SC têm ponto (3000.01) e
+    // por isso precisam de comparação TEXTUAL — é o WhsCode real do OITW.
+    " AND ( T0.\"WhsCode\" IN ('01','20')" +
+    " OR ( T0.\"WhsCode\" IN ('02','03','11','12','30','80','90','100','110'," +
+    "'3000.01','3000.02','3000.03','3000.11','3000.12','3000.30','3000.80'," +
+    "'3000.90','3000.100','3000.110')" +
+    ' AND ( COALESCE(T0.\"OnHand\",0) <> 0 OR COALESCE(T0.\"OnOrder\",0) <> 0' +
+    ' OR COALESCE(T0.\"IsCommited\",0) <> 0 ) ) )' +
     ' AND T1."MatGrp" IN (1,2,4,5,30)' +
     ' AND (T1."ItemCode" > :pc OR (T1."ItemCode" = :pc AND T0."WhsCode" > :pw))' +
     ' ORDER BY T1."ItemCode", T0."WhsCode"'
@@ -505,8 +531,15 @@ routerAdd('POST', '/backend/v1/admin/estoque/coletar-sap', (e) => {
   }
   const depositoNorm = (v) => {
     const s = String(v || '').trim()
-    const n = parseInt(s, 10)
-    return isFinite(n) ? String(n) : s
+    // CORRIGIDO 08/12/2026 — BUG QUE COLAPSARIA OS 10 DEPÓSITOS SC.
+    // Antes: parseInt('3000.01', 10) === 3000. Todos os 3000.xx viravam o
+    // MESMO deposito '3000' e caíam na mesma chave `vistos[codigo+'||'+dep]`:
+    // 9 de 10 linhas eram descartadas em silêncio (last write wins).
+    // É a mesma classe do UNIQUE(codigo_item) que zerou o depósito 20 em 27/11.
+    // Agora só o INTEIRO perde o zero à esquerda ('01' -> '1'); código com
+    // ponto fica como veio ('3000.01' continua '3000.01').
+    if (!s) return ''
+    return /^\d+$/.test(s) ? String(parseInt(s, 10)) : s
   }
 
   const registros = []
