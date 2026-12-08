@@ -152,6 +152,11 @@ routerAdd('POST', '/backend/v1/diag/estoque-depositos', (e) => {
     "WHERE T1.\"validFor\" = 'Y' AND T0.\"WhsCode\" IN ('01','20') " +
     'ORDER BY T1."ItemCode", T0."WhsCode"'
 
+  // `caso` (08/12/2026): 0=hoje, 1=A, 2=B, 3=C, 4=D, ou -1=todos.
+  // Cada criacao de consulta salva no SAP leva ~3-5s; testar os 5 em sequencia
+  // estourava o corte de 120s do gateway (HTTP 504). Com `caso` o chamador
+  // testa UM por vez e a resposta cabe folgada.
+  const CASO = body.caso === undefined || body.caso === null ? -1 : Number(body.caso)
   const casos = [
     { nome: 'hoje (2 depositos)', sql: SQL_HOJE },
     { nome: 'A: varios depositos inteiros', sql: SQL_A },
@@ -159,7 +164,9 @@ routerAdd('POST', '/backend/v1/diag/estoque-depositos', (e) => {
     { nome: 'C: OR + COALESCE (movimento)', sql: SQL_C },
     { nome: 'D: coluna SWW', sql: SQL_D },
   ]
-  for (let i = 0; i < casos.length; i++) {
+  const de = CASO >= 0 ? CASO : 0
+  const ate = CASO >= 0 ? CASO : casos.length - 1
+  for (let i = de; i <= ate; i++) {
     const r = criar(casos[i].sql)
     const aceito = r.status === 200 || r.status === 201
     out.testes.push({
