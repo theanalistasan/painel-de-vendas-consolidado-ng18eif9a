@@ -174,8 +174,12 @@ routerAdd('POST', '/backend/v1/diag/estoque-depositos', (e) => {
     { nome: 'D: coluna SWW', sql: SQL_D },
     { nome: 'E: OR + COALESCE (movimento)', sql: SQL_E },
   ]
-  const de = CASO >= 0 ? CASO : 0
-  const ate = CASO >= 0 ? CASO : casos.length - 1
+  // Guarda contra indice fora do array: `caso` alto (ex.: 99, usado so para
+  // pular os testes de sintaxe e ir direto ao volume) fazia `casos[99].sql`
+  // ser undefined e o hook estourava com HTTP 400.
+  const idx = Math.min(Math.max(CASO, 0), casos.length - 1)
+  const de = CASO >= 0 ? idx : 0
+  const ate = CASO >= 0 ? idx : casos.length - 1
   for (let i = de; i <= ate; i++) {
     const r = criar(casos[i].sql)
     const aceito = r.status === 200 || r.status === 201
