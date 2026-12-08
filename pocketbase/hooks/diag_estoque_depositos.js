@@ -207,6 +207,67 @@ routerAdd('POST', '/backend/v1/diag/estoque-depositos', (e) => {
     apagar()
   }
 
+  // ── PARTE 3: volume exato por deposito (decide se cabe nos 120s) ──────
+  // Conta no SAP exatamente o que a coleta traria com a clausula nova. E o
+  // numero que decide entre 1 chamada e 2 etapas — sem ele, a estimativa de
+  // 8.000-16.000 linhas e chute.
+  if (body.volumes === true) {
+    const SQL_VOL =
+      'SELECT T0."WhsCode" AS "deposito", COUNT(*) AS "linhas" ' +
+      'FROM "OITM" T1 LEFT JOIN "OITW" T0 ON T1."ItemCode" = T0."ItemCode" ' +
+      "WHERE T1.\"validFor\" = 'Y' AND ( T0.\"WhsCode\" IN ('01','20') " +
+      "OR ( T0.\"WhsCode\" IN ('02','03','11','12','30','80','90','100','110'," +
+      "'3000.01','3000.02','3000.03','3000.11','3000.12','3000.30','3000.80'," +
+      "'3000.90','3000.100','3000.110') " +
+      ' AND ( IFNULL(T0."OnHand",0) <> 0 OR IFNULL(T0."OnOrder",0) <> 0' +
+      ' OR IFNULL(T0."IsCommited",0) <> 0 ) ) ) ' +
+      'AND T1."MatGrp" IN (1,2,4,5,30) ' +
+      'GROUP BY T0."WhsCode" ORDER BY T0."WhsCode"'
+    const COD_V = 'DIAG_EST_VOL'
+    try {
+      sl('DELETE', "/SQLQueries('" + COD_V + "')", null, 25)
+    } catch (_) {}
+    const rc = sl('POST', '/SQLQueries', { SqlCode: COD_V, SqlName: COD_V, SqlText: SQL_VOL }, 40)
+    if (rc.status === 200 || rc.status === 201) {
+      const l = sl('POST', "/SQLQueries('" + COD_V + "')/List", { ParamList: '' }, 60)
+      if (l.status === 200) {
+        try {
+          const v = JSON.parse(l.raw || '{}').value || []
+          let soma = 0
+          const porDep = []
+          for (let i = 0; i < v.length; i++) {
+            const n = Number(v[i].linhas || 0)
+            soma += n
+            porDep.push({ deposito: String(v[i].deposito), linhas: n })
+          }
+          out.volumes = {
+            total_linhas: soma,
+            paginas_necessarias: Math.ceil(soma / 20),
+            segundos_estimados: Math.round((soma / 20) * 0.38), // 0,38s/pagina medido
+            por_deposito: porDep,
+          }
+        } catch (_) {
+          out.volumes = { erro: 'JSON invalido', raw: String(l.raw || '').slice(0, 200) }
+        }
+      } else {
+        out.volumes = {
+          erro: 'list falhou',
+          http: l.status,
+          raw: String(l.raw || '').slice(0, 200),
+        }
+      }
+    } else {
+      out.volumes = {
+        erro: 'consulta recusada',
+        http: rc.status,
+        sap: String(rc.raw || '').slice(-250),
+      }
+    }
+    try {
+      sl('DELETE', "/SQLQueries('" + COD_V + "')", null, 25)
+    } catch (_) {}
+  }
+
   // ── PARTE 2: os 3000.xx sao espelho? ──────────────────────────────────
   // Compara OnHand do deposito fisico com o do espelho, por item. Se a maioria
   // dos itens tiver o MESMO saldo nos dois, e espelho e nao pode ser somado.
