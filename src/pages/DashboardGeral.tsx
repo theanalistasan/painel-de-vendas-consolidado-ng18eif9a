@@ -19,10 +19,7 @@ import {
   BarChart,
   Bar,
   Legend,
-  ComposedChart,
-  LineChart,
   ReferenceLine,
-  Line,
 } from 'recharts'
 import { fetchDashboardStats, type DashboardStatsResult } from '@/services/sales'
 import { useRealtime } from '@/hooks/use-realtime'
@@ -43,7 +40,6 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 
 const COLOR_BLUE = '#0B6E99'
-const COLOR_CYAN_DARK = '#106A82'
 
 const tooltipContentStyle = {
   backgroundColor: '#0F172A',
@@ -63,6 +59,14 @@ const formatMesAnoCurto = (ym: string) => {
   return MESES_CURTOS[mo - 1] + '/' + p[0].slice(2)
 }
 
+// MUDANÇA 08/12/2026 (pedido do Silvio): os três gráficos de série histórica
+// — Evolução de Vendas por Ano, Tendência de Vendas Equipamentos e Tendência
+// de Vendas Insumos — saíram desta tela para Dashboard → Dados Históricos,
+// sub-menu desta visão, que tem endpoint e filtros próprios.
+//
+// MOTIVO MEDIDO: essas séries varrem a base de 2015 até hoje e IGNORAM o
+// período dos filtros. Com cache frio, um filtro de UM DIA custou 1,93 s e um
+// ANO inteiro 2,0–3,5 s — o custo é fixo, não é volume.
 export default function DashboardGeral() {
   const [data, setData] = useState<DashboardStatsResult | null>(null)
   const [loading, setLoading] = useState(true)
@@ -103,6 +107,11 @@ export default function DashboardGeral() {
       const res = await fetchDashboardStats(activeFilters as unknown as Record<string, unknown>, {
         signal: currentController.signal,
         parts: 'core',
+        // As séries de 2015+ (Evolução por Ano, Tendências) moram agora em
+        // Dados Históricos. Sem esta flag o backend continuaria varrendo a base
+        // inteira a cada abertura desta tela — é a causa do custo FIXO medido
+        // em 08/12/2026 (1 dia = 1,93 s, igual a um ano inteiro).
+        skipHistoricos: true,
       })
 
       if (seq !== requestSeqRef.current) {
@@ -116,6 +125,7 @@ export default function DashboardGeral() {
       fetchDashboardStats(activeFilters as unknown as Record<string, unknown>, {
         signal: currentController.signal,
         parts: 'charts',
+        skipHistoricos: true,
       })
         .then((chartsRes) => {
           if (seq !== requestSeqRef.current) return
@@ -136,37 +146,27 @@ export default function DashboardGeral() {
       if (isAbortLikeError(err)) {
         return
       }
-
       if (seq !== requestSeqRef.current) {
         return
       }
-
       console.error(`[DashboardGeral:loadData #${seq}] Erro:`, err)
       setError(err instanceof Error ? err.message : 'Falha ao carregar dados do painel.')
       setLoading(false)
     }
   }, [])
 
-  // Sincroniza os filtros com o sessionStorage de forma reativa:
-  // recarrega ao navegar para esta rota, ao focar na janela, ao disparar
-  // evento de alteração/limpeza ou evento storage nativo.
   const syncFiltersFromSession = useCallback(() => {
     const latest = loadFiltersFromSession()
-    const currentSerialized = JSON.stringify(filtersRef.current)
-    const latestSerialized = JSON.stringify(latest)
-
-    if (currentSerialized !== latestSerialized) {
+    if (JSON.stringify(filtersRef.current) !== JSON.stringify(latest)) {
       setFilters(latest)
       loadData(latest)
     }
   }, [loadData])
 
-  // Reagir quando a rota mudar (usuário volta da tela /dashboard/filtros para /dashboard/geral ou /)
   useEffect(() => {
     syncFiltersFromSession()
   }, [location.pathname, syncFiltersFromSession])
 
-  // Reagir a eventos de foco, storage entre abas e evento customizado de filtros alterados/limpos
   useEffect(() => {
     const handleFiltersChanged = (e?: Event) => {
       const customEvent = e as CustomEvent<FilterState | null> | undefined
@@ -180,21 +180,12 @@ export default function DashboardGeral() {
       }
       syncFiltersFromSession()
     }
-
-    const handleFocus = () => {
-      syncFiltersFromSession()
-    }
-
+    const handleFocus = () => syncFiltersFromSession()
     const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
-        syncFiltersFromSession()
-      }
+      if (document.visibilityState === 'visible') syncFiltersFromSession()
     }
-
     const handleStorage = (e: StorageEvent) => {
-      if (!e.key || e.key === 'paineis_vendas_filters') {
-        syncFiltersFromSession()
-      }
+      if (!e.key || e.key === 'paineis_vendas_filters') syncFiltersFromSession()
     }
 
     window.addEventListener(FILTERS_CHANGED_EVENT, handleFiltersChanged)
@@ -213,9 +204,7 @@ export default function DashboardGeral() {
   useEffect(() => {
     loadData(filters)
     return () => {
-      if (abortControllerRef.current) {
-        abortControllerRef.current.abort()
-      }
+      if (abortControllerRef.current) abortControllerRef.current.abort()
     }
   }, [filters, loadData])
 
@@ -224,12 +213,7 @@ export default function DashboardGeral() {
   })
 
   const chartVendasPorMes = data?.charts?.vendasPorMes || []
-  const chartVendasPorAno = data?.charts?.vendasPorAno || []
   const chartGrupoItem = data?.charts?.grupoItem || []
-  const chartVendasEquipamentosRaw =
-    data?.charts?.vendasEquipamentosHistorico || data?.charts?.vendasEquipamentosPorAno || []
-  const chartVendasInsumosRaw =
-    data?.charts?.vendasInsumosHistorico || data?.charts?.vendasInsumosPorAno || []
   const chartClientesAtivosEquipamentos = data?.charts?.clientesAtivosEquipamentos || []
   const chartClientesAtivosTintas = data?.charts?.clientesAtivosTintas || []
   const chartClientesAtivosAcessorios = data?.charts?.clientesAtivosAcessorios || []
@@ -268,8 +252,7 @@ export default function DashboardGeral() {
   }, [data])
 
   // Multi-ano: 2+ anos nos Filtros Globais (ou janela dataDe→dataAte multi-ano)
-  // ⇒ os 2 KPIs de valor também são exibidos por ano em barras verticais, com o
-  // mesmo critério do backend (MAX por NF para o total bruto).
+  // ⇒ os 2 KPIs de valor também são exibidos por ano em barras verticais.
   const multiAno = useMemo(() => {
     const anosSel = (filters?.ano || []).length
     if (anosSel > 1) return true
@@ -300,118 +283,6 @@ export default function DashboardGeral() {
     (data.kpis?.documentos ?? 0) === 0 &&
     chartVendasPorMes.length === 0 &&
     chartGrupoItem.length === 0
-
-  // Normalização para série temporal contínua de Equipamentos (linha única)
-  const dataTendenciaEquipamentos = useMemo(() => {
-    if (!Array.isArray(chartVendasEquipamentosRaw) || chartVendasEquipamentosRaw.length === 0)
-      return []
-
-    if ('periodo' in chartVendasEquipamentosRaw[0]) {
-      return (chartVendasEquipamentosRaw as { periodo: string; total: number }[]).map((item) => ({
-        periodo: item.periodo,
-        label: formatMesAnoCurto(item.periodo),
-        total: item.total,
-      }))
-    }
-
-    const list: { periodo: string; label: string; total: number }[] = []
-    for (const item of chartVendasEquipamentosRaw as unknown as {
-      ano: string
-      valores: { mes: number; total: number }[]
-    }[]) {
-      for (const v of item.valores || []) {
-        const p = `${item.ano}-${String(v.mes).padStart(2, '0')}`
-        list.push({
-          periodo: p,
-          label: formatMesAnoCurto(p),
-          total: v.total,
-        })
-      }
-    }
-    return list.sort((a, b) => a.periodo.localeCompare(b.periodo))
-  }, [chartVendasEquipamentosRaw])
-
-  // Normalização para série temporal contínua de Insumos (linha única)
-  const dataAcumuladoInsumos = useMemo(() => {
-    if (!Array.isArray(chartVendasInsumosRaw) || chartVendasInsumosRaw.length === 0) return []
-
-    if ('periodo' in chartVendasInsumosRaw[0]) {
-      return (chartVendasInsumosRaw as { periodo: string; total: number }[]).map((item) => ({
-        periodo: item.periodo,
-        label: formatMesAnoCurto(item.periodo),
-        total: item.total,
-      }))
-    }
-
-    const list: { periodo: string; label: string; total: number }[] = []
-    for (const item of chartVendasInsumosRaw as unknown as {
-      ano: string
-      valores: { mes: number; total: number }[]
-    }[]) {
-      for (const v of item.valores || []) {
-        const p = `${item.ano}-${String(v.mes).padStart(2, '0')}`
-        list.push({
-          periodo: p,
-          label: formatMesAnoCurto(p),
-          total: v.total,
-        })
-      }
-    }
-    return list.sort((a, b) => a.periodo.localeCompare(b.periodo))
-  }, [chartVendasInsumosRaw])
-
-  // Médias anuais dos gráficos históricos com granularidade mensal:
-  // Agrupa os pontos do recorte por ano, calcula a soma de cada ano e tira a média por ano.
-  const mediaPorAnoTendenciaEquipamentos = useMemo(() => {
-    if (dataTendenciaEquipamentos.length === 0) return 0
-    const anoSoma = new Map<string, number>()
-    for (const p of dataTendenciaEquipamentos) {
-      const ano = p.periodo.slice(0, 4)
-      anoSoma.set(ano, (anoSoma.get(ano) || 0) + (p.total || 0))
-    }
-    if (anoSoma.size === 0) return 0
-    let total = 0
-    for (const v of anoSoma.values()) {
-      total += v
-    }
-    return total / anoSoma.size
-  }, [dataTendenciaEquipamentos])
-
-  // Média mensal (na escala do eixo Y) para Tendência de Equipamentos
-  const mediaMensalTendenciaEquipamentos = useMemo(() => {
-    if (dataTendenciaEquipamentos.length === 0) return 0
-    const sum = dataTendenciaEquipamentos.reduce((acc, cur) => acc + (cur.total || 0), 0)
-    return sum / dataTendenciaEquipamentos.length
-  }, [dataTendenciaEquipamentos])
-
-  const mediaPorAnoAcumuladoInsumos = useMemo(() => {
-    if (dataAcumuladoInsumos.length === 0) return 0
-    const anoSoma = new Map<string, number>()
-    for (const p of dataAcumuladoInsumos) {
-      const ano = p.periodo.slice(0, 4)
-      anoSoma.set(ano, (anoSoma.get(ano) || 0) + (p.total || 0))
-    }
-    if (anoSoma.size === 0) return 0
-    let total = 0
-    for (const v of anoSoma.values()) {
-      total += v
-    }
-    return total / anoSoma.size
-  }, [dataAcumuladoInsumos])
-
-  // Média mensal (na escala do eixo Y) para Acumulado de Insumos
-  const mediaMensalAcumuladoInsumos = useMemo(() => {
-    if (dataAcumuladoInsumos.length === 0) return 0
-    const sum = dataAcumuladoInsumos.reduce((acc, cur) => acc + (cur.total || 0), 0)
-    return sum / dataAcumuladoInsumos.length
-  }, [dataAcumuladoInsumos])
-
-  // Média anual de "Evolução de Vendas por Ano" (cada ponto exibido é um ano)
-  const mediaVendasPorAno = useMemo(() => {
-    if (chartVendasPorAno.length === 0) return 0
-    const sum = chartVendasPorAno.reduce((acc, cur) => acc + (Number(cur.faturamento) || 0), 0)
-    return sum / chartVendasPorAno.length
-  }, [chartVendasPorAno])
 
   // Média de faturamento dos meses exibidos em "Evolução de Vendas por Mês"
   const mediaVendasPorMesAtual = useMemo(() => {
@@ -450,72 +321,70 @@ export default function DashboardGeral() {
             Visão Geral Roland — Indicadores Consolidados
           </CardTitle>
           <CardDescription className="text-xs text-slate-500 font-medium mt-0.5">
-            Tendências de mercado, evolução temporal e comparativos de clientes ativos
+            Tendências de mercado e comparativos de clientes ativos. As séries de longo prazo ficam
+            em Dashboard → Dados Históricos.
           </CardDescription>
         </div>
       </Card>
 
-      {/* Multi-ano: barras verticais POR ANO com os 5 KPIs de valor (uma barra
-          por ano, uma série colorida por métrica — mesmo critério do backend) */}
+      {/* Multi-ano: barras verticais POR ANO com os KPIs de valor */}
       {multiAno && porAnoValuesData.length > 1 && !loading && (
-        <div>
-          <ChartCard
-            title="Valores por Ano"
-            description="Valor Total (Bruto) e Valor Líquido (NET) — comparados ano a ano no período filtrado"
-            icon={BarChart2}
-            iconColor="text-[#0B6E99]"
-          >
-            <ResponsiveContainer width="100%" height={300}>
-              <BarChart data={porAnoValuesData} margin={{ top: 10, right: 16, left: 0, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#F1F5F9" vertical={false} />
-                <XAxis
-                  dataKey="ano"
-                  tickLine={false}
-                  axisLine={{ stroke: '#E2E8F0' }}
-                  tick={{ fill: '#334155', fontSize: 12, fontWeight: 600 }}
-                />
-                <YAxis
-                  tickLine={false}
-                  axisLine={false}
-                  tick={{ fill: '#64748B', fontSize: 11 }}
-                  tickFormatter={(val) => {
-                    const n = Number(val)
-                    if (Math.abs(n) >= 1_000_000) return `R$ ${(n / 1_000_000).toFixed(1)}M`
-                    if (Math.abs(n) >= 1_000) return `R$ ${(n / 1_000).toFixed(0)}k`
-                    return `R$ ${n}`
-                  }}
-                />
-                <Tooltip
-                  cursor={{ fill: 'rgba(148, 163, 184, 0.15)' }}
-                  formatter={(val: number | string | undefined) => [
-                    formatCurrency(Number(val) || 0),
-                    '',
-                  ]}
-                  contentStyle={tooltipContentStyle}
-                />
-                <Legend
-                  verticalAlign="top"
-                  height={36}
-                  formatter={(value) => (
-                    <span className="text-xs font-bold text-slate-700">{value}</span>
-                  )}
-                />
-                <Bar
-                  dataKey="Valor Total (Bruto)"
-                  fill="#0B6E99"
-                  radius={[4, 4, 0, 0]}
-                  maxBarSize={32}
-                />
-                <Bar
-                  dataKey="Valor Líquido (NET)"
-                  fill="#0D9488"
-                  radius={[4, 4, 0, 0]}
-                  maxBarSize={32}
-                />
-              </BarChart>
-            </ResponsiveContainer>
-          </ChartCard>
-        </div>
+        <ChartCard
+          title="Valores por Ano"
+          description="Valor Total (Bruto) e Valor Líquido (NET) — comparados ano a ano no período filtrado"
+          icon={BarChart2}
+          iconColor="text-[#0B6E99]"
+        >
+          <ResponsiveContainer width="100%" height={300}>
+            <BarChart data={porAnoValuesData} margin={{ top: 10, right: 16, left: 0, bottom: 0 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#F1F5F9" vertical={false} />
+              <XAxis
+                dataKey="ano"
+                tickLine={false}
+                axisLine={{ stroke: '#E2E8F0' }}
+                tick={{ fill: '#334155', fontSize: 12, fontWeight: 600 }}
+              />
+              <YAxis
+                tickLine={false}
+                axisLine={false}
+                tick={{ fill: '#64748B', fontSize: 11 }}
+                tickFormatter={(val) => {
+                  const n = Number(val)
+                  if (Math.abs(n) >= 1_000_000) return `R$ ${(n / 1_000_000).toFixed(1)}M`
+                  if (Math.abs(n) >= 1_000) return `R$ ${(n / 1_000).toFixed(0)}k`
+                  return `R$ ${n}`
+                }}
+              />
+              <Tooltip
+                cursor={{ fill: 'rgba(148, 163, 184, 0.15)' }}
+                formatter={(val: number | string | undefined) => [
+                  formatCurrency(Number(val) || 0),
+                  '',
+                ]}
+                contentStyle={tooltipContentStyle}
+              />
+              <Legend
+                verticalAlign="top"
+                height={36}
+                formatter={(value) => (
+                  <span className="text-xs font-bold text-slate-700">{value}</span>
+                )}
+              />
+              <Bar
+                dataKey={TITULO_VALOR_TOTAL_BRUTO}
+                fill="#0B6E99"
+                radius={[4, 4, 0, 0]}
+                maxBarSize={32}
+              />
+              <Bar
+                dataKey={TITULO_VALOR_LIQUIDO_NET}
+                fill="#0D9488"
+                radius={[4, 4, 0, 0]}
+                maxBarSize={32}
+              />
+            </BarChart>
+          </ResponsiveContainer>
+        </ChartCard>
       )}
 
       {/* KPIs — Faixa Comercial: apenas os 2 totais oficiais (pedido do Silvio) */}
@@ -540,15 +409,11 @@ export default function DashboardGeral() {
 
       {/* Loading Skeleton */}
       {loading ? (
-        <div className="space-y-6">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <Skeleton className="h-80 w-full rounded-xl" />
-            <Skeleton className="h-80 w-full rounded-xl" />
-            <Skeleton className="h-80 w-full rounded-xl" />
-            <Skeleton className="h-80 w-full rounded-xl" />
-            <Skeleton className="h-80 w-full rounded-xl" />
-            <Skeleton className="h-80 w-full rounded-xl" />
-          </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <Skeleton className="h-80 w-full rounded-xl" />
+          <Skeleton className="h-80 w-full rounded-xl" />
+          <Skeleton className="h-80 w-full rounded-xl" />
+          <Skeleton className="h-80 w-full rounded-xl" />
         </div>
       ) : error ? (
         /* Error State */
@@ -606,22 +471,19 @@ export default function DashboardGeral() {
                     </p>
                   </div>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <Button
-                    onClick={() => navigate('/dashboard/filtros')}
-                    className="bg-[#0B6E99] hover:bg-[#084F6E] text-white font-bold text-xs h-9 px-4 shadow-sm"
-                  >
-                    <SlidersHorizontal className="w-3.5 h-3.5 mr-1.5" />
-                    Abrir Filtros Globais
-                  </Button>
-                </div>
+                <Button
+                  onClick={() => navigate('/dashboard/filtros')}
+                  className="bg-[#0B6E99] hover:bg-[#084F6E] text-white font-bold text-xs h-9 px-4 shadow-sm shrink-0"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5 mr-1.5" />
+                  Abrir Filtros Globais
+                </Button>
               </div>
             </Card>
           )}
 
-          {/* Seção: Evolução de Vendas por Mês & Evolução de Vendas por Ano (antes de Tendência) */}
+          {/* Seção: Evolução de Vendas por Mês */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {/* Indicador: Evolução de Vendas por Mês */}
             <ChartCard
               title="Evolução de Vendas por Mês"
               description={`Últimos 6 meses com comparação trienal (${anoRetrasadoLabel}, ${anoAnteriorLabel}, ${anoAtualLabel})`}
@@ -644,7 +506,7 @@ export default function DashboardGeral() {
                     tickLine={false}
                     axisLine={false}
                     tick={{ fill: '#64748B', fontSize: 11 }}
-                    tickFormatter={(val) => `R$ ${(val / 1000).toFixed(0)}k`}
+                    tickFormatter={(val) => `R$ ${(Number(val) / 1000).toFixed(0)}k`}
                   />
                   <Tooltip
                     formatter={(val: number | string | undefined, name: string) => {
@@ -729,282 +591,10 @@ export default function DashboardGeral() {
                 </BarChart>
               </ResponsiveContainer>
             </ChartCard>
-
-            {/* Indicador: Evolução de Vendas por Ano */}
-            <ChartCard
-              title="Evolução de Vendas por Ano"
-              description={`${TITULO_VALOR_TOTAL_BRUTO} por ano e variação percentual em relação ao ano anterior`}
-              icon={TrendingUp}
-              iconColor="text-emerald-600"
-            >
-              <ResponsiveContainer width="100%" height="100%">
-                <ComposedChart
-                  data={chartVendasPorAno}
-                  margin={{ top: 10, right: 20, left: 0, bottom: 0 }}
-                >
-                  <CartesianGrid strokeDasharray="3 3" stroke="#F1F5F9" vertical={false} />
-                  <XAxis
-                    dataKey="ano"
-                    tickLine={false}
-                    axisLine={{ stroke: '#E2E8F0' }}
-                    tick={{ fill: '#64748B', fontSize: 12 }}
-                  />
-                  <YAxis
-                    yAxisId="left"
-                    tickLine={false}
-                    axisLine={false}
-                    tick={{ fill: '#64748B', fontSize: 11 }}
-                    tickFormatter={(val) => `R$ ${(val / 1000).toFixed(0)}k`}
-                  />
-                  <YAxis
-                    yAxisId="right"
-                    orientation="right"
-                    tickLine={false}
-                    axisLine={false}
-                    tick={{ fill: '#64748B', fontSize: 11 }}
-                    tickFormatter={(val) => `${val.toFixed(0)}%`}
-                  />
-                  <Tooltip
-                    formatter={(val: number | string | undefined, name: string) => {
-                      const n = typeof val === 'number' ? val : Number(val)
-                      if (name === 'variacao') {
-                        return [`${n >= 0 ? '+' : ''}${n.toFixed(1)}%`, 'Variação vs. ano anterior']
-                      }
-                      if (name === 'devolucoes') {
-                        return [formatCurrency(n), 'Devoluções']
-                      }
-                      return [formatCurrency(n), TITULO_VALOR_TOTAL_BRUTO]
-                    }}
-                    contentStyle={tooltipContentStyle}
-                  />
-                  <Legend
-                    verticalAlign="top"
-                    height={36}
-                    formatter={(value) => {
-                      const labels: Record<string, string> = {
-                        faturamento: TITULO_VALOR_TOTAL_BRUTO,
-                        devolucoes: 'Devoluções',
-                        variacao: 'Variação %',
-                      }
-                      return (
-                        <span className="text-xs font-bold text-slate-700">
-                          {labels[value] ?? value}
-                        </span>
-                      )
-                    }}
-                  />
-                  <ReferenceLine yAxisId="right" y={0} stroke="#CBD5E1" strokeDasharray="3 3" />
-                  {mediaVendasPorAno > 0 && (
-                    <ReferenceLine
-                      yAxisId="left"
-                      y={mediaVendasPorAno}
-                      stroke="#64748B"
-                      strokeDasharray="4 4"
-                      strokeWidth={1.5}
-                      label={{
-                        value: `Média/ano: ${formatCompactCurrency(mediaVendasPorAno)}`,
-                        position: 'top',
-                        fill: '#475569',
-                        fontSize: 10,
-                        fontWeight: 700,
-                      }}
-                    />
-                  )}
-                  <Bar
-                    yAxisId="left"
-                    dataKey="faturamento"
-                    name="faturamento"
-                    fill={COLOR_BLUE}
-                    radius={[4, 4, 0, 0]}
-                    maxBarSize={56}
-                  />
-                  <Bar
-                    yAxisId="left"
-                    dataKey="devolucoes"
-                    name="devolucoes"
-                    fill="#EF4444"
-                    radius={[4, 4, 0, 0]}
-                    maxBarSize={56}
-                  />
-                  <Line
-                    yAxisId="right"
-                    type="monotone"
-                    dataKey="variacao"
-                    name="variacao"
-                    stroke="#1895A8"
-                    strokeWidth={2.5}
-                    dot={{ r: 4, fill: '#1895A8' }}
-                    activeDot={{ r: 5 }}
-                  />
-                </ComposedChart>
-              </ResponsiveContainer>
-            </ChartCard>
           </div>
 
-          {/* Seção: Tendência de Vendas — Equipamentos & Acumulado de Vendas — Insumos */}
+          {/* Seção: Clientes Ativos */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {/* Indicador: Tendência de Vendas — Equipamentos */}
-            <ChartCard
-              title="Tendência de Vendas — Equipamentos"
-              description={`Evolução histórica do ${TITULO_VALOR_TOTAL_BRUTO} em Equipamentos`}
-              icon={TrendingUp}
-              iconColor="text-[#0B6E99]"
-            >
-              {dataTendenciaEquipamentos.length === 0 ? (
-                <div className="h-full flex items-center justify-center text-xs text-slate-400">
-                  Nenhum dado disponível
-                </div>
-              ) : (
-                <ResponsiveContainer width="100%" height="100%">
-                  <LineChart
-                    data={dataTendenciaEquipamentos}
-                    margin={{ top: 10, right: 20, left: 10, bottom: 20 }}
-                  >
-                    <CartesianGrid strokeDasharray="3 3" stroke="#F1F5F9" vertical={false} />
-                    <XAxis
-                      dataKey="periodo"
-                      tickLine={false}
-                      axisLine={{ stroke: '#E2E8F0' }}
-                      tick={{ fill: '#64748B', fontSize: 11 }}
-                      tickFormatter={(val) => formatMesAnoCurto(String(val))}
-                      interval="preserveStartEnd"
-                      minTickGap={28}
-                      angle={-35}
-                      textAnchor="end"
-                      height={40}
-                    />
-                    <YAxis
-                      tickLine={false}
-                      axisLine={false}
-                      tick={{ fill: '#64748B', fontSize: 11 }}
-                      tickFormatter={(val) => `R$ ${(val / 1000).toFixed(0)}k`}
-                    />
-                    <Tooltip
-                      formatter={(val: number | string | undefined, name: string) => {
-                        const n = typeof val === 'number' ? val : Number(val)
-                        if (name === 'Equipamentos') {
-                          return [formatCurrency(n), `${TITULO_VALOR_TOTAL_BRUTO} — Equipamentos`]
-                        }
-                        if (name === 'Média (mês)') {
-                          return [formatCurrency(n), 'Média Mensal']
-                        }
-                        return [formatCurrency(n), name]
-                      }}
-                      labelFormatter={(label) => `Período: ${formatMesAnoCurto(String(label))}`}
-                      contentStyle={tooltipContentStyle}
-                    />
-                    {mediaMensalTendenciaEquipamentos > 0 && (
-                      <ReferenceLine
-                        y={mediaMensalTendenciaEquipamentos}
-                        stroke="#64748B"
-                        strokeDasharray="4 4"
-                        strokeWidth={1.5}
-                        label={{
-                          value: `Média/ano: ${formatCompactCurrency(mediaPorAnoTendenciaEquipamentos)} (mês: ${formatCompactCurrency(mediaMensalTendenciaEquipamentos)})`,
-                          position: 'top',
-                          fill: '#475569',
-                          fontSize: 10,
-                          fontWeight: 700,
-                        }}
-                      />
-                    )}
-                    <Line
-                      type="monotone"
-                      dataKey="total"
-                      name="Equipamentos"
-                      stroke={COLOR_BLUE}
-                      strokeWidth={2.5}
-                      dot={{ r: 2.5, fill: COLOR_BLUE }}
-                      activeDot={{ r: 5, fill: COLOR_BLUE, stroke: '#FFFFFF', strokeWidth: 2 }}
-                    />
-                  </LineChart>
-                </ResponsiveContainer>
-              )}
-            </ChartCard>
-
-            {/* Indicador: Acumulado de Vendas — Insumos */}
-            <ChartCard
-              title="Acumulado de Vendas — Insumos"
-              description={`Evolução histórica do ${TITULO_VALOR_TOTAL_BRUTO} em Peças, Tintas e Acessórios`}
-              icon={TrendingUp}
-              iconColor="text-[#1895A8]"
-            >
-              {dataAcumuladoInsumos.length === 0 ? (
-                <div className="h-full flex items-center justify-center text-xs text-slate-400">
-                  Nenhum dado disponível
-                </div>
-              ) : (
-                <ResponsiveContainer width="100%" height="100%">
-                  <LineChart
-                    data={dataAcumuladoInsumos}
-                    margin={{ top: 10, right: 20, left: 10, bottom: 20 }}
-                  >
-                    <CartesianGrid strokeDasharray="3 3" stroke="#F1F5F9" vertical={false} />
-                    <XAxis
-                      dataKey="periodo"
-                      tickLine={false}
-                      axisLine={{ stroke: '#E2E8F0' }}
-                      tick={{ fill: '#64748B', fontSize: 11 }}
-                      tickFormatter={(val) => formatMesAnoCurto(String(val))}
-                      interval="preserveStartEnd"
-                      minTickGap={28}
-                      angle={-35}
-                      textAnchor="end"
-                      height={40}
-                    />
-                    <YAxis
-                      tickLine={false}
-                      axisLine={false}
-                      tick={{ fill: '#64748B', fontSize: 11 }}
-                      tickFormatter={(val) => `R$ ${(val / 1000).toFixed(0)}k`}
-                    />
-                    <Tooltip
-                      formatter={(val: number | string | undefined, name: string) => {
-                        const n = typeof val === 'number' ? val : Number(val)
-                        if (name === 'Insumos') {
-                          return [formatCurrency(n), `${TITULO_VALOR_TOTAL_BRUTO} — Insumos`]
-                        }
-                        if (name === 'Média (mês)') {
-                          return [formatCurrency(n), 'Média Mensal']
-                        }
-                        return [formatCurrency(n), name]
-                      }}
-                      labelFormatter={(label) => `Período: ${formatMesAnoCurto(String(label))}`}
-                      contentStyle={tooltipContentStyle}
-                    />
-                    {mediaMensalAcumuladoInsumos > 0 && (
-                      <ReferenceLine
-                        y={mediaMensalAcumuladoInsumos}
-                        stroke="#64748B"
-                        strokeDasharray="4 4"
-                        strokeWidth={1.5}
-                        label={{
-                          value: `Média/ano: ${formatCompactCurrency(mediaPorAnoAcumuladoInsumos)} (mês: ${formatCompactCurrency(mediaMensalAcumuladoInsumos)})`,
-                          position: 'top',
-                          fill: '#475569',
-                          fontSize: 10,
-                          fontWeight: 700,
-                        }}
-                      />
-                    )}
-                    <Line
-                      type="monotone"
-                      dataKey="total"
-                      name="Insumos"
-                      stroke={COLOR_CYAN_DARK}
-                      strokeWidth={2.5}
-                      dot={{ r: 2.5, fill: COLOR_CYAN_DARK }}
-                      activeDot={{ r: 5, fill: COLOR_CYAN_DARK, stroke: '#FFFFFF', strokeWidth: 2 }}
-                    />
-                  </LineChart>
-                </ResponsiveContainer>
-              )}
-            </ChartCard>
-          </div>
-
-          {/* Seção: Clientes Ativos — Equipamentos, Tintas, Acessórios e Peças */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {/* Clientes Ativos — Equipamentos */}
             <ChartCard
               title="Clientes Ativos — Equipamentos"
               description={`Comparativo trienal de clientes ativos de equipamentos (${anoRetrasadoLabel}, ${anoAnteriorLabel}, ${anoAtualLabel})`}
@@ -1076,7 +666,6 @@ export default function DashboardGeral() {
               )}
             </ChartCard>
 
-            {/* Clientes Ativos — Tintas */}
             <ChartCard
               title="Clientes Ativos — Tintas"
               description={`Comparativo trienal de clientes ativos de tintas (${anoRetrasadoLabel}, ${anoAnteriorLabel}, ${anoAtualLabel})`}
@@ -1148,7 +737,6 @@ export default function DashboardGeral() {
               )}
             </ChartCard>
 
-            {/* Clientes Ativos — Acessórios */}
             <ChartCard
               title="Clientes Ativos — Acessórios"
               description={`Comparativo trienal de clientes ativos de acessórios (${anoRetrasadoLabel}, ${anoAnteriorLabel}, ${anoAtualLabel})`}
@@ -1220,7 +808,6 @@ export default function DashboardGeral() {
               )}
             </ChartCard>
 
-            {/* Clientes Ativos — Peças */}
             <ChartCard
               title="Clientes Ativos — Peças"
               description={`Comparativo trienal de clientes ativos de peças (${anoRetrasadoLabel}, ${anoAnteriorLabel}, ${anoAtualLabel})`}

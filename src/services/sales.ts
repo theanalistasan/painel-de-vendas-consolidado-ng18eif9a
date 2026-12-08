@@ -779,6 +779,11 @@ export async function fetchDashboardStats(
     // Lista "Vendedor > Cliente" (81,8 KB). Só o Setup pede; as demais telas
     // não a consomem e o backend não a envia por padrão.
     includeVendedorCliente?: boolean
+    // 08/12/2026: as séries de 2015+ (Evolução por Ano, Tendências) saíram para
+    // a página Dados Históricos. Quem não as usa manda true e deixa de pagar
+    // pelas duas varreduras completas — medido em 08/12: filtro de UM DIA custa
+    // 1,93 s igual a um ANO inteiro, porque o custo é fixo, não é volume.
+    skipHistoricos?: boolean
   },
 ): Promise<DashboardStatsResult> {
   const cacheKey =
@@ -786,7 +791,9 @@ export async function fetchDashboardStats(
     '|p:' +
     (options?.parts || 'all') +
     '|vc:' +
-    (options?.includeVendedorCliente ? '1' : '0')
+    (options?.includeVendedorCliente ? '1' : '0') +
+    '|sh:' +
+    (options?.skipHistoricos ? '1' : '0')
 
   // Se já houver uma requisição idêntica em andamento e nenhum signal customizado for passado,
   // reutiliza a promise em voo (deduplicação real no frontend)
@@ -828,6 +835,7 @@ export async function fetchDashboardStats(
         filters: filters || {},
         ...(options?.parts && options.parts !== 'all' ? { parts: options.parts } : {}),
         ...(options?.includeVendedorCliente ? { includeVendedorCliente: true } : {}),
+        ...(options?.skipHistoricos ? { skipHistoricos: true } : {}),
       },
       signal: internalController.signal,
     })

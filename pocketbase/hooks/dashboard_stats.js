@@ -83,6 +83,16 @@ var __dashboardStatsHandler = (e) => {
     const onlyCore = parts === 'core'
     const onlyCharts = parts === 'charts'
 
+    // 08/12/2026 — os três KPI de série histórica (Evolução por Ano, Tendência
+    // de Equipamentos, Tendência de Insumos) foram para a página Dados
+    // Históricos, que tem endpoint próprio. Elas custam caro e IGNORAM o
+    // período dos filtros: medido com cache frio em 08/12, filtro de UM DIA =
+    // 1,93 s e um ANO inteiro 2,0–3,5 s (custo FIXO, não volume), porque as
+    // duas consultas varrem de 2015 até hoje.
+    // Quem NÃO usa essas séries manda skipHistoricos=true e deixa de pagar.
+    // 'all' sem a flag continua calculando tudo (compatibilidade).
+    const skipHist = !!(body && body.skipHistoricos === true)
+
     // PERF (2026-11-18): `filterOptions.vendedorCliente` é a MAIOR parte do
     // payload — 1.334 itens, 81,8 KB de 107 KB (76% de cada resposta), vinda de
     // DISTINCT vendedor_cliente com até 3000 valores.
@@ -1603,7 +1613,7 @@ var __dashboardStatsHandler = (e) => {
         sqlWhereGlobalRestricted +
         ' AND ano >= 2015 ' +
         'GROUP BY ano ORDER BY ano ASC'
-      const anoRows = runAgg(anoSql)
+      const anoRows = skipHist ? [] : runAgg(anoSql)
       // DEFEITO CORRIGIDO 06/12/2026: vendasPorAno tambem plotava SUM(total_linha)
       // (Valor Mercadoria) sob o rotulo "Valor Total (Bruto)". Medido: 2026
       // 50.181.510,84 x card 52.486.368,99 (-2.304.858,15). Agora o Bruto de cada
@@ -1620,7 +1630,7 @@ var __dashboardStatsHandler = (e) => {
           sqlWhereGlobalRestrictedVendas +
           " AND data_lancamento >= '2015-01-01 00:00:00.000Z' " +
           'GROUP BY 1 ORDER BY 1 ASC'
-        $app.db().newQuery(brutoSqlAno).all(brutoRowsAno)
+        if (!skipHist) $app.db().newQuery(brutoSqlAno).all(brutoRowsAno)
         for (let bi = 0; bi < brutoRowsAno.length; bi++) {
           brutoMapAno[brutoRowsAno[bi].a] = toNum(brutoRowsAno[bi].b)
         }
@@ -2435,7 +2445,7 @@ var __dashboardStatsHandler = (e) => {
           insumoPorMes = histHit.insumoPorMes
         }
 
-        if (!equipPorMes || !insumoPorMes) {
+        if (!skipHist && (!equipPorMes || !insumoPorMes)) {
           const histRows = arrayOf(
             new DynamicModel({
               a: '',

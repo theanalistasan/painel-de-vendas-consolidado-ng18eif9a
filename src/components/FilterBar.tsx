@@ -694,7 +694,17 @@ export default function FilterBar({
             <Label className="text-[11px] font-bold text-slate-500 mb-1 block">Ano</Label>
             <MultiSelectDropdown
               label="Ano"
-              options={options.anos.map(String)}
+              options={(() => {
+                // REGRA DO SILVIO (08/12/2026): os Filtros Globais do painel
+                // oferecem apenas o ANO LETIVO e o ANO ANTERIOR. O histórico
+                // completo vive em Dashboard → Dados Históricos, com filtros
+                // próprios que NÃO conversam com estes.
+                const atual = new Date().getFullYear()
+                const janela = [String(atual), String(atual - 1)]
+                const disponiveis = options.anos.map(String)
+                const dentro = janela.filter((a) => disponiveis.includes(a))
+                return dentro.length > 0 ? dentro : janela
+              })()}
               selected={localFilters.ano}
               onChange={(values) => setLocalFilters((prev) => ({ ...prev, ano: values }))}
               placeholder="Todos"
