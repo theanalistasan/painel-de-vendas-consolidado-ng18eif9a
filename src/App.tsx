@@ -10,6 +10,7 @@ import DashboardGeral from './pages/DashboardGeral'
 import DashboardCanais from './pages/DashboardCanais'
 import FiltrosGlobais from './pages/FiltrosGlobais'
 import JpClassPage from './pages/JpClassPage'
+import DadosHistoricos from './pages/DadosHistoricos'
 import PedidosAbertos from './pages/PedidosAbertos'
 import EstoqueFaltante from './pages/EstoqueFaltante'
 import EstoqueReal from './pages/EstoqueReal'
@@ -70,6 +71,9 @@ const App = () => (
               <Route path="/dashboard/canais" element={<DashboardCanais />} />
               <Route path="/dashboard/filtros" element={<FiltrosGlobais />} />
               <Route path="/jp-class" element={<JpClassPage />} />
+              {/* Dados Históricos — sub-menu de Visão Geral Roland (Silvio, 08/12/2026).
+                  Página com endpoint próprio e filtros independentes. */}
+              <Route path="/dashboard/historicos" element={<DadosHistoricos />} />
               {/* O relatório de Vendas foi incorporado na Visão Geral; /vendas redireciona mantendo compatibilidade */}
               <Route path="/vendas" element={<Navigate to="/dashboard/geral" replace />} />
               <Route path="/pedidos-abertos" element={<PedidosAbertos />} />

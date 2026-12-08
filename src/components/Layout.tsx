@@ -80,6 +80,7 @@ export default function Layout() {
     location.pathname === '/dashboard/geral' ||
     location.pathname === '/vendas'
   const isDashboardCanaisActive = location.pathname === '/dashboard/canais'
+  const isHistoricosActive = location.pathname === '/dashboard/historicos'
 
   const isGestaoActive =
     location.pathname === '/importar' ||
@@ -203,6 +204,8 @@ export default function Layout() {
         return 'Dashboard — Visão Geral Roland'
       case '/dashboard/canais':
         return 'Dashboard — Visão Geral por Canais'
+      case '/dashboard/historicos':
+        return 'Dashboard — Dados Históricos'
       case '/jp-class':
         return 'JP-Class — Vendas por Semanas'
       case '/vendas':
@@ -391,6 +394,21 @@ export default function Layout() {
                     >
                       <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
                       <span className="truncate">Visão Geral Roland</span>
+                    </NavLink>
+
+                    {/* Dados Históricos — sub-menu de Visão Geral Roland (Silvio, 08/12/2026).
+                        Filtros próprios, independentes dos Filtros Globais. */}
+                    <NavLink
+                      to="/dashboard/historicos"
+                      className={cn(
+                        'flex items-center gap-2.5 px-3 py-2 rounded-full text-xs font-medium transition-all duration-150',
+                        isHistoricosActive
+                          ? 'bg-[#0B6E99] text-white font-bold shadow-xs'
+                          : 'text-slate-400 hover:text-white hover:bg-slate-800/60',
+                      )}
+                    >
+                      <History className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">Dados Históricos</span>
                     </NavLink>
 
                     {/* Manutenção de Canais (ex-item "Canais" do extinto grupo Canais) */}
@@ -804,6 +822,21 @@ export default function Layout() {
                     >
                       <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
                       <span>Visão Geral Roland</span>
+                    </NavLink>
+
+                    {/* Dados Históricos — sub-menu de Visão Geral Roland (Silvio, 08/12/2026) */}
+                    <NavLink
+                      to="/dashboard/historicos"
+                      onClick={() => setMobileMenuOpen(false)}
+                      className={cn(
+                        'flex items-center gap-2.5 px-3 py-2 rounded-full text-xs font-medium transition-all',
+                        isHistoricosActive
+                          ? 'bg-[#0B6E99] text-white font-bold'
+                          : 'text-slate-400 hover:text-white hover:bg-slate-800',
+                      )}
+                    >
+                      <History className="w-3.5 h-3.5 shrink-0" />
+                      <span>Dados Históricos</span>
                     </NavLink>
 
                     {/* Manutenção de Canais (ex-item "Canais" do extinto grupo Canais) */}

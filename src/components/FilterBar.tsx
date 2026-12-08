@@ -26,11 +26,10 @@ import { cn } from '@/lib/utils'
  */
 export function buildDynamicAnoDefaults(anosDisponiveis?: number[]): string[] {
   const now = new Date()
-  const janela: string[] = [
-    String(now.getFullYear()),
-    String(now.getFullYear() - 1),
-    String(now.getFullYear() - 2),
-  ]
+  // REGRA DO SILVIO (08/12/2026): os Filtros Globais do painel só oferecem o
+  // ANO LETIVO e o ANO ANTERIOR. O histórico completo vive na página Dados
+  // Históricos, que tem filtros próprios e NÃO conversa com estes.
+  const janela: string[] = [String(now.getFullYear()), String(now.getFullYear() - 1)]
   if (!anosDisponiveis || anosDisponiveis.length === 0) return []
   const set = new Set(anosDisponiveis.map(String))
   const presentes = janela.filter((a) => set.has(a))
