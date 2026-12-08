@@ -27,7 +27,17 @@ routerAdd('GET', '/backend/v1/estoque-real/opcoes', (e) => {
   }
   try {
     const R = (function () {
-      const NOMES_DEPOSITO = { 1: 'Vendas Cotia-SP', 20: 'Vendas Itajaí-SC' }
+      const NOMES_DEPOSITO = {
+        1: 'Vendas Cotia-SP',
+        20: 'Vendas Itajaí-SC',
+        2: 'Laboratório',
+        3: 'Recompra',
+        11: 'Fatura DT',
+        12: 'Garantia Descarte',
+        30: 'Depósito em Terceiros',
+        100: 'Uso e Consumo',
+        110: 'A-Baixar',
+      }
 
       const depRows = arrayOf(new DynamicModel({ deposito: '' }))
       $app
@@ -97,7 +107,17 @@ routerAdd('POST', '/backend/v1/estoque-real/matriz', (e) => {
     const filters = body.filters || {}
 
     const R = (function () {
-      const NOMES_DEPOSITO = { 1: 'Vendas Cotia-SP', 20: 'Vendas Itajaí-SC' }
+      const NOMES_DEPOSITO = {
+        1: 'Vendas Cotia-SP',
+        20: 'Vendas Itajaí-SC',
+        2: 'Laboratório',
+        3: 'Recompra',
+        11: 'Fatura DT',
+        12: 'Garantia Descarte',
+        30: 'Depósito em Terceiros',
+        100: 'Uso e Consumo',
+        110: 'A-Baixar',
+      }
       const num = (v) => {
         const n = Number(v)
         return isFinite(n) ? n : 0
@@ -421,7 +441,17 @@ routerAdd('POST', '/backend/v1/estoque-real/arvore', (e) => {
     const filters = body.filters || {}
 
     const R = (function () {
-      const NOMES_DEPOSITO = { 1: 'Vendas Cotia-SP', 20: 'Vendas Itajaí-SC' }
+      const NOMES_DEPOSITO = {
+        1: 'Vendas Cotia-SP',
+        20: 'Vendas Itajaí-SC',
+        2: 'Laboratório',
+        3: 'Recompra',
+        11: 'Fatura DT',
+        12: 'Garantia Descarte',
+        30: 'Depósito em Terceiros',
+        100: 'Uso e Consumo',
+        110: 'A-Baixar',
+      }
       const num = (v) => {
         const n = Number(v)
         return isFinite(n) ? n : 0
@@ -617,7 +647,17 @@ routerAdd('POST', '/backend/v1/estoque-real/dashboard', (e) => {
     const filters = body.filters || {}
 
     const R = (function () {
-      const NOMES_DEPOSITO = { 1: 'Vendas Cotia-SP', 20: 'Vendas Itajaí-SC' }
+      const NOMES_DEPOSITO = {
+        1: 'Vendas Cotia-SP',
+        20: 'Vendas Itajaí-SC',
+        2: 'Laboratório',
+        3: 'Recompra',
+        11: 'Fatura DT',
+        12: 'Garantia Descarte',
+        30: 'Depósito em Terceiros',
+        100: 'Uso e Consumo',
+        110: 'A-Baixar',
+      }
       const num = (v) => {
         const n = Number(v)
         return isFinite(n) ? n : 0
