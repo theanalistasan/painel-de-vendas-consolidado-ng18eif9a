@@ -362,6 +362,10 @@ export interface PedidoAberto extends RecordModel {
    *  deste campo porque ele é o próprio nó "Em Estoque (Depósito 01)". */
   em_estoque_outros?: number
   em_transito_outros?: number
+  /** Saldo real no depósito 30 (Terceiros), lido da estoque_sap (OITW).
+   *  0 = não tem no 30; > 0 = quantidade disponível para transferência.
+   *  Pedido do Silvio, 09/12/2026: mostrar na coluna Estoque/Trânsito. */
+  deposito_30_qtd?: number
   /** Depósito com maior saldo entre os vendáveis, para o badge
    *  "30 · Terceiros: 12 un". Vazio quando não há estoque em outro. */
   deposito_outros?: string

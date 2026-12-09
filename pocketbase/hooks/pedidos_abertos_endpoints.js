@@ -612,6 +612,43 @@ routerAdd(
       )
       $app.db().newQuery(querySql).all(rows)
 
+      // ── SALDO DO DEPÓSITO 30 (pedido do Silvio, 09/12/2026) ──────────
+      //
+      // O Silvio pediu para mostrar, na coluna Estoque/Trânsito, a
+      // quantidade quando o item também existe no depósito 30 (Terceiros).
+      //
+      // POR QUE AQUI E NÃO NA COLETA: o campo `em_estoque_outros` da coleta
+      // vem do `ItemWarehouseInfoCollection` da API /Items, que devolve só os
+      // depósitos que o CADASTRO do item conhece — o depósito 30 do OITW não
+      // aparece, e por isso aquele campo está zero na prática (VG4-540 é a
+      // prova: 1 un no 30 no Estoque Real, 0 na carteira).
+      //
+      // A fonte confiável é a estoque_sap, alimentada pelo OITW. Leio só os
+      // itens com saldo diferente de zero (41 hoje) num Map e casar item por
+      // item é O(1) — sem subconsulta correlacionada, que já custou 7 s numa
+      // versão anterior deste arquivo.
+      const mapDep30 = {}
+      try {
+        const d30Rows = arrayOf(new DynamicModel({ ci: '', q: '' }))
+        $app
+          .db()
+          .newQuery(
+            'SELECT codigo_item AS ci, CAST(COALESCE(quantidade_estoque, 0.0) AS REAL) AS q ' +
+              'FROM estoque_sap WHERE ' +
+              "(CASE WHEN substr(TRIM(deposito), 1, 1) = '0' THEN substr(TRIM(deposito), 2) ELSE TRIM(deposito) END) = '30' " +
+              'AND COALESCE(quantidade_estoque, 0) != 0',
+          )
+          .all(d30Rows)
+        for (let d30i = 0; d30i < d30Rows.length; d30i++) {
+          const ci = String(d30Rows[d30i].ci || '')
+            .trim()
+            .toUpperCase()
+          if (ci) mapDep30[ci] = toNum(d30Rows[d30i].q)
+        }
+      } catch (d30Err) {
+        console.warn('pedidos_abertos list: saldo dep30 err:', d30Err)
+      }
+
       for (let i = 0; i < rows.length; i++) {
         const r = rows[i]
         items.push({
@@ -641,6 +678,14 @@ routerAdd(
           em_transito_outros: toNum(r.em_transito_outros),
           deposito_outros: r.deposito_outros || '',
           deposito_outros_qtd: toNum(r.deposito_outros_qtd),
+          // Saldo real no depósito 30 (Terceiros), lido da estoque_sap.
+          // 0 = item não tem saldo lá; > 0 = quantidade disponível.
+          deposito_30_qtd: (function () {
+            const k = String(r.codigo_item || '')
+              .trim()
+              .toUpperCase()
+            return mapDep30[k] || 0
+          })(),
           deposito: r.deposito || '',
           preco_unitario: toNum(r.preco_unitario),
           desconto_percentual: toNum(r.desconto_percentual),

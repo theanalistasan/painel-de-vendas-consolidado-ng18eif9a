@@ -120,6 +120,42 @@ const normalizaStatusLinha = (item: PedidoAberto): 'aberta' | 'fechada' | '' => 
   return ''
 }
 
+// ── DEPÓSITO 30 (Terceiros) — pedido do Silvio, 09/12/2026 ────────────────
+//
+// Ele pediu que a coluna Estoque/Trânsito mostre a QUANTIDADE quando o item
+// também existe no depósito 30, e que as visões agrupadas incluam esses
+// pedidos.
+//
+// O SALDO NÃO VEM DA COLETA: o campo `em_estoque_outros` é alimentado pelo
+// `ItemWarehouseInfoCollection` da API /Items do SAP, que lista só os
+// depósitos que o CADASTRO do item conhece — o saldo do 30 no OITW não
+// aparece e aquele campo fica 0 na prática. Por isso o endpoint monta
+// `deposito_30_qtd` a partir da estoque_sap (que vem do OITW).
+const renderDep30Info = (item: PedidoAberto) => {
+  const q30 = Number(item.deposito_30_qtd) || 0
+  if (q30 <= 0) return null
+  return (
+    <div
+      className="text-[10px] font-bold text-teal-700 mt-0.5"
+      title="Disponível no Depósito 30 (Terceiros) — dá para transferir para o 01"
+    >
+      Dep 30: {formatNumber(q30)} un
+    </div>
+  )
+}
+
+/** Depósito da linha + saldo do depósito 30, quando houver. */
+const renderDepositoInfo = (item: PedidoAberto) => {
+  return (
+    <>
+      {item.deposito && (
+        <div className="text-[10px] text-slate-400 mt-0.5">Depósito: {item.deposito}</div>
+      )}
+      {renderDep30Info(item)}
+    </>
+  )
+}
+
 /**
  * Mapa dos PEDIDOS que são PARCIAIS: o mesmo pedido tem ao menos uma linha fechada
  * (item já entregue/faturado) e ao menos uma linha aberta (cliente aguardando faturar
@@ -191,6 +227,10 @@ interface TipoClienteGroup {
 interface DepositoGrupo {
   key: string
   deposito: string
+  /** true no grupo do 30 quando ele também reúne itens que estão em OUTROS
+   *  depósitos mas têm saldo no 30 (pedido do Silvio, 09/12/2026). Nesse
+   *  grupo a linha pode se repetir, então o cabeçalho avisa. */
+  incluiOutros?: boolean
   totalPedidos: number
   totalLinhas: number
   totalClientes: number
@@ -586,6 +626,40 @@ export default function PedidosAbertos() {
       return (Number(a.linha) || 0) - (Number(b.linha) || 0)
     },
     [resolveClienteInfo, sort.field, sort.dir],
+  )
+
+  // Ordenação dos GRUPOS pela coluna ativa (Silvio, 09/12/2026).
+  //
+  // O DEFEITO: só o agrupamento por Cliente respeitava o clique no cabeçalho.
+  // Em Canal, Tipo de Cliente, Depósito, Pedido e Canal de Faturamento a ordem
+  // era fixa (alfabética ou numérica), então clicar em 'Valor em Aberto' não
+  // mudava nada — que foi exatamente o que ele relatou.
+  //
+  // Como funciona: colunas de VALOR/QTDE ordenam pelo TOTAL do grupo (é o
+  // número que a linha consolidada mostra, então é ele que tem de mudar de
+  // lugar). As demais colunas usam o item de maior valor do grupo como
+  // amostra e delegam ao comparePedidos, que já conhece cada campo.
+  const comparaGruposPorColuna = useCallback(
+    (
+      a: { items: PedidoAberto[]; totalValorEmAberto: number; totalQtdAberto: number },
+      b: { items: PedidoAberto[]; totalValorEmAberto: number; totalQtdAberto: number },
+    ): number => {
+      if (!sort.field) return 0
+      const dir = sort.dir === 'desc' ? -1 : 1
+      if (sort.field === 'valor_em_aberto') {
+        return (a.totalValorEmAberto - b.totalValorEmAberto) * dir
+      }
+      if (sort.field === 'qtd_aberto') {
+        return (a.totalQtdAberto - b.totalQtdAberto) * dir
+      }
+      if (a.items.length === 0 || b.items.length === 0) return 0
+      const maior = (g: { items: PedidoAberto[] }) =>
+        g.items.reduce((m, it) =>
+          (Number(it.valor_em_aberto) || 0) > (Number(m.valor_em_aberto) || 0) ? it : m,
+        )
+      return comparePedidos(maior(a), maior(b), sort.field, sort.dir)
+    },
+    [comparePedidos, sort.field, sort.dir],
   )
 
   const renderTipoClienteBadge = (tipo?: string) => {
@@ -1400,10 +1474,12 @@ export default function PedidosAbertos() {
       g.totalClientes = distinctClients.size || 1
     }
 
-    // Ordena alfabeticamente pelo nome do canal/deploy; "Sem Canal" permanece ao final
+    // Ordena pelo nome do canal, MAS obedece a coluna escolhida no cabeçalho.
     list.sort((a, b) => {
       if (a.key === 'SEM_CANAL') return 1
       if (b.key === 'SEM_CANAL') return -1
+      const porColuna = comparaGruposPorColuna(a, b)
+      if (porColuna !== 0) return porColuna
       return a.nome_canal.localeCompare(b.nome_canal, 'pt-BR', { sensitivity: 'base' })
     })
     list.forEach((g) => {
@@ -1470,10 +1546,12 @@ export default function PedidosAbertos() {
       g.totalClientes = distinctClients.size || 1
     }
 
-    // Ordenação alfabética; "Sem tipo" sempre ao final (mesmo padrão de Canais)
+    // Ordem alfabética pelo tipo, MAS obedece a coluna escolhida no cabeçalho.
     list.sort((a, b) => {
       if (a.key === 'SEM_TIPO') return 1
       if (b.key === 'SEM_TIPO') return -1
+      const porColuna = comparaGruposPorColuna(a, b)
+      if (porColuna !== 0) return porColuna
       return a.tipo_cliente.localeCompare(b.tipo_cliente, 'pt-BR', {
         sensitivity: 'base',
       })
@@ -1554,6 +1632,53 @@ export default function PedidosAbertos() {
       group.totalValorLiquido += precoLiq * (qtdAbertoNum || 1)
     }
 
+    // ── DEPÓSITO 30 TAMBÉM AQUI (pedido do Silvio, 09/12/2026) ─────────
+    //
+    // "quando agrupado por depósito, inclua também os pedidos em que o item
+    // do pedido também está disponível no depósito 30".
+    //
+    // Além das linhas que já têm deposito '30', o grupo do 30 passa a mostrar
+    // as linhas de OUTRO depósito cujo item tem saldo no 30
+    // (`deposito_30_qtd`, vindo da estoque_sap/OITW).
+    //
+    // EFEITO NA CONTA: a mesma linha aparece no grupo do depósito dela E no
+    // grupo do 30, então a soma dos grupos fica MAIOR que o total da tela.
+    // Isso é proposital — o grupo do 30 é uma visão de TRANSFERÊNCIA, não um
+    // recorte — e o cabeçalho avisa com o selo "inclui itens de outros".
+    const extras30 = sourceItems.filter(
+      (it) => (it.deposito || '').trim() !== '30' && (Number(it.deposito_30_qtd) || 0) > 0,
+    )
+    if (extras30.length > 0) {
+      let g30 = groupMap.get('30') || groupMap.get('030')
+      if (!g30) {
+        g30 = {
+          key: '30',
+          deposito: '30',
+          totalPedidos: 0,
+          totalLinhas: 0,
+          totalClientes: 0,
+          totalQtdAberto: 0,
+          totalQtdSolicitada: 0,
+          totalValorEmAberto: 0,
+          totalValorLiquido: 0,
+          items: [],
+        }
+        groupMap.set('30', g30)
+      }
+      g30.incluiOutros = true
+      for (const it of extras30) {
+        if (g30.items.some((x) => x.id === it.id)) continue
+        const qa = Number(it.qtd_aberto) || 0
+        g30.items.push(it)
+        g30.totalLinhas += 1
+        g30.totalQtdAberto += qa
+        g30.totalQtdSolicitada += Number(it.qtd_solicitada) || 0
+        g30.totalValorEmAberto += Number(it.valor_em_aberto) || 0
+        const pl = Number(it.preco_apos_desconto) || Number(it.preco_unitario) || 0
+        g30.totalValorLiquido += pl * (qa || 1)
+      }
+    }
+
     const list = Array.from(groupMap.values())
     for (const g of list) {
       const distinctOrders = new Set(g.items.map((i) => i.numero_pedido).filter(Boolean))
@@ -1564,10 +1689,12 @@ export default function PedidosAbertos() {
       g.totalClientes = distinctClients.size || 1
     }
 
-    // Ordem numérica do código (01, 20, 30, 90, 100...); "Sem depósito" ao final.
+    // Ordem numérica do código, MAS obedece a coluna escolhida no cabeçalho.
     list.sort((a, b) => {
       if (a.key === 'SEM_DEPOSITO') return 1
       if (b.key === 'SEM_DEPOSITO') return -1
+      const porColuna = comparaGruposPorColuna(a, b)
+      if (porColuna !== 0) return porColuna
       const na = parseInt(a.deposito, 10)
       const nb = parseInt(b.deposito, 10)
       if (!isNaN(na) && !isNaN(nb) && na !== nb) return na - nb
@@ -1630,10 +1757,12 @@ export default function PedidosAbertos() {
 
     const list = Array.from(groupMap.values())
 
-    // Ordena pelo número do pedido (numérico quando possível); "Sem Pedido" ao final
+    // Ordena pelo número do pedido, MAS obedece a coluna escolhida no cabeçalho.
     list.sort((a, b) => {
       if (a.key === 'SEM_PEDIDO') return 1
       if (b.key === 'SEM_PEDIDO') return -1
+      const porColuna = comparaGruposPorColuna(a, b)
+      if (porColuna !== 0) return porColuna
       const na = Number(a.numero_pedido)
       const nb = Number(b.numero_pedido)
       if (!Number.isNaN(na) && !Number.isNaN(nb) && na !== nb) return na - nb
@@ -1797,10 +1926,12 @@ export default function PedidosAbertos() {
       g.totalClientes = distinctClients.size || 1
     }
 
-    // Ordena alfabeticamente pelo nome do canal de faturamento; "Sem Canal de Faturamento" permanece ao final
+    // Ordena pelo canal de faturamento, MAS obedece a coluna escolhida no cabeçalho.
     list.sort((a, b) => {
       if (a.key === 'SEM_FATURAMENTO') return 1
       if (b.key === 'SEM_FATURAMENTO') return -1
+      const porColuna = comparaGruposPorColuna(a, b)
+      if (porColuna !== 0) return porColuna
       return a.canal_faturamento.localeCompare(b.canal_faturamento, 'pt-BR', {
         sensitivity: 'base',
       })
@@ -3059,11 +3190,7 @@ export default function PedidosAbertos() {
                                     Trân: {formatNumber(item.em_transito)}
                                   </span>
                                 </div>
-                                {item.deposito && (
-                                  <div className="text-[10px] text-slate-400 mt-0.5">
-                                    Depósito: {item.deposito}
-                                  </div>
-                                )}
+                                {renderDepositoInfo(item)}
                               </td>
                               <td className="p-3 whitespace-nowrap">
                                 {renderStatusCadastroCell(resolveClienteInfo(item).status_cadastro)}
@@ -3323,11 +3450,7 @@ export default function PedidosAbertos() {
                                     Trân: {formatNumber(item.em_transito)}
                                   </span>
                                 </div>
-                                {item.deposito && (
-                                  <div className="text-[10px] text-slate-400 mt-0.5">
-                                    Depósito: {item.deposito}
-                                  </div>
-                                )}
+                                {renderDepositoInfo(item)}
                               </td>
                               <td className="p-3 whitespace-nowrap">
                                 {renderStatusCadastroCell(resolveClienteInfo(item).status_cadastro)}
@@ -3628,11 +3751,7 @@ export default function PedidosAbertos() {
                                         Trân: {formatNumber(item.em_transito)}
                                       </span>
                                     </div>
-                                    {item.deposito && (
-                                      <div className="text-[10px] text-slate-400 mt-0.5">
-                                        Depósito: {item.deposito}
-                                      </div>
-                                    )}
+                                    {renderDepositoInfo(item)}
                                   </td>
                                   <td className="p-3 whitespace-nowrap">
                                     {renderStatusCadastroCell(
@@ -3716,13 +3835,25 @@ export default function PedidosAbertos() {
                             // por isso que o gerente não achava o item do depósito 30.
                             // Agora o nó de 'outros' EXIGE que exista estoque em outro
                             // depósito vendável e diz QUAL (badge "30 · Terceiros: 12 un").
+                            // DEPÓSITO 30 (Silvio, 09/12/2026): a ordem importa e cada linha
+                            // cai em UM nó só, para os totais fecharem.
+                            //   1º tem no 01  -> 'estoque'
+                            //   2º tem trânsito -> 'transito'
+                            //   3º tem no 30 (Terceiros) -> 'dep30'   <-- nó novo
+                            //   4º tem em outro vendável (20) -> 'outros'
+                            //   5º não tem em lugar nenhum -> 'zero'
+                            // O nó do 30 vem antes de 'outros' porque é o caso que ele pediu
+                            // e a fonte é confiável (estoque_sap/OITW); 'outros' continua
+                            // existindo para o depósito 20, cuja contagem vem do payload do SAP.
                             const disp = (
                               it: PedidoAberto,
-                            ): 'estoque' | 'transito' | 'outros' | 'zero' => {
+                            ): 'estoque' | 'transito' | 'dep30' | 'outros' | 'zero' => {
                               const est = Number(it.em_estoque) || 0
                               const tra = Number(it.em_transito) || 0
                               if (est > 0) return 'estoque'
                               if (tra > 0) return 'transito'
+                              const q30 = Number(it.deposito_30_qtd) || 0
+                              if (q30 > 0) return 'dep30'
                               const outros = Number(it.em_estoque_outros) || 0
                               if (outros > 0) return 'outros'
                               return 'zero'
@@ -3732,7 +3863,7 @@ export default function PedidosAbertos() {
                               titulo: string
                               descricao: string
                               linhas: typeof group.items
-                              tom: 'fechada' | 'estoque' | 'transito' | 'outros' | 'zero'
+                              tom: 'fechada' | 'estoque' | 'transito' | 'dep30' | 'outros' | 'zero'
                             }[] = [
                               {
                                 chave: 'fechada',
@@ -3754,6 +3885,14 @@ export default function PedidosAbertos() {
                                 descricao: 'sem estoque físico, produto em trânsito',
                                 linhas: porStatus.aberta.filter((i) => disp(i) === 'transito'),
                                 tom: 'transito',
+                              },
+                              {
+                                chave: 'aberta-dep30',
+                                titulo: 'Em estoque (Depósito 30)',
+                                descricao:
+                                  'item dos pedidos deste cliente que existe no Depósito 30 (Terceiros) — dá para transferir para o 01',
+                                linhas: porStatus.aberta.filter((i) => disp(i) === 'dep30'),
+                                tom: 'dep30',
                               },
                               {
                                 chave: 'aberta-outros',
@@ -3796,6 +3935,15 @@ export default function PedidosAbertos() {
                               // Âmbar: nem verde (tem no 01), nem azul (vem em
                               // trânsito), nem vermelho (não existe). É o caso de
                               // TRANSFERÊNCIA — existe, mas em outro depósito.
+                              // Teal = existe no depósito 30 (Terceiros). É o caso de
+                              // TRANSFERÊNCIA que ele pediu: some no 01, mas está lá.
+                              dep30: {
+                                linha: 'bg-teal-50/80 hover:bg-teal-100/70',
+                                ponto: 'bg-teal-500',
+                                botao: 'hover:bg-teal-200/60 text-teal-900',
+                                badge: 'text-teal-900 border-teal-400',
+                                titulo: 'text-teal-900',
+                              },
                               outros: {
                                 linha: 'bg-amber-50/80 hover:bg-amber-100/70',
                                 ponto: 'bg-amber-500',
@@ -4046,11 +4194,7 @@ export default function PedidosAbertos() {
                                               Tran: {formatNumber(item.em_transito)}
                                             </span>
                                           </div>
-                                          {item.deposito && (
-                                            <div className="text-[10px] text-slate-400 mt-0.5">
-                                              Deposito: {item.deposito}
-                                            </div>
-                                          )}
+                                          {renderDepositoInfo(item)}
                                         </td>
                                         <td className="p-3 whitespace-nowrap">
                                           {renderStatusCadastroCell(
@@ -4185,6 +4329,11 @@ export default function PedidosAbertos() {
                                 <div className="text-[10px] text-teal-700/80 font-semibold">
                                   Depósito da linha
                                 </div>
+                                {group.incluiOutros && (
+                                  <div className="text-[10px] text-teal-700 font-bold">
+                                    inclui itens de outros depósitos
+                                  </div>
+                                )}
                               </div>
                             )}
                           </td>
@@ -4320,11 +4469,7 @@ export default function PedidosAbertos() {
                                     Trân: {formatNumber(item.em_transito)}
                                   </span>
                                 </div>
-                                {item.deposito && (
-                                  <div className="text-[10px] text-slate-400 mt-0.5">
-                                    Depósito: {item.deposito}
-                                  </div>
-                                )}
+                                {renderDepositoInfo(item)}
                               </td>
 
                               <td className="p-3 whitespace-nowrap">
@@ -4607,11 +4752,7 @@ export default function PedidosAbertos() {
                                     Trân: {formatNumber(item.em_transito)}
                                   </span>
                                 </div>
-                                {item.deposito && (
-                                  <div className="text-[10px] text-slate-400 mt-0.5">
-                                    Depósito: {item.deposito}
-                                  </div>
-                                )}
+                                {renderDepositoInfo(item)}
                               </td>
 
                               {/* Status do Cadastro */}
@@ -4893,11 +5034,7 @@ export default function PedidosAbertos() {
                                     Trân: {formatNumber(item.em_transito)}
                                   </span>
                                 </div>
-                                {item.deposito && (
-                                  <div className="text-[10px] text-slate-400 mt-0.5">
-                                    Depósito: {item.deposito}
-                                  </div>
-                                )}
+                                {renderDepositoInfo(item)}
                               </td>
                               <td className="p-3 whitespace-nowrap">
                                 {renderStatusCadastroCell(resolveClienteInfo(item).status_cadastro)}
@@ -5040,11 +5177,7 @@ export default function PedidosAbertos() {
                             Trân: {formatNumber(item.em_transito)}
                           </span>
                         </div>
-                        {item.deposito && (
-                          <div className="text-[10px] text-slate-400 mt-0.5">
-                            Depósito: {item.deposito}
-                          </div>
-                        )}
+                        {renderDepositoInfo(item)}
                       </td>
                       <td className="p-3 whitespace-nowrap">
                         {renderStatusCadastroCell(resolveClienteInfo(item).status_cadastro)}
