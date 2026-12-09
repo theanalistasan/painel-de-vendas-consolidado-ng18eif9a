@@ -425,5 +425,6 @@ export interface PedidosAbertosStatsResult {
     tipoPn?: string[]
     categoria?: string[]
     grupoItem?: string[]
+    deposito?: string[]
   }
 }

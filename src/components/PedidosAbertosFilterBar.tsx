@@ -8,6 +8,21 @@ import type { CanalOption, CanalClienteOption } from '@/types/sales'
 import { GRUPO_ITEM_FILTER_OPTIONS } from '@/lib/grupo-categoria'
 import { cn } from '@/lib/utils'
 
+// Rótulo dos depósitos no seletor (pedido do Silvio, 09/12/2026). O valor é o
+// código normalizado que o endpoint espera (sem zero à esquerda); o nome é o
+// mesmo do Estoque Real, para as duas telas falarem a mesma língua.
+const NOMES_DEPOSITO_FILTRO: Record<string, string> = {
+  '1': 'Cotia-SP',
+  '2': 'Laboratório',
+  '3': 'Recompra',
+  '11': 'Fatura DT',
+  '12': 'Garantia Descarte',
+  '20': 'Itajaí-SC',
+  '30': 'Terceiros',
+  '100': 'Uso e Consumo',
+  '110': 'A-Baixar',
+}
+
 export interface PedidosAbertosFilters {
   canal: string[]
   canalClientes: string[]
@@ -18,6 +33,10 @@ export interface PedidosAbertosFilters {
   statusCadastro?: string[]
   tipoPn?: string[]
   grupoItem?: string[]
+  /** Depósitos onde o ITEM tem saldo (estoque_sap), não o depósito da linha.
+   *  Regra do Silvio, 09/12/2026: escolher um depósito e ver os pedidos em
+   *  aberto com itens daquele depósito. [] = todos. */
+  deposito?: string[]
 }
 
 export const EMPTY_PEDIDOS_ABERTOS_FILTERS: PedidosAbertosFilters = {
@@ -30,6 +49,7 @@ export const EMPTY_PEDIDOS_ABERTOS_FILTERS: PedidosAbertosFilters = {
   statusCadastro: [],
   tipoPn: [],
   grupoItem: [],
+  deposito: [],
 }
 
 export interface PedidosAbertosFilterBarProps {
@@ -48,6 +68,7 @@ export interface PedidosAbertosFilterBarProps {
     tipoPn?: string[]
     isLoadingTipoPn?: boolean
     onOpenTipoPn?: () => void
+    deposito?: string[]
   }
   showGrupoItemFilter?: boolean
   onApplyFilters?: (filters: PedidosAbertosFilters) => void
@@ -279,6 +300,7 @@ export default function PedidosAbertosFilterBar({
       (filters.statusCadastro?.length || 0) +
       (filters.tipoPn?.length || 0) +
       (filters.grupoItem?.length || 0) +
+      (filters.deposito?.length || 0) +
       (filters.ehCanal && filters.ehCanal !== 'todos' ? 1 : 0)
     )
   }, [filters])
@@ -597,6 +619,29 @@ export default function PedidosAbertosFilterBar({
                 isLoading={options.isLoadingTipoCliente}
                 emptyMessage="Importe a base de Tipo de Cliente (SAP)"
                 onOpen={options.onOpenTipoCliente}
+              />
+            </div>
+
+            {/* Depósito — onde o ITEM tem saldo (pedido do Silvio, 09/12/2026).
+                Não é o depósito da linha do pedido: 913 de 919 linhas estão em
+                '01', então filtrar por ele daria sempre a mesma lista. Aqui
+                filtra pelos depósitos com saldo na estoque_sap, o que responde
+                "pedidos em aberto com itens que estão neste depósito". */}
+            <div>
+              <Label className="text-[10px] font-bold text-slate-600 mb-1 block">
+                Depósito do Item
+              </Label>
+              <MultiSelectDropdown
+                label="Depósito do Item"
+                options={[...(options.deposito || [])]}
+                selected={localFilters.deposito || []}
+                onChange={(values) => setLocalFilters((prev) => ({ ...prev, deposito: values }))}
+                placeholder="Todos os depósitos"
+                highlight={(localFilters.deposito || []).length > 0}
+                emptyMessage="Rode a coleta de Estoque Real (SAP) para listar os depósitos"
+                getOptionLabel={(cod) =>
+                  NOMES_DEPOSITO_FILTRO[cod] ? `${cod} · ${NOMES_DEPOSITO_FILTRO[cod]}` : cod
+                }
               />
             </div>
 

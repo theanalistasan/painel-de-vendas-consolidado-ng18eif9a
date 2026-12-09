@@ -326,10 +326,14 @@ export default function PedidosAbertos() {
     // Obs.: o antigo filtro "Tipo de Item" (categoria) foi removido — Grupo do
     // Item (src/lib/grupo-categoria.ts) cumpre a mesma função.
     let grupoItemSalvo: string[] = []
+    let depositoSalvo: string[] = []
     try {
-      grupoItemSalvo = loadPedidosAbertosFiltrosFromSession().grupoItem || []
+      const local = loadPedidosAbertosFiltrosFromSession()
+      grupoItemSalvo = local.grupoItem || []
+      depositoSalvo = local.deposito || []
     } catch {
       grupoItemSalvo = []
+      depositoSalvo = []
     }
     try {
       const raw = sessionStorage.getItem('paineis_vendas_filters')
@@ -354,6 +358,7 @@ export default function PedidosAbertos() {
           statusCadastro: savedStatusCadastro,
           tipoPn: savedTipoPn,
           grupoItem: grupoItemSalvo,
+          deposito: depositoSalvo,
         }
       }
     } catch {
@@ -362,6 +367,7 @@ export default function PedidosAbertos() {
     return {
       ...EMPTY_PEDIDOS_ABERTOS_FILTERS,
       grupoItem: grupoItemSalvo,
+      deposito: depositoSalvo,
     }
   })
 
@@ -386,6 +392,7 @@ export default function PedidosAbertos() {
     statusCadastro?: string[]
     tipoPn?: string[]
     grupoItem?: string[]
+    deposito?: string[]
   }>({
     canais: [],
     canaisClientes: [],
@@ -394,6 +401,7 @@ export default function PedidosAbertos() {
     statusCadastro: [],
     tipoPn: [],
     grupoItem: [],
+    deposito: [],
   })
 
   const [statsLoading, setStatsLoading] = useState(false)
@@ -783,6 +791,12 @@ export default function PedidosAbertos() {
             statsPedidos.filterOptions.grupoItem && statsPedidos.filterOptions.grupoItem.length > 0
               ? statsPedidos.filterOptions.grupoItem
               : prev.grupoItem,
+          // Depósitos com saldo na estoque_sap; a opção só é oferecida se
+          // veio do backend (nunca sobrescreve com lista vazia).
+          deposito:
+            statsPedidos.filterOptions.deposito && statsPedidos.filterOptions.deposito.length > 0
+              ? statsPedidos.filterOptions.deposito
+              : prev.deposito,
         }))
         if (
           Array.isArray(statsPedidos.filterOptions.tipoCliente) &&
@@ -970,10 +984,12 @@ export default function PedidosAbertos() {
       items.sort((a, b) => comparePedidos(a, b, sortField, sortDir))
 
       setDashboardPedidos(items)
+      const hasDepositoFilter = Boolean(activeFilters.deposito && activeFilters.deposito.length > 0)
       const isCustomCadastroActive =
         hasTipoClienteFilter ||
         hasStatusCadastroFilter ||
         hasTipoPnFilter ||
+        hasDepositoFilter ||
         activeStatusLinha !== 'todos'
 
       const computedTotalItems =
@@ -1089,7 +1105,10 @@ export default function PedidosAbertos() {
     // Grupo do Item tem persistência própria em sessionStorage
     // (helpers PedidosAbertosFiltrosLocal); [] = todos os grupos.
     try {
-      savePedidosAbertosFiltrosToSession({ grupoItem: newFilters.grupoItem || [] })
+      savePedidosAbertosFiltrosToSession({
+        grupoItem: newFilters.grupoItem || [],
+        deposito: newFilters.deposito || [],
+      })
     } catch {
       // ignora se sessionStorage indisponível
     }
@@ -1115,7 +1134,10 @@ export default function PedidosAbertos() {
       // ignora se sessionStorage indisponível
     }
     try {
-      savePedidosAbertosFiltrosToSession({ grupoItem: applied.grupoItem || [] })
+      savePedidosAbertosFiltrosToSession({
+        grupoItem: applied.grupoItem || [],
+        deposito: applied.deposito || [],
+      })
     } catch {
       // ignora se sessionStorage indisponível
     }

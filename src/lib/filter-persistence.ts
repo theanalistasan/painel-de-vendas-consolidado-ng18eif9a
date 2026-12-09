@@ -397,10 +397,13 @@ const PEDIDOS_ABERTOS_STORAGE_KEY = 'pedidos_abertos_filtros'
 export interface PedidosAbertosFiltroLocal {
   /** Grupos derivados (Tintas, Acessórios, Peças, Equipamentos, Outros); [] = todos */
   grupoItem: string[]
+  /** Depósitos onde o ITEM tem saldo; [] = todos. Ver regra de 09/12/2026. */
+  deposito?: string[]
 }
 
 export const EMPTY_PEDIDOS_ABERTOS_FILTRO_LOCAL: PedidosAbertosFiltroLocal = {
   grupoItem: [],
+  deposito: [],
 }
 
 const normalizeFiltroArray = (val: unknown): string[] => {
@@ -424,6 +427,7 @@ export function loadPedidosAbertosFiltrosFromSession(): PedidosAbertosFiltroLoca
     const parsed = JSON.parse(raw) as Partial<PedidosAbertosFiltroLocal> | null
     return {
       grupoItem: normalizeFiltroArray(parsed?.grupoItem),
+      deposito: normalizeFiltroArray(parsed?.deposito),
     }
   } catch {
     return { ...EMPTY_PEDIDOS_ABERTOS_FILTRO_LOCAL }

@@ -386,6 +386,56 @@ routerAdd(
       }
     }
 
+    // ── FILTRO POR DEPÓSITO (pedido do Silvio, 09/12/2026) ─────────────
+    //
+    // POR QUE: ele quer escolher um depósito e ver os pedidos em aberto com
+    // itens DAQUELE depósito. O campo `deposito` da própria linha NÃO serve:
+    // em 919 linhas da carteira, 913 estão em '01' e 6 em '90' — é o depósito
+    // de faturamento do pedido, não onde o item está. Filtrar por ele daria
+    // sempre a mesma lista.
+    //
+    // O que responde a pergunta é "onde este item TEM saldo", e essa leitura
+    // vem da estoque_sap (alimentada pelo OITW do SAP, com os 9 depósitos
+    // coletados desde 08/12).
+    //
+    // ARMADILHA DE FORMATO: estoque_sap guarda o depósito sem zero à esquerda
+    // ('1', '20'), enquanto pedidos_abertos usa '01' e '90'. Por isso comparo
+    // sempre normalizado.
+    const depositoNormSql = (col) =>
+      'CASE WHEN substr(TRIM(' +
+      col +
+      "), 1, 1) = '0' THEN substr(TRIM(" +
+      col +
+      '), 2) ELSE TRIM(' +
+      col +
+      ') END'
+    const depFilter = Array.isArray(f.deposito)
+      ? f.deposito
+      : f.deposito
+        ? String(f.deposito).split(',')
+        : []
+    const depNorm = depFilter
+      .map((d) => String(d == null ? '' : d).trim())
+      .filter((d) => d !== '' && d !== 'TODOS')
+      .map((d) => (d.charAt(0) === '0' ? d.substring(1) : d))
+      .filter((d, i, a) => a.indexOf(d) === i)
+    if (depNorm.length > 0) {
+      const depConds = []
+      for (let dIdx = 0; dIdx < depNorm.length; dIdx++) {
+        const dSql = "'" + sqlEsc(depNorm[dIdx]) + "'"
+        depConds.push(
+          'EXISTS (SELECT 1 FROM estoque_sap es WHERE ' +
+            "UPPER(TRIM(es.codigo_item)) = UPPER(TRIM(COALESCE(pedidos_abertos.codigo_item, '')))" +
+            ' AND ' +
+            depositoNormSql('es.deposito') +
+            ' = ' +
+            dSql +
+            ' AND COALESCE(es.quantidade_estoque, 0) > 0)',
+        )
+      }
+      whereClauses.push('(' + depConds.join(' OR ') + ')')
+    }
+
     // TAREFA 1: Desabilitar o produto "SERVICOS" em todas as visões
     whereClauses.push("(UPPER(TRIM(COALESCE(codigo_item, ''))) != 'SERVICOS')")
 
@@ -1019,6 +1069,45 @@ routerAdd(
       }
     }
 
+    // ── FILTRO POR DEPÓSITO (espelho do que a listagem faz) ─────────────
+    // Os KPIs e o ranking TÊM de responder ao mesmo recorte da lista: se a
+    // tela mostra 40 linhas do depósito 30 e o card continua com o total
+    // geral, o gestor lê dois números diferentes para o mesmo filtro.
+    const depositoNormSqlStats = (col) =>
+      'CASE WHEN substr(TRIM(' +
+      col +
+      "), 1, 1) = '0' THEN substr(TRIM(" +
+      col +
+      '), 2) ELSE TRIM(' +
+      col +
+      ') END'
+    const depFilterStats = Array.isArray(f.deposito)
+      ? f.deposito
+      : f.deposito
+        ? String(f.deposito).split(',')
+        : []
+    const depNormStats = depFilterStats
+      .map((d) => String(d == null ? '' : d).trim())
+      .filter((d) => d !== '' && d !== 'TODOS')
+      .map((d) => (d.charAt(0) === '0' ? d.substring(1) : d))
+      .filter((d, i, a) => a.indexOf(d) === i)
+    if (depNormStats.length > 0) {
+      const depCondsStats = []
+      for (let dIdx = 0; dIdx < depNormStats.length; dIdx++) {
+        const dSql = "'" + sqlEsc(depNormStats[dIdx]) + "'"
+        depCondsStats.push(
+          'EXISTS (SELECT 1 FROM estoque_sap es WHERE ' +
+            "UPPER(TRIM(es.codigo_item)) = UPPER(TRIM(COALESCE(pedidos_abertos.codigo_item, '')))" +
+            ' AND ' +
+            depositoNormSqlStats('es.deposito') +
+            ' = ' +
+            dSql +
+            ' AND COALESCE(es.quantidade_estoque, 0) > 0)',
+        )
+      }
+      paWhereClauses.push('(' + depCondsStats.join(' OR ') + ')')
+    }
+
     // TAREFA 1: Desabilitar o produto "SERVICOS" em todas as visões
     paWhereClauses.push("(UPPER(TRIM(COALESCE(codigo_item, ''))) != 'SERVICOS')")
 
@@ -1339,6 +1428,38 @@ routerAdd(
       console.warn('pedidos_abertos stats: categoria options err:', catErr)
     }
 
+    // Opções de Depósito para o filtro (09/12/2026): vêm da estoque_sap e não
+    // do campo `deposito` de pedidos_abertos. O motivo é o mesmo do filtro: o
+    // campo da linha diz onde o pedido fatura (913 de 919 em '01'), enquanto a
+    // pergunta do gestor é onde o ITEM tem saldo. Oferecer '01' e '90' aqui
+    // daria duas opções e nenhuma delas filtra nada de verdade.
+    let depositoOptions = []
+    try {
+      const depRows = arrayOf(new DynamicModel({ dep: '' }))
+      const depExpr =
+        "CASE WHEN substr(TRIM(deposito), 1, 1) = '0' THEN substr(TRIM(deposito), 2) ELSE TRIM(deposito) END"
+      $app
+        .db()
+        .newQuery(
+          'SELECT DISTINCT ' +
+            depExpr +
+            ' AS dep FROM estoque_sap WHERE COALESCE(quantidade_estoque, 0) > 0',
+        )
+        .all(depRows)
+      for (let i = 0; i < depRows.length; i++) {
+        const val = (depRows[i].dep || '').trim()
+        if (val) depositoOptions.push(val)
+      }
+      depositoOptions.sort((a, b) => {
+        const na = parseInt(a, 10)
+        const nb = parseInt(b, 10)
+        if (!isNaN(na) && !isNaN(nb) && na !== nb) return na - nb
+        return a.localeCompare(b)
+      })
+    } catch (depOptErr) {
+      console.warn('pedidos_abertos stats: deposito options err:', depOptErr)
+    }
+
     const statsPayload = {
       kpis: {
         valorTotalAberto,
@@ -1355,6 +1476,7 @@ routerAdd(
         statusCadastro: statusCadastroOptions,
         tipoPn: tipoPnOptions,
         categoria: categoriaOptions,
+        deposito: depositoOptions,
       },
     }
 
