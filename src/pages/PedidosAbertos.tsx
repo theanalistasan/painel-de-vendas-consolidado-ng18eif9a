@@ -107,6 +107,7 @@ type ViewMode =
   | 'cliente'
   | 'tipo_cliente'
   | 'pedido'
+  | 'deposito'
   | 'detalhado'
 
 export type StatusLinhaFilter = 'todos' | 'Aberta' | 'Fechada' | 'Parcial'
@@ -171,6 +172,25 @@ const matchesStatusLinha = (
 interface TipoClienteGroup {
   key: string
   tipo_cliente: string
+  totalPedidos: number
+  totalLinhas: number
+  totalClientes: number
+  totalQtdAberto: number
+  totalQtdSolicitada: number
+  totalValorEmAberto: number
+  totalValorLiquido: number
+  items: PedidoAberto[]
+}
+
+/** Agrupamento por Depósito da linha do pedido (pedido do Silvio, 09/12/2026).
+ *  Usa o campo `deposito` da própria linha — a escolha dele foi explícita:
+ *  "Agrupar pelo depósito da linha do pedido, mesmo com quase tudo em 01".
+ *  A distribuição real hoje é 913 linhas em '01' e 6 em '90'.
+ *  Não confundir com o FILTRO "Depósito do Item", que lê a estoque_sap e
+ *  responde onde o item tem saldo — são perguntas diferentes. */
+interface DepositoGrupo {
+  key: string
+  deposito: string
   totalPedidos: number
   totalLinhas: number
   totalClientes: number
@@ -261,6 +281,7 @@ export default function PedidosAbertos() {
   const [expandedCanais, setExpandedCanais] = useState<Set<string>>(new Set())
   const [expandedFaturamentos, setExpandedFaturamentos] = useState<Set<string>>(new Set())
   const [expandedPedidos, setExpandedPedidos] = useState<Set<string>>(new Set())
+  const [expandedDepositos, setExpandedDepositos] = useState<Set<string>>(new Set())
   // Status padrão ao abrir: 'Aberta' (pedido do usuário). Sem persistência —
   // toda abertura da página começa com o filtro padrão.
   const [statusLinhaFilter, setStatusLinhaFilter] = useState<StatusLinhaFilter>('Aberta')
@@ -1464,6 +1485,101 @@ export default function PedidosAbertos() {
     return list
   }, [viewMode, allFilteredPedidos, paginatedPedidos, tiposClienteMap, comparePedidos])
 
+  // Agrupamento por Depósito da LINHA do pedido (Silvio, 09/12/2026).
+  //
+  // Escolha explícita dele: "Agrupar pelo depósito da linha do pedido, mesmo
+  // com quase tudo em 01". Hoje a carteira tem 913 linhas em '01' e 6 em '90',
+  // então o resultado são dois grupos — e é o que ele pediu.
+  //
+  // NOME DO DEPÓSITO: '01' e '90' não dizem nada numa tela de gestão, então o
+  // cabeçalho mostra o código E o nome. O mapa abaixo segue os mesmos nomes do
+  // Estoque Real; '90' é Envio Direto (não é um dos 9 depósitos coletados,
+  // aparece só na carteira). Código desconhecido mostra "Depósito NN" em vez
+  // de ficar sem rótulo.
+  const NOMES_DEPOSITO_LINHA: Record<string, string> = {
+    '1': 'Vendas Cotia-SP',
+    '01': 'Vendas Cotia-SP',
+    '2': 'Laboratório',
+    '02': 'Laboratório',
+    '3': 'Recompra',
+    '03': 'Recompra',
+    '11': 'Fatura DT',
+    '12': 'Garantia Descarte',
+    '20': 'Vendas Itajaí-SC',
+    '30': 'Depósito em Terceiros',
+    '90': 'Envio Direto',
+    '100': 'Uso e Consumo',
+    '110': 'A-Baixar',
+  }
+
+  const depositoGroups: DepositoGrupo[] = useMemo(() => {
+    if (viewMode !== 'deposito') return []
+    const sourceItems = allFilteredPedidos.length > 0 ? allFilteredPedidos : paginatedPedidos
+
+    const groupMap = new Map<string, DepositoGrupo>()
+
+    for (const item of sourceItems) {
+      const rawDep = (item.deposito || '').trim()
+      const isSemDep = !rawDep || rawDep === '-'
+      const key = isSemDep ? 'SEM_DEPOSITO' : rawDep
+      const label = isSemDep ? 'Sem depósito' : rawDep
+
+      let group = groupMap.get(key)
+      if (!group) {
+        group = {
+          key,
+          deposito: label,
+          totalPedidos: 0,
+          totalLinhas: 0,
+          totalClientes: 0,
+          totalQtdAberto: 0,
+          totalQtdSolicitada: 0,
+          totalValorEmAberto: 0,
+          totalValorLiquido: 0,
+          items: [],
+        }
+        groupMap.set(key, group)
+      }
+
+      group.items.push(item)
+      group.totalLinhas += 1
+      const qtdAbertoNum = Number(item.qtd_aberto) || 0
+      const qtdSolNum = Number(item.qtd_solicitada) || 0
+      const valorEmAbertoNum = Number(item.valor_em_aberto) || 0
+      const precoLiq = Number(item.preco_apos_desconto) || Number(item.preco_unitario) || 0
+
+      group.totalQtdAberto += qtdAbertoNum
+      group.totalQtdSolicitada += qtdSolNum
+      group.totalValorEmAberto += valorEmAbertoNum
+      group.totalValorLiquido += precoLiq * (qtdAbertoNum || 1)
+    }
+
+    const list = Array.from(groupMap.values())
+    for (const g of list) {
+      const distinctOrders = new Set(g.items.map((i) => i.numero_pedido).filter(Boolean))
+      g.totalPedidos = distinctOrders.size || g.totalLinhas
+      const distinctClients = new Set(
+        g.items.map((i) => (i.codigo_cliente || i.nome_cliente || '').trim()).filter(Boolean),
+      )
+      g.totalClientes = distinctClients.size || 1
+    }
+
+    // Ordem numérica do código (01, 20, 30, 90, 100...); "Sem depósito" ao final.
+    list.sort((a, b) => {
+      if (a.key === 'SEM_DEPOSITO') return 1
+      if (b.key === 'SEM_DEPOSITO') return -1
+      const na = parseInt(a.deposito, 10)
+      const nb = parseInt(b.deposito, 10)
+      if (!isNaN(na) && !isNaN(nb) && na !== nb) return na - nb
+      return a.deposito.localeCompare(b.deposito, 'pt-BR', { sensitivity: 'base' })
+    })
+    list.forEach((g) => {
+      g.items.sort((a, b) => comparePedidos(a, b))
+    })
+
+    return list
+  }, [viewMode, allFilteredPedidos, paginatedPedidos, comparePedidos])
+
   // Agrupamento por Número do Pedido: consolida todas as linhas de cada pedido
   const pedidoGroups: PedidoGroup[] = useMemo(() => {
     if (viewMode !== 'pedido') return []
@@ -1530,6 +1646,26 @@ export default function PedidosAbertos() {
   }, [viewMode, allFilteredPedidos, paginatedPedidos, comparePedidos])
 
   // Controles de expansão e colapso por Tipo de Cliente (com persistência na sessão)
+  const toggleDepositoGroup = (key: string) => {
+    setExpandedDepositos((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) {
+        next.delete(key)
+      } else {
+        next.add(key)
+      }
+      return next
+    })
+  }
+
+  const collapseAllDepositos = () => {
+    setExpandedDepositos(new Set())
+  }
+
+  const expandAllDepositos = () => {
+    setExpandedDepositos(new Set(depositoGroups.map((g) => g.key)))
+  }
+
   const toggleTipoClienteGroup = (key: string) => {
     setExpandedTiposCliente((prev) => {
       const next = new Set(prev)
@@ -2314,7 +2450,29 @@ export default function PedidosAbertos() {
                   <Users className="w-3 h-3" />
                   Tipo de Cliente
                 </button>
-                {/* 6. Agrupado por Pedido */}
+                {/* 6. Agrupado por Depósito da linha do pedido (Silvio, 09/12/2026) */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setViewMode('deposito')
+                    setExpandedClients(new Set())
+                    setExpandedCanais(new Set())
+                    setExpandedFaturamentos(new Set())
+                    setExpandedTiposCliente(new Set())
+                    setExpandedPedidos(new Set())
+                  }}
+                  className={cn(
+                    'px-2.5 py-1 text-[11px] font-bold rounded-md transition-all cursor-pointer flex items-center gap-1',
+                    viewMode === 'deposito'
+                      ? 'bg-white text-[#0B6E99] shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900',
+                  )}
+                  title="Agrupar e colapsar pelo Depósito da linha do pedido somando todos os valores"
+                >
+                  <Boxes className="w-3 h-3" />
+                  Agrupado por Depósito
+                </button>
+                {/* 7. Agrupado por Pedido */}
                 <button
                   type="button"
                   onClick={() => {
@@ -3942,6 +4100,271 @@ export default function PedidosAbertos() {
                               )
                             })
                           })()}
+                      </React.Fragment>
+                    )
+                  })
+                ) : viewMode === 'deposito' ? (
+                  /* MODO AGRUPADO / COLAPSÁVEL POR DEPÓSITO DA LINHA DO PEDIDO */
+                  depositoGroups.map((group) => {
+                    const isExpanded = expandedDepositos.has(group.key)
+                    const isSemDep = group.key === 'SEM_DEPOSITO'
+                    const nomeDep = NOMES_DEPOSITO_LINHA[group.deposito]
+                    return (
+                      <React.Fragment key={group.key}>
+                        {/* Linha consolidada do depósito */}
+                        <tr
+                          onClick={() => toggleDepositoGroup(group.key)}
+                          className={cn(
+                            'cursor-pointer transition-colors border-y border-slate-200/80 font-semibold select-none',
+                            isExpanded
+                              ? 'bg-teal-50/80 hover:bg-teal-100/70 text-slate-900'
+                              : isSemDep
+                                ? 'bg-slate-50/90 hover:bg-slate-100/80 text-slate-600'
+                                : 'bg-teal-50/40 hover:bg-teal-100/50 text-slate-800',
+                          )}
+                          title={
+                            isExpanded
+                              ? 'Clique para recolher os pedidos deste depósito'
+                              : 'Clique para expandir os pedidos deste depósito'
+                          }
+                        >
+                          <td className="py-2.5 px-2 text-center align-middle">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                toggleDepositoGroup(group.key)
+                              }}
+                              className="p-1 rounded hover:bg-teal-200/60 text-teal-800 focus:outline-hidden transition-colors"
+                            >
+                              {isExpanded ? (
+                                <ChevronDown className="w-4 h-4 text-teal-700" />
+                              ) : (
+                                <ChevronRight className="w-4 h-4 text-slate-500" />
+                              )}
+                            </button>
+                          </td>
+
+                          <td className="p-3 min-w-[200px]">
+                            <div className="font-bold text-slate-800 text-xs">
+                              {group.totalClientes} cliente(s) distinto(s)
+                            </div>
+                            <div className="text-[11px] text-slate-400">
+                              {group.items.length} itens no depósito
+                            </div>
+                          </td>
+
+                          <td className="p-3 text-right whitespace-nowrap font-black text-teal-950 text-sm bg-teal-100/50">
+                            {formatCurrency(group.totalValorEmAberto)}
+                          </td>
+
+                          <td className="p-3 text-center text-slate-300">-</td>
+
+                          <td className="p-3 font-semibold text-slate-900 whitespace-nowrap">
+                            <Badge
+                              variant="outline"
+                              className="text-xs bg-white text-teal-800 border-teal-200 font-bold"
+                            >
+                              {group.totalPedidos} pedido(s) • {group.totalLinhas} lin.
+                            </Badge>
+                          </td>
+
+                          <td className="p-3 text-slate-500 whitespace-nowrap text-[11px]">
+                            {isExpanded ? 'Detalhamento ▼' : 'Consolidado ▲'}
+                          </td>
+
+                          <td className="p-3 whitespace-nowrap min-w-[180px]">
+                            {isSemDep ? (
+                              <span className="text-slate-500 font-bold italic">Sem depósito</span>
+                            ) : (
+                              <div className="space-y-0.5">
+                                <span className="inline-block text-xs font-black text-teal-900">
+                                  {group.deposito}
+                                  {nomeDep ? ` · ${nomeDep}` : ''}
+                                </span>
+                                <div className="text-[10px] text-teal-700/80 font-semibold">
+                                  Depósito da linha
+                                </div>
+                              </div>
+                            )}
+                          </td>
+
+                          <td className="p-3 text-center whitespace-nowrap">
+                            <Badge
+                              variant="secondary"
+                              className="text-[10px] font-bold bg-teal-100 text-teal-900 border border-teal-200"
+                            >
+                              {isExpanded ? 'Expandido' : 'Colapsado'}
+                            </Badge>
+                          </td>
+
+                          <td className="p-3 text-center text-slate-300">-</td>
+                          <td className="p-3 text-center text-slate-300">-</td>
+                          <td className="p-3 text-center text-slate-300">-</td>
+
+                          <td className="p-3 text-slate-600 text-[11px]">
+                            <span className="font-bold text-slate-800">
+                              {group.totalLinhas} item(ns)
+                            </span>
+                            <span className="text-slate-400 ml-1">pendente(s)</span>
+                          </td>
+
+                          <td className="p-3 text-center whitespace-nowrap">
+                            <div className="font-extrabold text-slate-900">
+                              {formatNumber(group.totalQtdAberto)}
+                            </div>
+                            <div className="text-[10px] text-slate-400">
+                              de {formatNumber(group.totalQtdSolicitada)} solicit.
+                            </div>
+                          </td>
+
+                          <td className="p-3 text-right text-slate-600 whitespace-nowrap font-medium text-[11px]">
+                            {group.totalQtdAberto > 0
+                              ? formatCurrency(group.totalValorEmAberto / group.totalQtdAberto)
+                              : '-'}
+                            <span className="block text-[9px] text-slate-400">preço médio</span>
+                          </td>
+                        </tr>
+
+                        {/* Linhas detalhadas quando expandido */}
+                        {isExpanded &&
+                          group.items.map((item) => (
+                            <tr
+                              key={item.id}
+                              className="bg-white hover:bg-slate-50/80 transition-colors border-b border-slate-100/80"
+                            >
+                              <td className="py-2.5 px-2 text-center text-slate-300">
+                                <span className="inline-block w-1.5 h-1.5 rounded-full bg-slate-300" />
+                              </td>
+
+                              <td className="p-3 min-w-[200px]">
+                                <div
+                                  className="font-medium text-slate-800 truncate"
+                                  title={item.nome_cliente}
+                                >
+                                  {item.nome_cliente || 'Cliente não identificado'}
+                                </div>
+                                {item.codigo_cliente && (
+                                  <div className="text-[11px] text-slate-400 font-mono">
+                                    {item.codigo_cliente}
+                                  </div>
+                                )}
+                              </td>
+
+                              <td className="p-3 text-right whitespace-nowrap font-bold text-amber-700">
+                                {formatCurrency(Number(item.valor_em_aberto) || 0)}
+                              </td>
+
+                              <td className="p-3 whitespace-nowrap">
+                                {item.nome_canal ? (
+                                  <div className="space-y-0.5">
+                                    <span className="inline-block text-[11px] font-bold text-[#0B6E99]">
+                                      {item.nome_canal}
+                                    </span>
+                                    {item.deploy && (
+                                      <div className="text-[10px] text-slate-500 font-medium">
+                                        Deploy: {item.deploy}
+                                      </div>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <span className="text-slate-400 text-[11px] italic">—</span>
+                                )}
+                              </td>
+
+                              <td className="p-3 font-semibold text-slate-900 whitespace-nowrap">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="font-mono text-xs text-[#0B6E99] font-bold">
+                                    {item.numero_pedido}
+                                  </span>
+                                  <span className="text-[11px] text-slate-400">
+                                    / L{item.linha}
+                                  </span>
+                                </div>
+                              </td>
+
+                              <td className="p-3 text-slate-600 whitespace-nowrap">
+                                {item.data_pedido ? formatDate(item.data_pedido) : '-'}
+                              </td>
+
+                              <td className="p-3 whitespace-nowrap">
+                                {renderTipoClienteBadge(resolveClienteInfo(item).tipo_cliente)}
+                              </td>
+
+                              <td className="p-3 text-center whitespace-nowrap">
+                                <Badge
+                                  variant="outline"
+                                  className={
+                                    item.status_linha?.toLowerCase() === 'fechada'
+                                      ? 'bg-slate-100 text-slate-600 border-slate-200'
+                                      : 'bg-amber-50 text-amber-700 border-amber-200 font-semibold'
+                                  }
+                                >
+                                  {item.status_linha || 'Aberta'}
+                                </Badge>
+                              </td>
+
+                              <td className="p-3 text-center whitespace-nowrap text-[11px]">
+                                <div className="flex items-center justify-center gap-2">
+                                  <span
+                                    className={`font-semibold ${item.em_estoque > 0 ? 'text-emerald-600' : 'text-slate-400'}`}
+                                    title="Em Estoque"
+                                  >
+                                    Est: {formatNumber(item.em_estoque)}
+                                  </span>
+                                  <span className="text-slate-300">|</span>
+                                  <span
+                                    className={`font-semibold ${item.em_transito > 0 ? 'text-sky-600' : 'text-slate-400'}`}
+                                    title="Em Trânsito"
+                                  >
+                                    Trân: {formatNumber(item.em_transito)}
+                                  </span>
+                                </div>
+                                {item.deposito && (
+                                  <div className="text-[10px] text-slate-400 mt-0.5">
+                                    Depósito: {item.deposito}
+                                  </div>
+                                )}
+                              </td>
+
+                              <td className="p-3 whitespace-nowrap">
+                                {renderStatusCadastroCell(resolveClienteInfo(item).status_cadastro)}
+                              </td>
+
+                              <td className="p-3 whitespace-nowrap">
+                                {renderTipoPnCell(resolveClienteInfo(item).tipo_pn)}
+                              </td>
+
+                              <td className="p-3 min-w-[220px]">
+                                <div className="font-mono text-xs font-semibold text-slate-800">
+                                  {item.codigo_item || '-'}
+                                </div>
+                                <div
+                                  className="text-[11px] text-slate-600 truncate"
+                                  title={item.descricao_item}
+                                >
+                                  {item.descricao_item || '-'}
+                                </div>
+                              </td>
+
+                              <td className="p-3 text-center whitespace-nowrap">
+                                <div className="font-bold text-slate-900">
+                                  {formatNumber(item.qtd_aberto)}
+                                </div>
+                                <div className="text-[10px] text-slate-400">
+                                  de {formatNumber(item.qtd_solicitada)} ped.
+                                </div>
+                              </td>
+
+                              <td className="p-3 text-right text-slate-700 whitespace-nowrap font-medium">
+                                {formatCurrency(
+                                  Number(item.preco_apos_desconto) ||
+                                    Number(item.preco_unitario) ||
+                                    0,
+                                )}
+                              </td>
+                            </tr>
+                          ))}
                       </React.Fragment>
                     )
                   })
