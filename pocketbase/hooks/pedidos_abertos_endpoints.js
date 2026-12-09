@@ -1438,13 +1438,14 @@ routerAdd(
       const depRows = arrayOf(new DynamicModel({ dep: '' }))
       const depExpr =
         "CASE WHEN substr(TRIM(deposito), 1, 1) = '0' THEN substr(TRIM(deposito), 2) ELSE TRIM(deposito) END"
+      // Lista TODOS os depósitos coletados, inclusive os que hoje estão com
+      // saldo zero (é o caso do 20 · Vendas Itajaí-SC: 2.799 itens cadastrados
+      // e nenhum com estoque). Esconder o depósito da lista faria o gestor
+      // achar que ele não existe; mostrando-o com zero pedidos, ele vê que a
+      // carteira não tem item ali — que é a resposta que ele procura.
       $app
         .db()
-        .newQuery(
-          'SELECT DISTINCT ' +
-            depExpr +
-            ' AS dep FROM estoque_sap WHERE COALESCE(quantidade_estoque, 0) > 0',
-        )
+        .newQuery('SELECT DISTINCT ' + depExpr + ' AS dep FROM estoque_sap')
         .all(depRows)
       for (let i = 0; i < depRows.length; i++) {
         const val = (depRows[i].dep || '').trim()
