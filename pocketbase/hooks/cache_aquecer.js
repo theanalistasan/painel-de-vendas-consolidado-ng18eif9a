@@ -230,7 +230,21 @@ routerAdd('POST', '/backend/v1/cache/aquecer', (e) => {
   alvos.push({ rotulo: 'sem-periodo:core', filtros: fs([], []), parts: 'core', vc: false })
   alvos.push({ rotulo: 'sem-periodo:charts', filtros: fs([], []), parts: 'charts', vc: false })
   // Setup (Filtros Globais): pede ALL COM a lista vendedor>cliente.
-  alvos.push({ rotulo: 'setup:all+vc', filtros: fs([], []), parts: null, vc: true })
+  //
+  // CORRIGIDO 09/12/2026: este e o alvo mais caro (36,6 s a frio) e o unico
+  // que alimenta o alerta "Nao foi possivel carregar as opcoes dinamicas dos
+  // filtros". Ele gravava com `skipHistoricos=true`, mas `FiltrosGlobais.tsx`
+  // chama `fetchDashboardStats(filters, { includeVendedorCliente: true })`
+  // SEM skipHistoricos — e o flag entra na chave ('sh:'), entao o aquecimento
+  // gravava `v5:vc:sh:...` e a tela lia `v5:vc:...`: cache quente que ninguem
+  // achava. Por isso `sh: false` aqui.
+  alvos.push({
+    rotulo: 'setup:all+vc',
+    filtros: fs([], []),
+    parts: null,
+    vc: true,
+    sh: false,
+  })
 
   const montaCorpo = (alvo) => {
     const body = { filters: alvo.filtros }
@@ -240,7 +254,11 @@ routerAdd('POST', '/backend/v1/cache/aquecer', (e) => {
     // 08/12 e nenhuma tela as pede no dashboard. Sem esta flag o aquecimento
     // gravaria a chave v4/sem-'sh' (o cacheKey v5 inclui 'sh:'), pagando ~0,3 s
     // por alvo para aquecer uma entrada que ninguém lê.
-    body.skipHistoricos = true
+    //
+    // 09/12/2026: virou condicional. As telas de dashboard (Geral, Canais)
+    // mandam skipHistoricos=true e continuam assim; o Filtros Globais NAO
+    // manda, e por isso o alvo dele usa `sh: false` para gravar a mesma chave.
+    body.skipHistoricos = alvo.sh !== false
     return body
   }
 

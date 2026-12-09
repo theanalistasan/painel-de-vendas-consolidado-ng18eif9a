@@ -3044,6 +3044,11 @@ var __dashboardStatsHandler = (e) => {
         // Efeito: o cache do dia fica quente entre cargas, que e a janela real
         // de uso do painel.
         const TTL_MS = 1800000
+        // CORRIGIDO 09/12/2026: a constante acima dizia 30 min desde 05/12,
+        // mas o `expiresAt` abaixo gravava 300000 (5 min) na marra. O cron de
+        // aquecimento roda de 20 em 20 min, então 3 de cada 4 janelas de 5 min
+        // ficavam SEM cache — era aí que o Silvio sentia "alguns segundos que
+        // elas não carregam". Agora o código usa a constante.
         globalThis.__skipDashboardCache.set(cacheKey, {
           data: responsePayload,
           expiresAt: Date.now() + TTL_MS,
