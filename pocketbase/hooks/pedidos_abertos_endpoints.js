@@ -420,20 +420,40 @@ routerAdd(
       .map((d) => (d.charAt(0) === '0' ? d.substring(1) : d))
       .filter((d, i, a) => a.indexOf(d) === i)
     if (depNorm.length > 0) {
-      const depConds = []
-      for (let dIdx = 0; dIdx < depNorm.length; dIdx++) {
-        const dSql = "'" + sqlEsc(depNorm[dIdx]) + "'"
-        depConds.push(
-          'EXISTS (SELECT 1 FROM estoque_sap es WHERE ' +
-            "UPPER(TRIM(es.codigo_item)) = UPPER(TRIM(COALESCE(pedidos_abertos.codigo_item, '')))" +
-            ' AND ' +
-            depositoNormSql('es.deposito') +
-            ' = ' +
-            dSql +
-            ' AND COALESCE(es.quantidade_estoque, 0) > 0)',
+      // PERFORMANCE (medido 09/12): um EXISTS correlacionado com UPPER/TRIM dos
+      // DOIS lados anula o índice de estoque_sap e a listagem levou 7,2 s;
+      // o stats levou 28,8 s e o gateway cortou (broken pipe) — a tela então
+      // exibia "0 pedidos" com o filtro aplicado. Trocado por uma consulta
+      // única que materializa os códigos do depósito e um IN simples.
+      const depCods = []
+      try {
+        const codRows = arrayOf(new DynamicModel({ ci: '' }))
+        $app
+          .db()
+          .newQuery(
+            'SELECT DISTINCT codigo_item AS ci FROM estoque_sap WHERE ' +
+              depositoNormSql('deposito') +
+              ' IN (' +
+              depNorm.map((d) => "'" + sqlEsc(d) + "'").join(',') +
+              ') AND COALESCE(quantidade_estoque, 0) > 0',
+          )
+          .all(codRows)
+        for (let cIdx = 0; cIdx < codRows.length; cIdx++) {
+          const ci = (codRows[cIdx].ci || '').trim()
+          if (ci) depCods.push(ci)
+        }
+      } catch (depCodsErr) {
+        console.warn('pedidos_abertos list: deposito codigos err:', depCodsErr)
+      }
+      if (depCods.length === 0) {
+        whereClauses.push('1=0')
+      } else {
+        whereClauses.push(
+          "UPPER(TRIM(COALESCE(codigo_item, ''))) IN (" +
+            depCods.map((c) => "'" + sqlEsc(c.toUpperCase()) + "'").join(',') +
+            ')',
         )
       }
-      whereClauses.push('(' + depConds.join(' OR ') + ')')
     }
 
     // TAREFA 1: Desabilitar o produto "SERVICOS" em todas as visões
@@ -1092,20 +1112,38 @@ routerAdd(
       .map((d) => (d.charAt(0) === '0' ? d.substring(1) : d))
       .filter((d, i, a) => a.indexOf(d) === i)
     if (depNormStats.length > 0) {
-      const depCondsStats = []
-      for (let dIdx = 0; dIdx < depNormStats.length; dIdx++) {
-        const dSql = "'" + sqlEsc(depNormStats[dIdx]) + "'"
-        depCondsStats.push(
-          'EXISTS (SELECT 1 FROM estoque_sap es WHERE ' +
-            "UPPER(TRIM(es.codigo_item)) = UPPER(TRIM(COALESCE(pedidos_abertos.codigo_item, '')))" +
-            ' AND ' +
-            depositoNormSqlStats('es.deposito') +
-            ' = ' +
-            dSql +
-            ' AND COALESCE(es.quantidade_estoque, 0) > 0)',
+      // Mesma troca da listagem: EXISTS correlacionado anulava o índice e o
+      // stats levava 28,8 s (cortado pelo gateway). Materializa os códigos
+      // do depósito e usa IN.
+      const depCodsStats = []
+      try {
+        const codRowsStats = arrayOf(new DynamicModel({ ci: '' }))
+        $app
+          .db()
+          .newQuery(
+            'SELECT DISTINCT codigo_item AS ci FROM estoque_sap WHERE ' +
+              depositoNormSqlStats('deposito') +
+              ' IN (' +
+              depNormStats.map((d) => "'" + sqlEsc(d) + "'").join(',') +
+              ') AND COALESCE(quantidade_estoque, 0) > 0',
+          )
+          .all(codRowsStats)
+        for (let cIdx = 0; cIdx < codRowsStats.length; cIdx++) {
+          const ci = (codRowsStats[cIdx].ci || '').trim()
+          if (ci) depCodsStats.push(ci)
+        }
+      } catch (depCodsStatsErr) {
+        console.warn('pedidos_abertos stats: deposito codigos err:', depCodsStatsErr)
+      }
+      if (depCodsStats.length === 0) {
+        paWhereClauses.push('1=0')
+      } else {
+        paWhereClauses.push(
+          "UPPER(TRIM(COALESCE(codigo_item, ''))) IN (" +
+            depCodsStats.map((c) => "'" + sqlEsc(c.toUpperCase()) + "'").join(',') +
+            ')',
         )
       }
-      paWhereClauses.push('(' + depCondsStats.join(' OR ') + ')')
     }
 
     // TAREFA 1: Desabilitar o produto "SERVICOS" em todas as visões
