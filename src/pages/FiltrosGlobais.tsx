@@ -96,7 +96,15 @@ export default function FiltrosGlobais() {
     }
     return loaded
   })
-  const [initializedFromBase, setInitializedFromBase] = useState(true)
+  // CORRIGIDO 10/12/2026 — o filtro Utilização não vinha com as opções de
+  // VENDA por padrão por DOIS motivos:
+  //   1. `initializedFromBase` nascia `true`, então o bloco abaixo (que aplica
+  //      os padrões da base) nunca executava.
+  //   2. A condição usava `hasSavedFiltersInSession()` ao vivo — mas o useState
+  //      acima grava a sessão logo no mount, então já era `true` e o padrão
+  //      dinâmico era descartado.
+  // Agora: nasce `false` e olha `hadSavedFiltersAtMount` (valor do mount).
+  const [initializedFromBase, setInitializedFromBase] = useState(false)
 
   // Persiste no mesmo espaço de sessão usado pelas duas visões
   useEffect(() => {
@@ -131,7 +139,7 @@ export default function FiltrosGlobais() {
       )
 
       // Primeiro acesso sem sessão: aplica os filtros dinâmicos padrão da base
-      if (!initializedRef.current && !hasSavedFiltersInSession() && res?.filterOptions) {
+      if (!initializedRef.current && !hadSavedFiltersAtMount.current && res?.filterOptions) {
         const dynamicFilters = buildDynamicInitialFilters(res.filterOptions)
         setInitializedFromBase(true)
         saveFiltersToSession(dynamicFilters)

@@ -107,7 +107,10 @@ export default function DashboardCanais() {
     }
     return loaded
   })
-  const [initializedFromBase, setInitializedFromBase] = useState(true)
+  // CORRIGIDO 10/12/2026 — mesmo defeito da tela de Filtros Globais: nascia
+  // `true`, então o bloco que aplica os padrões da base nunca executava. E a
+  // condição olhava `hasSavedFiltersInSession()` ao vivo, já gravado no mount.
+  const [initializedFromBase, setInitializedFromBase] = useState(false)
   const [mapExpanded, setMapExpanded] = useState(false)
 
   // Persistir filtros no sessionStorage
@@ -185,7 +188,7 @@ export default function DashboardCanais() {
 
       // Se ainda não foi inicializado com as opções dinâmicas da base (primeiro acesso sem sessão),
       // aplica os filtros dinâmicos padrão da base APENAS se não houver sessão prévia.
-      if (!initializedFromBase && !hasSavedFiltersInSession() && res?.filterOptions) {
+      if (!initializedFromBase && !hadSavedFiltersAtMount.current && res?.filterOptions) {
         const dynamicFilters = buildDynamicInitialFilters(res.filterOptions)
         setInitializedFromBase(true)
         saveFiltersToSession(dynamicFilters)
