@@ -41,7 +41,21 @@ var __dashboardStatsHandler = (e) => {
   }
   requireAuthRoute(e)
   const startTime = Date.now()
-  const MAX_EXEC_TIME_MS = 25000 // Teto reduzido para 25s
+  // Teto do trabalho do dashboard (pedido do Silvio, 10/12/2026).
+  //
+  // Era 25 s. Com o recorte de 3 anos (2024+2025+2026) e todos os meses, a
+  // montagem passava disso e a rota devolvia 504 — medido em produção:
+  // 24.462 ms e 33.563 ms de execução antes do abort.
+  //
+  // 40 s fica abaixo do corte do cliente (45000 ms em fetchDashboardStats, em
+  // services/sales.ts), então a tela recebe uma resposta do servidor em vez de
+  // abortar sozinha e mostrar o modal "A consulta demorou demais".
+  //
+  // IMPORTANTE: este valor NÃO deixa o dashboard rápido — ele evita que o 504
+  // apareça quando a carga quente passa de 25 s. O tempo real ainda precisa
+  // cair: o cache_aquecer reaquece a cada 20 min e, quando esfria, a primeira
+  // pessoa paga a montagem inteira.
+  const MAX_EXEC_TIME_MS = 40000
 
   try {
     let body = {}
