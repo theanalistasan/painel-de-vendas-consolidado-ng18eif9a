@@ -142,6 +142,17 @@ export default function DadosHistoricos() {
 
   const opcoesUtilizacao = dados?.opcoesUtilizacao || []
 
+  // Atalho "tudo o que é venda": liga/desliga de uma vez todas as utilizações
+  // que começam com VENDA (mesma regra do Padrão Geral dos Filtros Globais).
+  // Sem isso o usuário teria de clicar valor por valor para ver só vendas.
+  const opcoesVenda = opcoesUtilizacao
+    .filter((op) => op.valor.toUpperCase().trim().startsWith('VENDA'))
+    .map((op) => op.valor)
+  const todasVendas =
+    opcoesVenda.length > 0 && opcoesVenda.every((v) => filtros.utilizacao.includes(v))
+  const alternarVendas = () =>
+    setFiltros((prev) => ({ ...prev, utilizacao: todasVendas ? [] : opcoesVenda }))
+
   const porAno = dados?.vendasPorAno || []
   const equip = dados?.vendasEquipamentosHistorico || []
   const insumos = dados?.vendasInsumosHistorico || []
@@ -215,6 +226,11 @@ export default function DadosHistoricos() {
           <span className="text-[11px] font-extrabold uppercase text-slate-500 mr-1">
             Utilização
           </span>
+          {opcoesVenda.length > 0 && (
+            <Toggle ativo={todasVendas} onClick={alternarVendas}>
+              {todasVendas ? 'Só vendas ✓' : 'Só vendas'}
+            </Toggle>
+          )}
           {opcoesUtilizacao.map((op) => {
             return (
               <Toggle
