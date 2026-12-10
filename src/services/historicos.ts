@@ -26,9 +26,14 @@ export type PontoAno = {
   variacao: number | null
 }
 
+export type OpcaoUtilizacao = { valor: string; total: number }
+
 export type DadosHistoricosResult = {
   success: boolean
   filtros_aplicados: FiltrosHistoricos
+  /** Opções de utilização existentes no recorte atual (SEM o próprio filtro de
+   *  utilização aplicado), para a tela montar os botões sem lista fixa. */
+  opcoesUtilizacao?: OpcaoUtilizacao[]
   vendasPorAno: PontoAno[]
   vendasEquipamentosHistorico: PontoPeriodo[]
   vendasInsumosHistorico: PontoPeriodo[]

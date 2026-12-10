@@ -74,13 +74,6 @@ routerAdd(
           ')',
       )
     }
-    if (utilizacoes.length > 0) {
-      partes.push(
-        "UPPER(TRIM(COALESCE(utilizacao,''))) IN (" +
-          utilizacoes.map((x) => "'" + escapa(String(x).toUpperCase()) + "'").join(',') +
-          ')',
-      )
-    }
     if (tiposCliente.length > 0) {
       partes.push(
         "UPPER(TRIM(COALESCE(tipo_cliente,''))) IN (" +
@@ -108,10 +101,47 @@ routerAdd(
         )
       }
     }
+    // Utilização entra por ÚLTIMO e fora da cláusula que gera as opções: marcar
+    // um valor não pode esconder os outros na própria tela que os oferece
+    // (pedido do Silvio, 10/12/2026).
+    const whereSemUtilizacao = partes.length > 0 ? partes.join(' AND ') : '1=1'
+    if (utilizacoes.length > 0) {
+      partes.push(
+        "UPPER(TRIM(COALESCE(utilizacao,''))) IN (" +
+          utilizacoes.map((x) => "'" + escapa(String(x).toUpperCase()) + "'").join(',') +
+          ')',
+      )
+    }
     const where = partes.length > 0 ? partes.join(' AND ') : '1=1'
 
     const r2 = (v) => Math.round((parseFloat(v) || 0) * 100) / 100
     const avisos = []
+
+    // ── 0) Opções de UTILIZAÇÃO (10/12/2026) ─────────────────────────────
+    // A tela passou a oferecer o filtro de utilização ("tudo o que é venda").
+    // As opções vêm da própria base, não de uma lista fixa no front: utilização
+    // é texto livre na origem (SAP/NetSales) e uma lista hardcoded perde valor
+    // novo sem ninguém ver. Contadas sobre o recorte ATUAL, mas SEM o filtro de
+    // utilização.
+    let opcoesUtilizacao = []
+    try {
+      const rows = arrayOf(new DynamicModel({ v: '', n: 0 }))
+      $app
+        .db()
+        .newQuery(
+          "SELECT TRIM(COALESCE(utilizacao,'')) AS v, COUNT(*) AS n FROM vendas WHERE " +
+            whereSemUtilizacao +
+            " AND TRIM(COALESCE(utilizacao,'')) != '' " +
+            'GROUP BY 1 ORDER BY 2 DESC LIMIT 40',
+        )
+        .all(rows)
+      for (let i = 0; i < rows.length; i++) {
+        const valor = String(rows[i].v || '').trim()
+        if (valor) opcoesUtilizacao.push({ valor: valor, total: Number(rows[i].n) || 0 })
+      }
+    } catch (err) {
+      avisos.push('opcoesUtilizacao: ' + String((err && err.message) || err).slice(0, 120))
+    }
 
     // ── 1) Evolução de Vendas por Ano ────────────────────────────────────
     // Bruto por ano: SUM(total_nf_novo) na base bruta, com os MESMOS filtros.
@@ -204,6 +234,7 @@ routerAdd(
         dataDe: dataDe,
         dataAte: dataAte,
       },
+      opcoesUtilizacao: opcoesUtilizacao,
       vendasPorAno: vendasPorAno,
       vendasEquipamentosHistorico: vendasEquipamentosHistorico,
       vendasInsumosHistorico: vendasInsumosHistorico,

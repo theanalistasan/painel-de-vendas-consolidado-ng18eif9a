@@ -140,6 +140,8 @@ export default function DadosHistoricos() {
     })
   }
 
+  const opcoesUtilizacao = dados?.opcoesUtilizacao || []
+
   const porAno = dados?.vendasPorAno || []
   const equip = dados?.vendasEquipamentosHistorico || []
   const insumos = dados?.vendasInsumosHistorico || []
@@ -208,6 +210,25 @@ export default function DadosHistoricos() {
               {m}
             </Toggle>
           ))}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[11px] font-extrabold uppercase text-slate-500 mr-1">
+            Utilização
+          </span>
+          {opcoesUtilizacao.map((op) => {
+            return (
+              <Toggle
+                key={op.valor}
+                ativo={filtros.utilizacao.includes(op.valor)}
+                onClick={() => alterna('utilizacao', op.valor)}
+              >
+                {op.valor}
+              </Toggle>
+            )
+          })}
+          {opcoesUtilizacao.length === 0 && (
+            <span className="text-[11px] text-slate-400">Nenhuma utilização no recorte atual.</span>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2">

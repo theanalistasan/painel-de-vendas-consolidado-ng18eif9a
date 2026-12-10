@@ -26,10 +26,12 @@ import { cn } from '@/lib/utils'
  */
 export function buildDynamicAnoDefaults(anosDisponiveis?: number[]): string[] {
   const now = new Date()
-  // REGRA DO SILVIO (08/12/2026): os Filtros Globais do painel só oferecem o
-  // ANO LETIVO e o ANO ANTERIOR. O histórico completo vive na página Dados
-  // Históricos, que tem filtros próprios e NÃO conversa com estes.
-  const janela: string[] = [String(now.getFullYear()), String(now.getFullYear() - 1)]
+  // REGRA DO SILVIO (10/12/2026): os Filtros Globais passam a oferecer TRÊS
+  // anos — o letivo e os dois anteriores — porque a diretoria compara 3 anos.
+  // O histórico completo continua em Dashboard → Dados Históricos, com filtros
+  // próprios que NÃO conversam com estes.
+  const atual = now.getFullYear()
+  const janela: string[] = [String(atual), String(atual - 1), String(atual - 2)]
   if (!anosDisponiveis || anosDisponiveis.length === 0) return []
   const set = new Set(anosDisponiveis.map(String))
   const presentes = janela.filter((a) => set.has(a))
@@ -695,12 +697,12 @@ export default function FilterBar({
             <MultiSelectDropdown
               label="Ano"
               options={(() => {
-                // REGRA DO SILVIO (08/12/2026): os Filtros Globais do painel
-                // oferecem apenas o ANO LETIVO e o ANO ANTERIOR. O histórico
-                // completo vive em Dashboard → Dados Históricos, com filtros
-                // próprios que NÃO conversam com estes.
+                // REGRA DO SILVIO (10/12/2026): TRÊS anos nos Filtros Globais —
+                // o letivo e os dois anteriores (a diretoria compara 3 anos).
+                // O histórico completo vive em Dashboard → Dados Históricos,
+                // com filtros próprios que NÃO conversam com estes.
                 const atual = new Date().getFullYear()
-                const janela = [String(atual), String(atual - 1)]
+                const janela = [String(atual), String(atual - 1), String(atual - 2)]
                 const disponiveis = options.anos.map(String)
                 const dentro = janela.filter((a) => disponiveis.includes(a))
                 return dentro.length > 0 ? dentro : janela
