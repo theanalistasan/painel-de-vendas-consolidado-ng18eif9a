@@ -4,8 +4,8 @@
 // PEDIDO DO SILVIO (10/12/2026). O /vendas/export devolvia JSON com ~75 campos
 // por linha (~1,6 KB/linha) e o frontend desistia aos 40 s; o gateway corta em
 // 120 s. Uma exportacao real chegou a levar 200 s no servidor. Aqui o CSV e
-// montado no servidor: menos bytes, menos memoria e nenhuma montagem de objeto
-// de 75 campos por linha.
+// montado no servidor e sai como texto, sem montar objeto de 75 campos por
+// linha nem converter byte a byte.
 //
 // REGRA DE OURO: as colunas, os rotulos e a ORDEM sao exatamente os de
 // RELATORIO_COLUMNS (src/components/VendasRelatorioTable.tsx) e o formato segue
@@ -102,16 +102,19 @@ var __vendasExportCsvHandler = (e) => {
       }
     }
 
-    // Ordenacao que NAO pode empatar: o recorte e lido em lotes com OFFSET, e
-    // sem desempate o SQLite pode repetir uma linha no lote seguinte e omitir
-    // outra. `id` e unico e fecha a ordenacao.
-    if (!/,\s*id\s+(ASC|DESC)\s*$/i.test(sortClause)) {
-      sortClause = sortClause.replace(/\s*,\s*id\s+(ASC|DESC)\s*$/i, '')
-      if (sortClause.trim().toUpperCase() !== 'ID ASC') sortClause += ', id ASC'
-    }
+    // Ordenacao que NAO pode empatar: a leitura continua de onde parou usando
+    // a chave do ultimo registro lido, e um empate faria pular ou repetir
+    // linha. `id` e unico e fecha a ordenacao.
+    const dirPri = /\s(ASC|DESC)\s*$/.exec(sortClause)
+    const direcao = dirPri ? dirPri[1] : 'DESC'
+    const colPri = sortClause
+      .replace(/\s*,\s*id(\s+(ASC|DESC))?\s*$/i, '')
+      .replace(/\s(ASC|DESC)\s*$/i, '')
+      .trim()
+    sortClause = colPri + ' ' + direcao + ', id ' + direcao
+    const OPERADOR = direcao === 'ASC' ? '>' : '<'
 
     // ── BLOCO DE FILTROS (copia fiel de vendas_export.js) ─────────────────
-    // eslint-disable-next-line no-unused-vars
     const __filtros = (function () {
       const f = body.filters || {}
 
@@ -266,9 +269,8 @@ var __vendasExportCsvHandler = (e) => {
       if (mesesFilter.length > 0) {
         // PERFORMANCE (10/12/2026): `substr(data_lancamento,6,2) IN (...)` NAO
         // usa idx_vnd_data_lancamento e varria a base inteira — era o motivo do
-        // 502 em "2026 mes 12" (81 s) enquanto o mesmo recorte todo exportava.
-        // Faixa de datas usa o indice. O ano vem do filtro de ano quando ha
-        // (comum); sem ele, assume o ano corrente, que e o recorte real da tela.
+        // 502 em "2026 mes 12" (81 s). Faixa de datas usa o indice. O ano vem
+        // do filtro de ano quando ha (comum); sem ele, assume o ano corrente.
         const anosBase = []
         for (let ai = 0; ai < anosFilter.length; ai++) {
           const a = parseInt(String(anosFilter[ai]).trim(), 10)
@@ -554,9 +556,6 @@ var __vendasExportCsvHandler = (e) => {
       return '"' + s.replace(/"/g, '""') + '"'
     }
 
-    // ── COLUNAS LIDAS DO BANCO ─────────────────────────────────────────────
-    // 46 colunas no CSV, mas so as de coluna real sao lidas: jp_class,
-    // impostos_total, total_ibs_cbs e frete_calculado sao derivados aqui.
     const dataRows = arrayOf(
       new DynamicModel({
         id: '',
@@ -604,8 +603,13 @@ var __vendasExportCsvHandler = (e) => {
       }),
     )
 
+    // `__c` e a coluna de ordenacao, repetida no SELECT para servir de chave de
+    // continuacao entre lotes (Keyset). `__i` repete o id pelo mesmo motivo.
     const SQL_SELECT =
-      'SELECT id, data_lancamento, numero_nfe, numero_documento_netsales, tipo_documento, ' +
+      'SELECT id AS __i, ' +
+      colPri +
+      ' AS __c, ' +
+      'id, data_lancamento, numero_nfe, numero_documento_netsales, tipo_documento, ' +
       'nome_cliente, tipo_cliente, vendedor_cliente, descricao_item, grupo_item, utilizacao, ' +
       'status_cadastro, tipo_pn, numero_sap, codigo_cliente, nome_vendedor, codigo_item, ' +
       'serial_equipamento, itms_grp_nam, ' +
@@ -627,21 +631,45 @@ var __vendasExportCsvHandler = (e) => {
       ' ORDER BY ' +
       sortClause
 
-    // ── LEITURA EM LOTES ──────────────────────────────────────────────────
+    // ── LEITURA EM LOTES (Keyset, nao OFFSET) ─────────────────────────────
+    // OFFSET obriga o SQLite a percorrer e descartar tudo o que ja passou: no
+    // lote 11 de 63 mil linhas ele ja custava segundos por lote e o recorte
+    // inteiro estourava o gateway. Aqui cada lote comeca DEPOIS do ultimo
+    // registro lido, pela coluna de ordenacao + id (unico), entao todo lote
+    // custa o mesmo.
     const TAM_LOTE = 5000
     const MAX_LINHAS = 200000
     const linhasCsv = []
     linhasCsv.push(COLS.map((c) => '"' + String(c.label).replace(/"/g, '""') + '"').join(';'))
 
     let lidas = 0
-    let offset = 0
+    let ultimoC = null
+    let ultimoI = ''
     for (let lote = 0; lote < 200; lote++) {
+      let sql = SQL_SELECT
+      const params = []
+      if (ultimoC !== null) {
+        // (col, id) > (ultimoC, ultimoI) na mesma direcao da ordenacao
+        sql +=
+          ' AND (' +
+          colPri +
+          ' ' +
+          OPERADOR +
+          ' ? OR (' +
+          colPri +
+          ' = ? AND id ' +
+          OPERADOR +
+          ' ?))'
+        params.push(ultimoC, ultimoC, ultimoI)
+      }
+      sql += ' LIMIT ' + TAM_LOTE
+
       dataRows.length = 0
-      $app
-        .db()
-        .newQuery(SQL_SELECT + ' LIMIT ' + TAM_LOTE + ' OFFSET ' + offset)
-        .all(dataRows)
+      let q = $app.db().newQuery(sql)
+      for (let pi = 0; pi < params.length; pi++) q = q.bind(params[pi])
+      q.all(dataRows)
       if (dataRows.length === 0) break
+
       for (let i = 0; i < dataRows.length; i++) {
         const r = dataRows[i]
         const sf = toNumC(r.total_nf_sem_frete)
@@ -698,9 +726,10 @@ var __vendasExportCsvHandler = (e) => {
         const linha = []
         for (let c = 0; c < COLS.length; c++) linha.push(cell(vals[COLS[c].key]))
         linhasCsv.push(linha.join(';'))
+        ultimoC = r.__c
+        ultimoI = String(r.__i)
       }
       lidas += dataRows.length
-      offset += dataRows.length
       if (dataRows.length < TAM_LOTE) break
       if (lidas >= MAX_LINHAS) break
       if (Date.now() - startTime > MAX_EXEC_TIME_MS) break
@@ -713,10 +742,9 @@ var __vendasExportCsvHandler = (e) => {
       '.csv'
     const conteudo = '\ufeff' + linhasCsv.join('\r\n')
 
-    // O Go escreve a string em UTF-8 no corpo: nao ha passo de conversao
-    // byte a byte (que custava ~15 ms por mil linhas e derrubava o recorte
-    // grande em 502). e.string forca text/plain; sobrescrevemos o cabecalho.
-    // O BOM \ufeff no inicio faz o Excel abrir acentuacao corretamente.
+    // O Go escreve a string em UTF-8 no corpo: nao ha passo de conversao byte
+    // a byte (que custava segundos e derrubava o recorte grande em 502).
+    // e.string forca text/plain; sobrescrevemos o cabecalho antes.
     e.response.header().set('Content-Type', 'text/csv; charset=utf-8')
     e.response.header().set('Content-Disposition', 'attachment; filename="' + nome + '"')
     e.response.header().set('X-Linhas-Exportadas', String(lidas))
