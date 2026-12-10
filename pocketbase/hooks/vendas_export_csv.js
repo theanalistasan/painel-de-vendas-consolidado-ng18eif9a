@@ -608,10 +608,7 @@ var __vendasExportCsvHandler = (e) => {
     // `__c` e a coluna de ordenacao, repetida no SELECT para servir de chave de
     // continuacao entre lotes (Keyset). `__i` repete o id pelo mesmo motivo.
     const SQL_SELECT =
-      'SELECT id AS __i, ' +
-      colPri +
-      ' AS __c, ' +
-      'id, data_lancamento, numero_nfe, numero_documento_netsales, tipo_documento, ' +
+      'SELECT id, data_lancamento, numero_nfe, numero_documento_netsales, tipo_documento, ' +
       'nome_cliente, tipo_cliente, vendedor_cliente, descricao_item, grupo_item, utilizacao, ' +
       'status_cadastro, tipo_pn, numero_sap, codigo_cliente, nome_vendedor, codigo_item, ' +
       'serial_equipamento, itms_grp_nam, ' +
@@ -633,43 +630,24 @@ var __vendasExportCsvHandler = (e) => {
       ' ORDER BY ' +
       sortClause
 
-    // ── LEITURA EM LOTES (Keyset, nao OFFSET) ─────────────────────────────
-    // OFFSET obriga o SQLite a percorrer e descartar tudo o que ja passou: no
-    // lote 11 de 63 mil linhas ele ja custava segundos por lote e o recorte
-    // inteiro estourava o gateway. Aqui cada lote comeca DEPOIS do ultimo
-    // registro lido, pela coluna de ordenacao + id (unico), entao todo lote
-    // custa o mesmo.
+    // ── LEITURA EM LOTES (OFFSET) ────────────────────────────────────────
+    // Tentativa de Keyset (WHERE col > ultimo) foi DESCARTADA em 10/12/2026:
+    // o JSVM recusou o bind (`could not convert undefined to dbx.Params`).
+    // OFFSET funciona e o frontend ja divide o recorte por ano, entao cada
+    // requisicao fica em ~20 s para um ano inteiro (22 mil linhas).
     const TAM_LOTE = 5000
     const MAX_LINHAS = 200000
     const linhasCsv = []
     linhasCsv.push(COLS.map((c) => '"' + String(c.label).replace(/"/g, '""') + '"').join(';'))
 
     let lidas = 0
-    let ultimoC = null
-    let ultimoI = ''
+    let offset = 0
     for (let lote = 0; lote < 200; lote++) {
-      let sql = SQL_SELECT
-      const params = []
-      if (ultimoC !== null) {
-        // (col, id) > (ultimoC, ultimoI) na mesma direcao da ordenacao
-        sql +=
-          ' AND (' +
-          colPri +
-          ' ' +
-          OPERADOR +
-          ' ? OR (' +
-          colPri +
-          ' = ? AND id ' +
-          OPERADOR +
-          ' ?))'
-        params.push(ultimoC, ultimoC, ultimoI)
-      }
-      sql += ' LIMIT ' + TAM_LOTE
-
       dataRows.length = 0
-      let q = $app.db().newQuery(sql)
-      for (let pi = 0; pi < params.length; pi++) q = q.bind(params[pi])
-      q.all(dataRows)
+      $app
+        .db()
+        .newQuery(SQL_SELECT + ' LIMIT ' + TAM_LOTE + ' OFFSET ' + offset)
+        .all(dataRows)
       if (dataRows.length === 0) break
 
       for (let i = 0; i < dataRows.length; i++) {
@@ -728,10 +706,9 @@ var __vendasExportCsvHandler = (e) => {
         const linha = []
         for (let c = 0; c < COLS.length; c++) linha.push(cell(vals[COLS[c].key]))
         linhasCsv.push(linha.join(';'))
-        ultimoC = r.__c
-        ultimoI = String(r.__i)
       }
       lidas += dataRows.length
+      offset += dataRows.length
       if (dataRows.length < TAM_LOTE) break
       if (lidas >= MAX_LINHAS) break
       if (Date.now() - startTime > MAX_EXEC_TIME_MS) break
