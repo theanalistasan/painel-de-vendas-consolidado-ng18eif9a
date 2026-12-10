@@ -30,6 +30,7 @@ import {
   type CanaisComparativoResult,
   fetchVendasList,
   fetchVendasExport,
+  type VendasExportResult,
   type VendasListResult,
 } from '@/services/sales'
 import { ComparativoCanaisMesCard } from '@/components/ComparativoCanaisMesCard'
@@ -427,6 +428,9 @@ export default function DashboardCanais() {
   const [relatorioError, setRelatorioError] = useState<string | null>(null)
   const [relatorioGroupByMode, setRelatorioGroupByMode] = useState<RelatorioGroupByMode>('none')
   const [relatorioExporting, setRelatorioExporting] = useState(false)
+  // Progresso do export ano a ano ("Exportando 2024 (2 de 3)…"). Null quando
+  // não há nada em curso — nesse caso o botão mostra "Exportando...".
+  const [relatorioExportInfo, setRelatorioExportInfo] = useState<string | null>(null)
 
   const relatorioRequestSeqRef = useRef(0)
 
@@ -553,23 +557,58 @@ export default function DashboardCanais() {
       relatorioGroupByMode === 'codigo_item' ||
       relatorioGroupByMode === 'tipo_cliente'
     try {
-      // Exporta o MESMO recorte exibido: filtros efetivos (local > global) e a
-      // ordenação ativa; nos modos agrupados, 1 linha por NF/Pedido.
-      const res = await fetchVendasExport({
-        sort: `${relatorioSortDir === 'desc' ? '-' : ''}${relatorioSortField}`,
-        sortField: relatorioSortField,
-        sortDirection: relatorioSortDir,
-        filters: filtrosEfetivos as unknown as Record<string, unknown>,
-        groupByNfe: isGroupedExport && relatorioGroupByMode === 'nfe' ? true : undefined,
-        groupByMode:
-          isGroupedExport && relatorioGroupByMode === 'pedido'
-            ? 'pedido'
-            : isGroupedExport && relatorioGroupByMode === 'tipo_cliente'
-              ? 'tipo_cliente'
-              : undefined,
-      })
+      // EXPORTAÇÃO ANO A ANO (pedido do Silvio, 10/12/2026).
+      //
+      // Com 2024+2025+2026 o recorte passa de 59 mil linhas e o backend aborta
+      // antes de responder: o teto dele é MAX_EXEC_TIME_MS = 35000 e o cliente
+      // desiste em 40000 ms. O mesmo recorte partido por ano cabe folgado em
+      // cada requisição.
+      //
+      // Um arquivo só, não três: as chamadas são sequenciais e o resultado é
+      // concatenado. Como cada bloco já vem ordenado por data DESC, juntar na
+      // ordem dos anos (mais recente primeiro) preserva a ordem global — não
+      // há reordenação no navegador.
+      //
+      // Só divide quando há 2+ anos selecionados. Com 0 ou 1 ano, a chamada
+      // continua única: dividir não traria ganho e mudaria o comportamento de
+      // quem exporta um mês só.
+      const anosRecorte = (() => {
+        const brutos = (filtrosEfetivos.ano || []).map((a) => parseInt(String(a), 10))
+        const validos = brutos.filter((a) => !isNaN(a) && a >= 2000 && a <= 2100)
+        return Array.from(new Set(validos)).sort((a, b) => b - a)
+      })()
 
-      const items = res.items || []
+      const buscarRecorte = (filters: Record<string, unknown>) =>
+        fetchVendasExport({
+          sort: `${relatorioSortDir === 'desc' ? '-' : ''}${relatorioSortField}`,
+          sortField: relatorioSortField,
+          sortDirection: relatorioSortDir,
+          filters,
+          groupByNfe: isGroupedExport && relatorioGroupByMode === 'nfe' ? true : undefined,
+          groupByMode:
+            isGroupedExport && relatorioGroupByMode === 'pedido'
+              ? 'pedido'
+              : isGroupedExport && relatorioGroupByMode === 'tipo_cliente'
+                ? 'tipo_cliente'
+                : undefined,
+        })
+
+      let items: VendasExportResult['items'] = []
+      if (anosRecorte.length > 1) {
+        for (let i = 0; i < anosRecorte.length; i++) {
+          const ano = anosRecorte[i]
+          setRelatorioExportInfo(`Exportando ${ano} (${i + 1} de ${anosRecorte.length})…`)
+          const res = await buscarRecorte({
+            ...(filtrosEfetivos as unknown as Record<string, unknown>),
+            ano: [String(ano)],
+          })
+          items = items.concat(res.items || [])
+        }
+        setRelatorioExportInfo(null)
+      } else {
+        const res = await buscarRecorte(filtrosEfetivos as unknown as Record<string, unknown>)
+        items = res.items || []
+      }
       if (items.length === 0) {
         toast({
           title: 'Nada para exportar',
@@ -629,6 +668,7 @@ export default function DashboardCanais() {
       })
     } finally {
       setRelatorioExporting(false)
+      setRelatorioExportInfo(null)
     }
   }
 
@@ -1497,6 +1537,7 @@ export default function DashboardCanais() {
                   onToggleGroupByPedido={handleToggleGroupByPedido}
                   storageKeyPrefix="relatorio_canais"
                   exporting={relatorioExporting}
+                  exportingLabel={relatorioExportInfo}
                   onExport={handleRelatorioExport}
                   showOriginSummary={true}
                   groupByMode={relatorioGroupByMode}

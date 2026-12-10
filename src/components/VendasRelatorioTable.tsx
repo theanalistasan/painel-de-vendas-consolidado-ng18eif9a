@@ -311,6 +311,9 @@ export interface VendasRelatorioTableProps {
   onToggleGroupByPedido?: () => void
   storageKeyPrefix?: string // Ex: "relatorio_canais" vs "relatorio_vendas"
   exporting?: boolean
+  /** Texto de progresso durante o export (ex.: "Exportando 2024 (2 de 3)…").
+   *  Quando presente, substitui o genérico "Exportando..." no botão. */
+  exportingLabel?: string | null
   onExport?: (forceGrouped?: boolean) => void
   showOriginSummary?: boolean
   titleRightActions?: React.ReactNode
@@ -340,6 +343,7 @@ export function VendasRelatorioTable({
   onToggleGroupByPedido,
   storageKeyPrefix = 'relatorio_vendas',
   exporting = false,
+  exportingLabel = null,
   onExport,
   showOriginSummary = true,
   titleRightActions,
@@ -1266,7 +1270,7 @@ export function VendasRelatorioTable({
               {exporting ? (
                 <>
                   <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#0B6E99]" />
-                  Exportando...
+                  {exportingLabel || 'Exportando...'}
                 </>
               ) : (
                 <>
