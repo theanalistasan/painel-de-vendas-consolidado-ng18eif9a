@@ -713,39 +713,17 @@ var __vendasExportCsvHandler = (e) => {
       '.csv'
     const conteudo = '\ufeff' + linhasCsv.join('\r\n')
 
-    // UTF-8 manual: o goja nao expoe TextEncoder, e e.blob aceita number[].
-    const bytes = []
-    for (let i = 0; i < conteudo.length; i++) {
-      let cp = conteudo.charCodeAt(i)
-      if (cp < 0x80) {
-        bytes.push(cp)
-      } else if (cp < 0x800) {
-        bytes.push(0xc0 | (cp >> 6), 0x80 | (cp & 0x3f))
-      } else if (cp >= 0xd800 && cp <= 0xdbff && i + 1 < conteudo.length) {
-        const lo = conteudo.charCodeAt(i + 1)
-        if (lo >= 0xdc00 && lo <= 0xdfff) {
-          cp = 0x10000 + ((cp - 0xd800) << 10) + (lo - 0xdc00)
-          i++
-          bytes.push(
-            0xf0 | (cp >> 18),
-            0x80 | ((cp >> 12) & 0x3f),
-            0x80 | ((cp >> 6) & 0x3f),
-            0x80 | (cp & 0x3f),
-          )
-        } else {
-          bytes.push(0xef, 0xbf, 0xbd)
-        }
-      } else {
-        bytes.push(0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f))
-      }
-    }
-
+    // O Go escreve a string em UTF-8 no corpo: nao ha passo de conversao
+    // byte a byte (que custava ~15 ms por mil linhas e derrubava o recorte
+    // grande em 502). e.string forca text/plain; sobrescrevemos o cabecalho.
+    // O BOM \ufeff no inicio faz o Excel abrir acentuacao corretamente.
+    e.response.header().set('Content-Type', 'text/csv; charset=utf-8')
     e.response.header().set('Content-Disposition', 'attachment; filename="' + nome + '"')
     e.response.header().set('X-Linhas-Exportadas', String(lidas))
     e.response
       .header()
       .set('Access-Control-Expose-Headers', 'X-Linhas-Exportadas, Content-Disposition')
-    return e.blob(200, 'text/csv; charset=utf-8', bytes)
+    return e.string(200, conteudo)
   } catch (err) {
     console.error('vendas_export_csv fatal error:', err)
     return e.json(500, { error: 'Erro interno ao exportar vendas: ' + String(err) })
