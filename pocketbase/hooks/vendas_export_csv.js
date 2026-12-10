@@ -558,6 +558,8 @@ var __vendasExportCsvHandler = (e) => {
 
     const dataRows = arrayOf(
       new DynamicModel({
+        __i: '',
+        __c: '',
         id: '',
         data_lancamento: '',
         numero_nfe: '',
