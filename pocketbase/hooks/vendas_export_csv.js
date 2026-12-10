@@ -264,16 +264,39 @@ var __vendasExportCsvHandler = (e) => {
       }
       const mesesFilter = Array.isArray(f.mes) ? f.mes : f.mes ? [f.mes] : []
       if (mesesFilter.length > 0) {
-        const meses = []
-        for (let mi = 0; mi < mesesFilter.length; mi++) {
-          const mv = parseInt(String(mesesFilter[mi]).trim(), 10)
-          if (!isNaN(mv) && mv >= 1 && mv <= 12) {
-            meses.push("'" + String(mv).padStart(2, '0') + "'")
+        // PERFORMANCE (10/12/2026): `substr(data_lancamento,6,2) IN (...)` NAO
+        // usa idx_vnd_data_lancamento e varria a base inteira — era o motivo do
+        // 502 em "2026 mes 12" (81 s) enquanto o mesmo recorte todo exportava.
+        // Faixa de datas usa o indice. O ano vem do filtro de ano quando ha
+        // (comum); sem ele, assume o ano corrente, que e o recorte real da tela.
+        const anosBase = []
+        for (let ai = 0; ai < anosFilter.length; ai++) {
+          const a = parseInt(String(anosFilter[ai]).trim(), 10)
+          if (!isNaN(a) && a >= 1900 && a <= 2200) anosBase.push(a)
+        }
+        if (anosBase.length === 0) anosBase.push(new Date().getUTCFullYear())
+        const faixasMes = []
+        for (let ai = 0; ai < anosBase.length; ai++) {
+          const anoBase = anosBase[ai]
+          for (let mi = 0; mi < mesesFilter.length; mi++) {
+            const mv = parseInt(String(mesesFilter[mi]).trim(), 10)
+            if (!isNaN(mv) && mv >= 1 && mv <= 12) {
+              const ini = anoBase + '-' + String(mv).padStart(2, '0') + '-01'
+              const fimAno = mv === 12 ? anoBase + 1 : anoBase
+              const fimMes = mv === 12 ? 1 : mv + 1
+              faixasMes.push(
+                "(data_lancamento >= '" +
+                  ini +
+                  "' AND data_lancamento < '" +
+                  fimAno +
+                  '-' +
+                  String(fimMes).padStart(2, '0') +
+                  "-01')",
+              )
+            }
           }
         }
-        if (meses.length > 0) {
-          sqlParts.push('substr(data_lancamento,6,2) IN (' + meses.join(',') + ')')
-        }
+        if (faixasMes.length > 0) sqlParts.push('(' + faixasMes.join(' OR ') + ')')
       }
       const diasFilter = Array.isArray(f.dia) ? f.dia : f.dia ? [f.dia] : []
       if (diasFilter.length > 0) {
