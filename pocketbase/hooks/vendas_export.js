@@ -271,24 +271,48 @@ var __vendasExportHandler = (e) => {
     }
     const anosFilter = Array.isArray(f.ano) ? f.ano : f.ano ? [f.ano] : []
     if (anosFilter.length > 0) {
-      const anos = anosFilter
-        .map((a) => "data_lancamento LIKE '" + sqlEsc(String(a)) + "-%'")
-        .join(' OR ')
-      sqlParts.push('(' + anos + ')')
+      // PERFORMANCE (10/12/2026): aqui era data_lancamento LIKE '2024-%'.
+      // LIKE com curinga a direita nao usa idx_vendas_data_lancamento, entao o
+      // export varria a base inteira. Com 2024+2025+2026 (59.496 linhas) isso
+      // passava do teto de 35 s e abortava em TIMEOUT_EXCEEDED. Faixa usa indice.
+      const faixas = []
+      for (let ai = 0; ai < anosFilter.length; ai++) {
+        const a = parseInt(String(anosFilter[ai]).trim(), 10)
+        if (!isNaN(a) && a >= 1900 && a <= 2200) {
+          faixas.push(
+            "(data_lancamento >= '" + a + "-01-01' AND data_lancamento < '" + (a + 1) + "-01-01')",
+          )
+        }
+      }
+      if (faixas.length > 0) sqlParts.push('(' + faixas.join(' OR ') + ')')
     }
     const mesesFilter = Array.isArray(f.mes) ? f.mes : f.mes ? [f.mes] : []
     if (mesesFilter.length > 0) {
-      const meses = mesesFilter
-        .map((m) => "data_lancamento LIKE '%-" + String(m).padStart(2, '0') + "-%'")
-        .join(' OR ')
-      sqlParts.push('(' + meses + ')')
+      // substr em vez de LIKE com curinga nas DUAS pontas (pior caso para o
+      // indice, e o mesmo problema do filtro de ano corrigido acima).
+      const meses = []
+      for (let mi = 0; mi < mesesFilter.length; mi++) {
+        const mv = parseInt(String(mesesFilter[mi]).trim(), 10)
+        if (!isNaN(mv) && mv >= 1 && mv <= 12) {
+          meses.push("'" + String(mv).padStart(2, '0') + "'")
+        }
+      }
+      if (meses.length > 0) {
+        sqlParts.push('substr(data_lancamento,6,2) IN (' + meses.join(',') + ')')
+      }
     }
     const diasFilter = Array.isArray(f.dia) ? f.dia : f.dia ? [f.dia] : []
     if (diasFilter.length > 0) {
-      const dias = diasFilter
-        .map((d) => "data_lancamento LIKE '%-" + String(d).padStart(2, '0') + " %'")
-        .join(' OR ')
-      sqlParts.push('(' + dias + ')')
+      const dias = []
+      for (let di = 0; di < diasFilter.length; di++) {
+        const dv = parseInt(String(diasFilter[di]).trim(), 10)
+        if (!isNaN(dv) && dv >= 1 && dv <= 31) {
+          dias.push("'" + String(dv).padStart(2, '0') + "'")
+        }
+      }
+      if (dias.length > 0) {
+        sqlParts.push('substr(data_lancamento,9,2) IN (' + dias.join(',') + ')')
+      }
     }
     if (Array.isArray(f.vendedorCliente) && f.vendedorCliente.length > 0) {
       const sqlArr = f.vendedorCliente.map((v) => "'" + sqlEsc(v) + "'").join(',')
