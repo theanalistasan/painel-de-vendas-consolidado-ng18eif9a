@@ -986,6 +986,109 @@ export async function fetchVendasList(params?: {
   }
 }
 
+/**
+ * Exporta o Relatório Consolidado de Vendas como CSV montado NO SERVIDOR.
+ *
+ * Pedido do Silvio (10/12/2026). O caminho antigo (fetchVendasExport) trazia ~75
+ * campos por linha em JSON e a tela montava o CSV no navegador; com 2024+2025+
+ * 2026 o recorte passava de 40 s e a tela abortava. Aqui o servidor devolve o
+ * arquivo pronto — mesmas colunas, mesmo formato pt-BR (';', decimal ',',
+ * data dd/mm/aaaa, BOM UTF-8).
+ *
+ * Busca em BLOCOS (um por ano quando há 2+ anos) e concatena: cada resposta
+ * cabe no tempo do gateway. Um único arquivo é baixado, com o cabeçalho uma vez.
+ *
+ * Devolve quantas linhas foram exportadas (0 = nada encontrado).
+ */
+export async function exportVendasCsvServidor(params?: {
+  filters?: Record<string, unknown>
+  sort?: string
+  sortField?: string
+  sortDirection?: string
+  signal?: AbortSignal
+  onProgresso?: (rotulo: string) => void
+}): Promise<number> {
+  const filtros = (params?.filters || {}) as Record<string, unknown>
+  const anosBrutos = Array.isArray(filtros.ano) ? (filtros.ano as unknown[]) : []
+  const anos = Array.from(
+    new Set(
+      anosBrutos
+        .map((a) => parseInt(String(a), 10))
+        .filter((a) => !isNaN(a) && a >= 2000 && a <= 2100),
+    ),
+  ).sort((a, b) => b - a)
+
+  // 2+ anos: uma requisição por ano (é o que cabe no gateway). 0 ou 1: uma só.
+  const blocos: Record<string, unknown>[] =
+    anos.length > 1 ? anos.map((a) => ({ ...filtros, ano: [String(a)] })) : [filtros]
+
+  const url = pb.buildURL('/backend/v1/vendas/export-csv')
+
+  let cabecalho = ''
+  const corpo: string[] = []
+
+  for (let i = 0; i < blocos.length; i++) {
+    if (params?.onProgresso && blocos.length > 1) {
+      params.onProgresso(`Exportando ${anos[i]} (${i + 1} de ${blocos.length})…`)
+    }
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: pb.authStore.token,
+      },
+      body: JSON.stringify({
+        filters: blocos[i],
+        sort: params?.sort,
+        sortField: params?.sortField,
+        sortDirection: params?.sortDirection,
+      }),
+      signal: params?.signal,
+    })
+
+    if (!resp.ok) {
+      let detalhe = ''
+      try {
+        const j = await resp.json()
+        detalhe = (j && (j.error || j.message)) || ''
+      } catch {
+        detalhe = ''
+      }
+      if (resp.status === 504) {
+        throw new Error(
+          'A exportação demorou mais do que o esperado. Refine os filtros selecionados.',
+        )
+      }
+      throw new Error(detalhe || `Falha na exportação (HTTP ${resp.status}).`)
+    }
+
+    const txt = await resp.text()
+    const semBom = txt.charCodeAt(0) === 0xfeff ? txt.substring(1) : txt
+    const linhas = semBom.split('\r\n')
+    if (!cabecalho) cabecalho = linhas[0] || ''
+    for (let k = 1; k < linhas.length; k++) {
+      if (linhas[k]) corpo.push(linhas[k])
+    }
+  }
+
+  if (corpo.length === 0) return 0
+
+  const conteudo = '\ufeff' + [cabecalho, ...corpo].join('\r\n')
+  const blob = new Blob([conteudo], { type: 'text/csv;charset=utf-8;' })
+  const objUrl = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.setAttribute('href', objUrl)
+  link.setAttribute(
+    'download',
+    `relatorio_consolidado_vendas_${new Date().toISOString().slice(0, 10)}.csv`,
+  )
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
+  URL.revokeObjectURL(objUrl)
+  return corpo.length
+}
+
 export interface VendasExportResult {
   items: (VendaConsolidada & { itens_qtd?: number } & VendasValoresFields)[]
   totalItems: number

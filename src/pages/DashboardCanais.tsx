@@ -30,6 +30,7 @@ import {
   type CanaisComparativoResult,
   fetchVendasList,
   fetchVendasExport,
+  exportVendasCsvServidor,
   type VendasExportResult,
   type VendasListResult,
 } from '@/services/sales'
@@ -557,6 +558,38 @@ export default function DashboardCanais() {
       relatorioGroupByMode === 'codigo_item' ||
       relatorioGroupByMode === 'tipo_cliente'
     try {
+      // MODO DETALHADO: CSV montado NO SERVIDOR (10/12/2026).
+      //
+      // Antes este modo trazia o recorte inteiro em JSON (~75 campos por
+      // linha) e montava o CSV no navegador: com 2024+2025+2026 passava de
+      // 40 s e a tela abortava com "Tempo limite esgotado". Agora o servidor
+      // devolve o arquivo pronto e a tela apenas concatena e baixa.
+      //
+      // Os modos AGRUPADOS seguem no caminho antigo de proposito: devolvem
+      // poucas linhas (1 por NF/pedido/item/tipo), nao tem problema de volume
+      // e o CSV deles usa os campos agregados que so o /vendas/export calcula.
+      if (!isGroupedExport) {
+        const n = await exportVendasCsvServidor({
+          filters: filtrosEfetivos as unknown as Record<string, unknown>,
+          sort: `${relatorioSortDir === 'desc' ? '-' : ''}${relatorioSortField}`,
+          sortField: relatorioSortField,
+          sortDirection: relatorioSortDir,
+          onProgresso: (rotulo) => setRelatorioExportInfo(rotulo),
+        })
+        if (n === 0) {
+          toast({
+            title: 'Nada para exportar',
+            description: 'Nenhum registro encontrado com os filtros atuais.',
+          })
+          return
+        }
+        toast({
+          title: 'Exportação concluída',
+          description: `${formatNumber(n)} registro(s) exportado(s) para CSV.`,
+        })
+        return
+      }
+
       // EXPORTAÇÃO ANO A ANO (pedido do Silvio, 10/12/2026).
       //
       // Com 2024+2025+2026 o recorte passa de 59 mil linhas e o backend aborta
