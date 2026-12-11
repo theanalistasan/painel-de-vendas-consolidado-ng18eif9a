@@ -29,6 +29,25 @@ const EMPTY_FILTERS: FilterState = {
 export const DEFAULT_GRUPOS_ITEM: string[] = ['EQUIPAMENTOS', 'ACESSÓRIOS', 'TINTAS', 'PEÇAS']
 
 /**
+ * Utilização padrão: as opções que INICIAM com "VENDA" (padrão pedido pelo
+ * Silvio em 11/12/2026 — 6 opções). Fica aqui, no padrão estático, porque a
+ * sessão é gravada pela PRIMEIRA tela que monta depois do login (a Visão
+ * Geral), antes de qualquer opção dinâmica da base existir. Se fosse só em
+ * `buildDynamicInitialFilters`, a Visão Geral gravaria `utilizacao: []` e os
+ * Filtros Globais já encontrariam sessão salva — o padrão nunca apareceria.
+ * `buildDynamicInitialFilters` recalcula a lista a partir da base quando ela
+ * chega; esta é a semente.
+ */
+export const DEFAULT_UTILIZACAO_VENDA: string[] = [
+  'VENDA CONSUMO',
+  'VENDA DE MERCADORIA',
+  'VENDA ENTREGA FUTURA',
+  'VENDA LEASING',
+  'VENDA NAO CONTRIBUIN',
+  'VENDA P/ INDUSTRIAL.',
+]
+
+/**
  * Filtros padrão estáticos básicos (quando ainda não computou dinamicamente com base nas opções da base)
  * Padrão Geral (Fase 2): Tipo de documento = NF; Utilização = iniciadas com "VENDA"
  * (resolvidas dinamicamente em buildDynamicInitialFilters); Grupo do Item = VAZIO []
@@ -46,7 +65,7 @@ export const DEFAULT_FILTERS: FilterState = {
   vendedor: [],
   grupoItem: [],
   estado: [],
-  utilizacao: [],
+  utilizacao: DEFAULT_UTILIZACAO_VENDA,
   tipoDocumento: ['NF'],
   canal: [],
   canalClientes: [],
