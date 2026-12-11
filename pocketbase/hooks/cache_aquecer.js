@@ -30,10 +30,16 @@
 //
 // COMO SEI SE ESTÁ QUENTE SEM FAZER O TRABALHO? (a SONDA)
 // Chamo o alvo mais provável (mês corrente completo) e meço o tempo:
-//   - < 2500 ms  => cache quente, nada a fazer (1 chamada, ~50-700 ms)
-//   - >= 2500 ms => cache frio, aqueço os demais alvos
-// Medido em 05/12/2026: quente 0,03–0,74 s; frio 7,9–10,2 s. A diferença é de
-// uma ordem de grandeza, então o limiar de 2,5 s é folgado dos dois lados.
+//   - < 400 ms  => cache quente, nada a fazer (1 chamada)
+//   - >= 400 ms => cache frio, aqueço os demais alvos
+// Medido em 05/12/2026: quente 0,03–0,74 s; frio 7,9–10,2 s.
+//
+// POR QUE 400 ms E NÃO 2500 (corrigido em 11/12/2026): com o padrão novo de
+// Utilização (6 VENDA ligadas) a sonda passou a medir ~2,3–2,5 s, logo ABAIXO
+// do limiar antigo de 2500 ms — a rota respondia `ja_quente:true` sem aquecer
+// nada e o painel ficava com os outros 7 alvos frios. Cache quente de verdade
+// mede 4–30 ms, e o frio mais leve mede ~600 ms: 400 ms separa os dois com
+// folga de mais de uma ordem de grandeza dos dois lados.
 //
 // POR QUE A LISTA É EXATAMENTE ESTA
 // Cada tela pede uma combinação diferente de `filters` (a chave do cache inclui
@@ -273,7 +279,7 @@ routerAdd('POST', '/backend/v1/cache/aquecer', (e) => {
 
   // Cache quente: a sonda respondeu rápido. Não há o que aquecer.
   // (Ela própria já gravou a entrada dela, então a tela do mês fica pronta.)
-  if (rSonda.status === 200 && msSonda < 2500) {
+  if (rSonda.status === 200 && msSonda < 400) {
     return e.json(200, {
       ok: true,
       ja_quente: true,
