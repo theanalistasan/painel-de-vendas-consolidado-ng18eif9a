@@ -1,7 +1,7 @@
 var __consolidarStepHandler = (e) => {
   const requireAuthRoute = (e) => {
     if (!e.auth) {
-      throw new ApiError(401, 'Autenticação obrigatória.')
+      throw new ApiError(401, 'Autenticacao obrigatoria.')
     }
     return null
   }
@@ -21,6 +21,18 @@ var __consolidarStepHandler = (e) => {
     }
     return null
   }
+
+  // MAPA DO USO DO SAP (Silvio, 11/12/2026: "considere o 36"). O coletor grava o
+  // CODIGO da INV1 (Usage = 36 = VENDA DE MERCADORIA); o filtro padrao casa por
+  // TEXTO e nao reconhecia. Codigo fora do mapa fica como veio e aparece em
+  // GET /backend/v1/netsales/usos_desconhecidos para pesquisa.
+  const MAPA_USO_SAP = { 36: 'VENDA DE MERCADORIA' }
+
+  const casoUsoSql = Object.keys(MAPA_USO_SAP)
+    .map(function (cod) {
+      return "WHEN '" + cod + "' THEN '" + String(MAPA_USO_SAP[cod]).replace(/'/g, "''") + "' "
+    })
+    .join('')
 
   const getClientIp = (e) => {
     try {
@@ -654,7 +666,10 @@ var __consolidarStepHandler = (e) => {
       '  COALESCE(n.quantidade, 0.0) AS quantidade, 0.0 AS qty_kg_lt, 0.0 AS preco_item, ' +
       '  0.0 AS desconto_linha, 0.0 AS icms, 0.0 AS pis, ' +
       '  0.0 AS cofins, 0.0 AS ipi, 0.0 AS icms_partilha, ' +
-      "  COALESCE(n.valor_mercadoria, 0.0) AS total_linha, COALESCE(n.usage, '') AS utilizacao, " +
+      '  COALESCE(n.valor_mercadoria, 0.0) AS total_linha, ' +
+      "CASE COALESCE(TRIM(n.usage), '') WHEN '' THEN 'Sem uso' " +
+      casoUsoSql +
+      'ELSE TRIM(n.usage) END AS utilizacao, ' +
       "  COALESCE(NULLIF(TRIM(n.revenda), ''), n.nome_cliente) AS nome_vendedor, " +
       '  0.0 AS custo_item, ' +
       "  '' AS nome_filial, '' AS conta, " +
