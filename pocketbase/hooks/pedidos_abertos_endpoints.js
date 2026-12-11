@@ -649,6 +649,40 @@ routerAdd(
         console.warn('pedidos_abertos list: saldo dep30 err:', d30Err)
       }
 
+      // ── SALDO DO DEPÓSITO 01 (botão "Com Estoque", 11/12/2026) ──────────
+      //
+      // POR QUE PRECISA DE UM CAMPO NOVO: `em_estoque` NÃO é o saldo do depósito
+      // 01 — é o saldo do depósito DA LINHA do pedido (a coleta casa o
+      // WarehouseCode da linha com o ItemWarehouseInfoCollection). Hoje isso dá
+      // no mesmo porque 531 das 537 linhas abertas são do '01', mas os pedidos de
+      // envio direto (depósito 90) cairiam com saldo 0 no 01 mesmo o item
+      // existindo lá.
+      //
+      // Só as linhas do 01 e do 30 interessam ao filtro: derivo `tem_estoque_1_30`
+      // aqui, uma vez por linha, para o front não refazer a conta em cada filtro
+      // e cada contador da cascata.
+      const mapDep01 = {}
+      try {
+        const d01Rows = arrayOf(new DynamicModel({ ci: '', q: '' }))
+        $app
+          .db()
+          .newQuery(
+            'SELECT codigo_item AS ci, CAST(COALESCE(quantidade_estoque, 0.0) AS REAL) AS q ' +
+              'FROM estoque_sap WHERE ' +
+              "(CASE WHEN substr(TRIM(deposito), 1, 1) = '0' THEN substr(TRIM(deposito), 2) ELSE TRIM(deposito) END) = '1' " +
+              'AND COALESCE(quantidade_estoque, 0) != 0',
+          )
+          .all(d01Rows)
+        for (let d01i = 0; d01i < d01Rows.length; d01i++) {
+          const ci = String(d01Rows[d01i].ci || '')
+            .trim()
+            .toUpperCase()
+          if (ci) mapDep01[ci] = toNum(d01Rows[d01i].q)
+        }
+      } catch (d01Err) {
+        console.warn('pedidos_abertos list: saldo dep01 err:', d01Err)
+      }
+
       for (let i = 0; i < rows.length; i++) {
         const r = rows[i]
         items.push({
@@ -685,6 +719,28 @@ routerAdd(
               .trim()
               .toUpperCase()
             return mapDep30[k] || 0
+          })(),
+          // ── DEPÓSITO 01 e o filtro "Com Estoque" (11/12/2026) ──────────
+          //
+          // `em_estoque` acima é o saldo do depósito DA LINHA do pedido, não do
+          // 01: a coleta casa o WarehouseCode da linha com o
+          // ItemWarehouseInfoCollection. Com 531 das 537 linhas abertas no '01'
+          // o resultado coincide hoje, mas as linhas de envio direto (90)
+          // ficariam com saldo 0 no 01 mesmo o item existindo lá.
+          deposito_01_qtd: (function () {
+            const k = String(r.codigo_item || '')
+              .trim()
+              .toUpperCase()
+            return mapDep01[k] || 0
+          })(),
+          // REGRA DO SILVIO (11/12/2026): a linha conta como "com estoque" quando
+          // o item tem saldo no depósito 01 OU no 30. Derivado aqui, uma vez por
+          // linha, para o front não repetir a conta em cada filtro e contador.
+          tem_estoque_1_30: (function () {
+            const k = String(r.codigo_item || '')
+              .trim()
+              .toUpperCase()
+            return (mapDep01[k] || 0) > 0 || (mapDep30[k] || 0) > 0
           })(),
           deposito: r.deposito || '',
           preco_unitario: toNum(r.preco_unitario),

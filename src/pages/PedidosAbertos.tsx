@@ -110,7 +110,7 @@ type ViewMode =
   | 'deposito'
   | 'detalhado'
 
-export type StatusLinhaFilter = 'todos' | 'Aberta' | 'Fechada' | 'Parcial'
+export type StatusLinhaFilter = 'todos' | 'Aberta' | 'Fechada' | 'Parcial' | 'ComEstoque'
 
 // Normaliza o status da linha para 'aberta' | 'fechada' ('' quando a linha não tem status).
 const normalizaStatusLinha = (item: PedidoAberto): 'aberta' | 'fechada' | '' => {
@@ -193,6 +193,7 @@ const matchesStatusLinha = (
   item: PedidoAberto,
   filter: StatusLinhaFilter,
   pedidosParciais?: Set<string>,
+  pedidosComEstoque?: Set<string>,
 ): boolean => {
   if (filter === 'todos') return true
   const st = normalizaStatusLinha(item)
@@ -202,7 +203,41 @@ const matchesStatusLinha = (
     if (!pedidosParciais) return false
     return pedidosParciais.has(String(item.numero_pedido || '').trim())
   }
+  if (filter === 'ComEstoque') {
+    if (!pedidosComEstoque) return false
+    return pedidosComEstoque.has(String(item.numero_pedido || '').trim())
+  }
   return true
+}
+
+/**
+ * Mapa dos pedidos que entram no botão "Com Estoque" (pedido do Silvio,
+ * 11/12/2026): pedidos em que TODAS as linhas ABERTAS têm saldo no depósito 01
+ * ou no 30. Basta uma linha aberta sem saldo nos dois para o pedido ficar de
+ * fora — é a diferença dele em relação ao filtro Aberta, que lista qualquer
+ * linha aberta com ou sem estoque.
+ *
+ * Usa `tem_estoque_1_30`, derivado no backend a partir da estoque_sap (OITW),
+ * e NÃO `em_estoque`, que é o saldo do depósito DA LINHA do pedido.
+ */
+const montaMapaPedidosComEstoque = (items: PedidoAberto[]): Set<string> => {
+  const abertasPorPedido = new Map<string, boolean[]>()
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]
+    const ped = String(item.numero_pedido || '').trim()
+    if (!ped) continue
+    if (normalizaStatusLinha(item) !== 'aberta') continue
+    const tem = Boolean(item.tem_estoque_1_30)
+    const atual = abertasPorPedido.get(ped)
+    if (atual) atual.push(tem)
+    else abertasPorPedido.set(ped, [tem])
+  }
+  const comEstoque = new Set<string>()
+  abertasPorPedido.forEach((flags, ped) => {
+    // Pedido sem nenhuma linha aberta não pertence a este filtro.
+    if (flags.length > 0 && flags.every(Boolean)) comEstoque.add(ped)
+  })
+  return comEstoque
 }
 
 interface TipoClienteGroup {
@@ -1072,7 +1107,13 @@ export default function PedidosAbertos() {
           activeStatusLinha === 'Parcial'
             ? montaMapaPedidosParciais(baseParaParciais, currentMap)
             : undefined
-        items = items.filter((item) => matchesStatusLinha(item, activeStatusLinha, parciais))
+        const comEstoque =
+          activeStatusLinha === 'ComEstoque'
+            ? montaMapaPedidosComEstoque(baseParaParciais)
+            : undefined
+        items = items.filter((item) =>
+          matchesStatusLinha(item, activeStatusLinha, parciais, comEstoque),
+        )
       }
 
       // Ordenação aplicada usando a função de comparação robusta
@@ -1373,7 +1414,11 @@ export default function PedidosAbertos() {
       //   3. ordena os sub-grupos pelo seu melhor item na ordenacao ativa.
       // Assim, ao classificar por 'Valor em Aberto', o sub-grupo com o maior valor vem
       // primeiro e, dentro de cada um, as linhas seguem o valor — sem quebrar a cascata.
-      if (statusLinhaFilter === 'Parcial' || statusLinhaFilter === 'Aberta') {
+      if (
+        statusLinhaFilter === 'Parcial' ||
+        statusLinhaFilter === 'Aberta' ||
+        statusLinhaFilter === 'ComEstoque'
+      ) {
         const bucket = (x: PedidoAberto) => {
           if (normalizaStatusLinha(x) === 'fechada') return 0
           const est = Number(x.em_estoque) || 0
@@ -2115,7 +2160,11 @@ export default function PedidosAbertos() {
           statusLinhaFilter === 'Parcial'
             ? montaMapaPedidosParciais(rows, tiposClienteMap)
             : undefined
-        rows = rows.filter((item) => matchesStatusLinha(item, statusLinhaFilter, parciais))
+        const comEstoqueCsv =
+          statusLinhaFilter === 'ComEstoque' ? montaMapaPedidosComEstoque(rows) : undefined
+        rows = rows.filter((item) =>
+          matchesStatusLinha(item, statusLinhaFilter, parciais, comEstoqueCsv),
+        )
       }
 
       const exportCols = [
@@ -2865,6 +2914,25 @@ export default function PedidosAbertos() {
                 </button>
                 <button
                   type="button"
+                  onClick={() => handleStatusLinhaChange('ComEstoque')}
+                  className={cn(
+                    'px-2.5 py-1 text-[11px] font-bold rounded-md transition-all cursor-pointer flex items-center gap-1.5',
+                    statusLinhaFilter === 'ComEstoque'
+                      ? 'bg-emerald-600 text-white shadow-xs font-black'
+                      : 'text-emerald-700 hover:bg-emerald-50',
+                  )}
+                  title="Pedidos em aberto em que TODAS as linhas abertas têm saldo no depósito 01 ou 30"
+                >
+                  <span
+                    className={cn(
+                      'inline-block w-1.5 h-1.5 rounded-full',
+                      statusLinhaFilter === 'ComEstoque' ? 'bg-emerald-200' : 'bg-emerald-500',
+                    )}
+                  />
+                  Com Estoque
+                </button>
+                <button
+                  type="button"
                   onClick={() => handleStatusLinhaChange('Parcial')}
                   className={cn(
                     'px-2.5 py-1 text-[11px] font-bold rounded-md transition-all cursor-pointer flex items-center gap-1.5',
@@ -2892,6 +2960,11 @@ export default function PedidosAbertos() {
                 <span className="text-[11px] text-violet-900 bg-violet-50 font-semibold px-2 py-0.5 rounded border border-violet-200/80">
                   Filtro ativo: pedidos atendidos em parte — já houve entrega e ainda há item a
                   faturar
+                </span>
+              )}
+              {statusLinhaFilter === 'ComEstoque' && (
+                <span className="text-[11px] text-emerald-800 bg-emerald-50 font-semibold px-2 py-0.5 rounded border border-emerald-200/80">
+                  Filtro ativo: pedidos cujas linhas abertas têm saldo nos depósitos 01 ou 30
                 </span>
               )}
             </div>
@@ -3660,7 +3733,11 @@ export default function PedidosAbertos() {
                             // A cascata por disponibilidade vale no 'Parcial' e no 'Aberta'.
                             // (No 'Aberta' nao ha linha fechada, entao esse sub-grupo simplesmente
                             // nao aparece; sobram Estoque Fisico, Transito e Zero.)
-                            if (statusLinhaFilter !== 'Parcial' && statusLinhaFilter !== 'Aberta') {
+                            if (
+                              statusLinhaFilter !== 'Parcial' &&
+                              statusLinhaFilter !== 'Aberta' &&
+                              statusLinhaFilter !== 'ComEstoque'
+                            ) {
                               return group.items.map((item) => (
                                 <tr
                                   key={item.id}

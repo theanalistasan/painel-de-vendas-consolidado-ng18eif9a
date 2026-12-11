@@ -370,6 +370,15 @@ export interface PedidoAberto extends RecordModel {
    *  "30 · Terceiros: 12 un". Vazio quando não há estoque em outro. */
   deposito_outros?: string
   deposito_outros_qtd?: number
+  /** Saldo do item no depósito 01 (Cotia), lido da estoque_sap (OITW).
+   *  NÃO confundir com `em_estoque`, que é o saldo do depósito DA LINHA do
+   *  pedido: as linhas de envio direto (90) teriam 0 aqui mesmo com o item
+   *  existindo no 01. */
+  deposito_01_qtd?: number
+  /** REGRA DO SILVIO (11/12/2026), que alimenta o botão "Com Estoque":
+   *  true quando o item tem saldo no depósito 01 OU no 30. Derivado no
+   *  backend para o front não repetir a conta em cada filtro e contador. */
+  tem_estoque_1_30?: boolean
   deposito: string
   preco_unitario: number
   desconto_percentual: number
