@@ -53,6 +53,9 @@ import {
   type PedidosAbertosClienteMap,
 } from '@/services/pedidosAbertos'
 import { MultiSelectDropdown } from '@/components/FilterBar'
+import { ComparativoCanaisMesCard } from '@/components/ComparativoCanaisMesCard'
+import { fetchCanaisComparativo, type CanaisComparativoResult } from '@/services/sales'
+import { loadFiltersFromSession, FILTERS_CHANGED_EVENT } from '@/lib/filter-persistence'
 import type { CanalCliente, CanalMeta } from '@/types/sales'
 import { formatCurrency, formatDateTime, formatNumber, MESES_PT_BR } from '@/lib/formatters'
 import { Target } from 'lucide-react'
@@ -128,6 +131,12 @@ export default function Canais() {
   // Estados dos Indicadores
   const [indicadores, setIndicadores] = useState<CanaisIndicadores | null>(null)
   const [loadingIndicadores, setLoadingIndicadores] = useState(true)
+
+  // Comparativo Mês Atual x mesmo mês do ano anterior (movido da Visão Geral
+  // por Canais a pedido do Silvio em 11/12/2026). O recorte vem dos Filtros
+  // Globais: esta tela não tem período próprio.
+  const [comparativoData, setComparativoData] = useState<CanaisComparativoResult | null>(null)
+  const [loadingComparativo, setLoadingComparativo] = useState(true)
 
   // Estados do CRUD / Tabela
   const [items, setItems] = useState<CanalCliente[]>([])
@@ -731,6 +740,35 @@ export default function Canais() {
       console.error('Erro ao carregar pedidos em aberto por cliente na página Canais:', err)
     }
   }, [])
+
+  // Carrega o comparativo Mês Atual x mesmo mês do ano anterior. O recorte
+  // vem dos Filtros Globais (esta tela não tem período próprio) e é relido
+  // quando o usuário mexe no Setup.
+  const loadComparativo = useCallback(async () => {
+    setLoadingComparativo(true)
+    try {
+      const f = loadFiltersFromSession()
+      const res = await fetchCanaisComparativo({
+        filters: f as unknown as Record<string, unknown>,
+        ano: f.ano?.[0] ? parseInt(f.ano[0], 10) : undefined,
+        mes: f.mes?.[0] ? parseInt(f.mes[0], 10) : undefined,
+      })
+      setComparativoData(res)
+    } catch (err) {
+      console.warn('[Canais] Erro ao carregar comparativo por canal:', err)
+    } finally {
+      setLoadingComparativo(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    loadComparativo()
+    const aoMudarFiltros = () => {
+      loadComparativo()
+    }
+    window.addEventListener(FILTERS_CHANGED_EVENT, aoMudarFiltros)
+    return () => window.removeEventListener(FILTERS_CHANGED_EVENT, aoMudarFiltros)
+  }, [loadComparativo])
 
   useEffect(() => {
     loadTiposClienteData()
@@ -1573,6 +1611,12 @@ export default function Canais() {
           )}
         </CardContent>
       </Card>
+
+      {/* BLOCO: COMPARATIVO Mês Atual x mesmo mês do ano anterior por canal
+          (movido da Visão Geral por Canais a pedido do Silvio, 11/12/2026).
+          Fica ANTES do relatório, nessa ordem. O recorte segue os Filtros
+          Globais, que é o período que ele usa para ler comparação. */}
+      <ComparativoCanaisMesCard data={comparativoData} loading={loadingComparativo} />
 
       {/* BLOCO 2: CRUD / LISTA DE REGISTROS */}
       <Card className="rounded-xl border border-slate-200 bg-white shadow-xs overflow-hidden">
