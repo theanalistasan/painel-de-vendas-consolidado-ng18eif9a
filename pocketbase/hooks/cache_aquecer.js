@@ -17,11 +17,11 @@
 //      de propósito, para não servir número velho)
 //
 // GATILHOS
-//   a) cron `cache_aquecer_painel` — a cada 10 min, 24h por dia, 7 dias por
+//   a) cron `cache_aquecer_painel` — a cada 20 min, 24h por dia, 7 dias por
 //      semana (pedido do Silvio, 07/12/2026: "o painel é usado por gestores a
 //      qualquer hora do dia"). Cobre publicação feita por qualquer pessoa (eu,
-//      o time do Skip, rollback) e o cache expirado fora do expediente. Custa
-//      quase nada quando o cache já está quente: a SONDA abaixo responde em
+//      o time do Skip, rollback) e o cache expirado fora do expediente.
+//      Custa quase nada quando o cache já está quente: a SONDA responde em
 //      ~50 ms.
 //   b) `consolidar_step.js` — dispara ao CONCLUIR a consolidação, ponto em que
 //      o dado do NetSales fica visível. Fire-and-forget.
@@ -29,7 +29,7 @@
 //   d) `sap_pipeline_diario.js` — já aquece ao fim do pipeline (intocado).
 //
 // COMO SEI SE ESTÁ QUENTE SEM FAZER O TRABALHO? (a SONDA)
-// Chamo o alvo mais provável (mês corrente completo) e meço o tempo:
+// Chamo o alvo mais provável e meço o tempo:
 //   - < 400 ms  => cache quente, nada a fazer (1 chamada)
 //   - >= 400 ms => cache frio, aqueço os demais alvos
 // Medido em 05/12/2026: quente 0,03–0,74 s; frio 7,9–10,2 s.
@@ -84,7 +84,7 @@ routerAdd('POST', '/backend/v1/cache/aquecer', (e) => {
   // ── GUARDA: nunca aquecer durante a consolidação ────────────────────────
   // Aquecer no meio do swap serviria a tabela em troca e ainda disputaria o
   // lock de leitura do SQLite com o consolidador. O chamador recebe 409 e
-  // simplesmente tenta de novo depois (o cron dos 10 min garante isso).
+  // simplesmente tenta de novo depois (o cron dos 20 min garante isso).
   try {
     const stRows = arrayOf(new DynamicModel({ status: '' }))
     $app
@@ -187,8 +187,7 @@ routerAdd('POST', '/backend/v1/cache/aquecer', (e) => {
   const mesUtc = hoje.getUTCMonth() + 1
   const meses = mesLocal === mesUtc ? [mesLocal] : [mesLocal, mesUtc]
 
-  // 1º alvo = a SONDA: é a combinação que a DashboardCanais pede ao abrir
-  // (sem `parts`, mês corrente). É também a carga mais cara quando fria.
+  // 1º alvo = a SONDA: é a combinação que a DashboardCanais pede ao abrir.
   //
   // ENXUGADO 08/12/2026 (itens 4 e 5 da otimização da Visão Canais). As telas
   // deixaram de pedir 'all': a Visão Canais agora pede 'core' + 'charts' e a
@@ -196,10 +195,9 @@ routerAdd('POST', '/backend/v1/cache/aquecer', (e) => {
   // nenhum consumidor lê. Também saiu 'sem-periodo:all', a carga mais cara
   // (17 s a frio).
   //
-  // ORDEM IMPORTA: alvos[0] é a SONDA (ver abaixo). Ela precisa ser o alvo que
-  // SEPARA quente de frio com folga — 'charts', que a frio mede 1,7–2,1 s e a
-  // quente 0,03 s. 'core' a frio é 0,48 s: perto demais do limiar para servir
-  // de sonda.
+  // ORDEM IMPORTA: alvos[0] é a SONDA. Ela precisa ser o alvo que SEPARA
+  // quente de frio com folga — 'charts', que a frio mede 1,7–2,1 s e a quente
+  // 0,03 s. 'core' a frio é 0,48 s: perto demais do limiar para servir de sonda.
   const alvos = []
   for (let m = 0; m < meses.length; m++) {
     alvos.push({
@@ -271,6 +269,40 @@ routerAdd('POST', '/backend/v1/cache/aquecer', (e) => {
     return body
   }
 
+  // ── MODO "ALVO ÚNICO" (opção A, aprovada pelo Silvio em 11/12/2026) ─────
+  //
+  // PROBLEMA QUE ISTO RESOLVE: o cache tem TTL de 5 min nas chaves com
+  // período. Quando ele expira, os 8 alvos ficam frios AO MESMO TEMPO e o
+  // custo de aquecer tudo numa resposta passava dos 120 s do corredor HTTP
+  // (504). E o 504 não é só um erro: o trabalho morria no meio e o painel
+  // continuava servindo frio.
+  //
+  // SOLUÇÃO: a rota passa a aquecer UM alvo por chamada (body.alvo = índice).
+  // Cada chamada é curta e devolve qual é o próximo — quem chama percorre os
+  // 8 sem repetir alvo e sem chegar perto do corte. Sem body.alvo, comporta-se
+  // como antes (varre todos com orçamento), para não quebrar chamador antigo.
+  const alvoUnico =
+    corpo.alvo !== undefined && corpo.alvo !== null ? parseInt(corpo.alvo, 10) : null
+  const orcamentoMs = Math.max(5, Math.min(110, parseInt(corpo.orcamento_ms, 10) || 60)) * 1000
+
+  if (alvoUnico !== null && !isNaN(alvoUnico)) {
+    const i = Math.max(0, Math.min(alvos.length - 1, alvoUnico))
+    const t0 = Date.now()
+    const r = chamar('POST', '/dashboard/stats', montaCorpo(alvos[i]), 100)
+    const ms = Date.now() - t0
+    return e.json(200, {
+      ok: r.status === 200,
+      origem: origem,
+      alvo: i,
+      rotulo: alvos[i].rotulo,
+      ms: ms,
+      quente: r.status === 200 && ms < 400,
+      proximo: i + 1 < alvos.length ? i + 1 : null,
+      total: alvos.length,
+      erro: r.status === 200 ? null : 'HTTP ' + r.status,
+    })
+  }
+
   // ── SONDA: o primeiro alvo, cronometrado ────────────────────────────────
   const sonda = alvos[0]
   const tSonda = Date.now()
@@ -291,7 +323,7 @@ routerAdd('POST', '/backend/v1/cache/aquecer', (e) => {
     })
   }
 
-  // ── FRIO: aquece todos os alvos restantes ───────────────────────────────
+  // ── FRIO: aquece os alvos restantes DENTRO DO ORÇAMENTO ─────────────────
   let aquecidos = rSonda.status === 200 ? 1 : 0
   let falhas = rSonda.status === 200 ? 0 : 1
   let ultimoErro =
@@ -299,7 +331,15 @@ routerAdd('POST', '/backend/v1/cache/aquecer', (e) => {
       ? ''
       : sonda.rotulo + ' -> HTTP ' + rSonda.status + (rSonda.erro ? ' ' + rSonda.erro : '')
 
+  // Se o tempo acabar, para e devolve `proximo` para a chamada seguinte
+  // retomar. Melhor aquecer 4 alvos e responder do que morrer no meio e não
+  // aquecer nenhum.
+  let proximoPendente = null
   for (let i = 1; i < alvos.length; i++) {
+    if (Date.now() - inicio > orcamentoMs) {
+      proximoPendente = i
+      break
+    }
     const alvo = alvos[i]
     // 100 s por chamada: o corredor HTTP interno corta em 120 s e a carga mais
     // cara medida (sem período) levou 9,5 s.
@@ -317,7 +357,7 @@ routerAdd('POST', '/backend/v1/cache/aquecer', (e) => {
   const duracao = Date.now() - inicio
   // Rastro no audit: sem isso não dá para saber depois se o aquecimento rodou
   // e quanto custou. Só grava quando realmente aqueceu (o caso "já quente"
-  // sairia ~66x por dia no log e afogaria o que importa).
+  // sairia ~72x por dia no log e afogaria o que importa).
   try {
     const aCol = $app.findCollectionByNameOrId('audit_logs')
     const aRec = new Record(aCol)
@@ -337,16 +377,16 @@ routerAdd('POST', '/backend/v1/cache/aquecer', (e) => {
         ' ms (sonda ' +
         msSonda +
         ' ms).' +
-        (falhas ? ' ' + falhas + ' falha(s): ' + ultimoErro : ''),
+        (falhas ? ' Falhas: ' + falhas + '. ' + ultimoErro : '') +
+        (proximoPendente !== null ? ' Continua no alvo ' + proximoPendente + '.' : ''),
     )
     $app.save(aRec)
-  } catch (logErr) {
-    console.warn('[cache_aquecer] audit falhou: ' + String(logErr))
-  }
+  } catch (_) {}
 
   return e.json(200, {
     ok: falhas === 0,
     ja_quente: false,
+    proximo: proximoPendente,
     origem: origem,
     ms_sonda: msSonda,
     aquecidos: aquecidos,
@@ -359,52 +399,32 @@ routerAdd('POST', '/backend/v1/cache/aquecer', (e) => {
 
 // ─── O CRON: cobre a publicação feita por qualquer um ─────────────────────
 //
-// Por que a cada 10 min: o cache em memória some quando o processo reinicia,
+// Por que a cada 20 min: o cache em memória some quando o processo reinicia,
 // e o deploy reinicia. Não existe gancho de "acabou de publicar" disponível
-// para um hook (onBootstrap não pode fazer rede — trava o boot), então quem
-// detecta é este job: chama a rota, que SONDA primeiro. Se o cache está
-// quente, custa uma chamada de ~50 ms; se o processo acabou de subir, aquece.
+// para todas as formas de publicação, então o cron é a rede de segurança.
 //
-// JANELA: 24h, 7 dias (pedido do Silvio, 07/12/2026).
-//
-// ANTES era 11h–21h UTC = 08:00–18:00 BRT, seg–sáb, com a ideia de que fora do
-// expediente o painel não era usado. Errado: os gestores abrem o painel a
-// qualquer hora, e fora da janela o cache ficava 30 min sem renovar e caía
-// para frio — e frio aqui custa 17,3 s contra um teto de 25 s no backend.
-//
-// O custo por tick é assimétrico e barato: com o cache quente a SONDA responde
-// em ~50 ms e a rota encerra sem aquecer nada. Só paga os ~57 s quando o
-// processo reiniciou (deploy) ou o cache expirou. 144 ticks/dia, quase todos de
-// 50 ms, é mais barato do que uma única tela travada.
-//
-// DE 10 PARA 20 MIN (item 5, 08/12/2026) — por que dá para espaçar:
-//   - O TTL do cache é 30 min (dashboard_stats.js). Com 10 min eu renovava de
-//     madrugada um cache que ninguém estava lendo; com 20 min ainda são dois
-//     ticks dentro do TTL, e o cache não chega a expirar no uso normal.
-//   - Metade dos ticks = metade do custo. O pior caso após um deploy vira até
-//     20 min de painel frio em vez de 10 — mas todo deploy vem acompanhado do
-//     aquecimento do pipeline/consolidação, então na prática reaquece na hora.
-//   - O cron roda no MESMO processo que atende as requisições. Um tick frio
-//     custa 42–51 s (medido em 08/12; o alvo 'sem-periodo:all' de 17 s era o
-//     maior vilão e saiu da lista). Menos ticks, menos disputa de CPU com quem
-//     está usando o painel — foi o que motivou esta mudança.
+// PERCORRE OS ALVOS UM POR CHAMADA (11/12/2026): uma requisição por alvo, cada
+// uma com timeout de 60 s. Antes era UMA chamada para os 8, e quando todos
+// estavam frios ela passava dos 120 s do gateway e morria com 504 — deixando
+// o painel inteiro frio. Agora cada alvo é uma requisição curta e o laço
+// segue o `proximo` devolvido pela rota.
 cronAdd('cache_aquecer_painel', '*/20 * * * *', () => {
   const INICIO = new Date().toISOString()
+  const URL =
+    'https://painel-de-vendas-consolidado-41ef1.shrd03.internal.goskip.dev/backend/v1/cache/aquecer'
+  const chave = $secrets.get('SAP_SYNC_KEY') || ''
   let statusCode = 0
   let jaQuente = false
   let corpo = null
 
   try {
     const res = $http.send({
-      url: 'https://painel-de-vendas-consolidado-41ef1.shrd03.internal.goskip.dev/backend/v1/cache/aquecer',
+      url: URL,
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Sap-Sync-Key': $secrets.get('SAP_SYNC_KEY') || '',
-      },
-      body: JSON.stringify({ origem: 'cron' }),
-      // 120 s: a rota é síncrona e a carga completa medida levou ~57 s.
-      timeout: 120,
+      headers: { 'Content-Type': 'application/json', 'X-Sap-Sync-Key': chave },
+      // Pede UM alvo (o primeiro). A rota responde rápido e devolve `proximo`.
+      body: JSON.stringify({ origem: 'cron', alvo: 0 }),
+      timeout: 60,
     })
     statusCode = Number(res.statusCode) || 0
     try {
@@ -419,6 +439,34 @@ cronAdd('cache_aquecer_painel', '*/20 * * * *', () => {
     const msg = String((err && err.message) || err)
     console.log('[cache_aquecer] cron sem resposta conclusiva: ' + msg.slice(0, 200))
     return
+  }
+
+  // Percorre os alvos restantes. Cada resposta traz `proximo` (null quando
+  // acabou). Falha de um alvo NÃO interrompe os outros: 7 alvos quentes valem
+  // mais que abortar no primeiro erro.
+  let proximo = corpo && typeof corpo.proximo === 'number' ? corpo.proximo : null
+  let voltas = 0
+  while (proximo !== null && voltas < 12) {
+    voltas++
+    let proximoCorpo = null
+    try {
+      const res2 = $http.send({
+        url: URL,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Sap-Sync-Key': chave },
+        body: JSON.stringify({ origem: 'cron', alvo: proximo }),
+        timeout: 60,
+      })
+      try {
+        proximoCorpo = res2.json
+      } catch (_) {
+        proximoCorpo = null
+      }
+    } catch (_) {
+      break
+    }
+    if (!proximoCorpo || typeof proximoCorpo.proximo !== 'number') break
+    proximo = proximoCorpo.proximo
   }
 
   if (statusCode === 409) {
@@ -439,14 +487,7 @@ cronAdd('cache_aquecer_painel', '*/20 * * * *', () => {
     throw new Error('aquecimento de cache recusado: HTTP ' + statusCode)
   }
 
-  // 200 com ja_quente=true é o caminho comum: nada a registrar.
   if (!jaQuente) {
-    console.log(
-      '[cache_aquecer] cron: ' +
-        ((corpo && corpo.aquecidos) || 0) +
-        '/' +
-        ((corpo && corpo.total) || 0) +
-        ' alvos aquecidos',
-    )
+    console.log('[cache_aquecer] cron: ' + voltas + ' alvos percorridos (1 + ' + (voltas - 1) + ')')
   }
 })
