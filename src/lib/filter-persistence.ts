@@ -32,11 +32,7 @@ export const DEFAULT_GRUPOS_ITEM: string[] = ['EQUIPAMENTOS', 'ACESSÓRIOS', 'TI
  * Utilização padrão: as opções que INICIAM com "VENDA" (padrão pedido pelo
  * Silvio em 11/12/2026 — 6 opções). Fica aqui, no padrão estático, porque a
  * sessão é gravada pela PRIMEIRA tela que monta depois do login (a Visão
- * Geral), antes de qualquer opção dinâmica da base existir. Se fosse só em
- * `buildDynamicInitialFilters`, a Visão Geral gravaria `utilizacao: []` e os
- * Filtros Globais já encontrariam sessão salva — o padrão nunca apareceria.
- * `buildDynamicInitialFilters` recalcula a lista a partir da base quando ela
- * chega; esta é a semente.
+ * Geral), antes de qualquer opção dinâmica da base existir.
  */
 export const DEFAULT_UTILIZACAO_VENDA: string[] = [
   'VENDA CONSUMO',
@@ -48,11 +44,9 @@ export const DEFAULT_UTILIZACAO_VENDA: string[] = [
 ]
 
 /**
- * Filtros padrão estáticos básicos (quando ainda não computou dinamicamente com base nas opções da base)
- * Padrão Geral (Fase 2): Tipo de documento = NF; Utilização = iniciadas com "VENDA"
- * (resolvidas dinamicamente em buildDynamicInitialFilters); Grupo do Item = VAZIO []
- * (array vazio = TODOS os grupos — o backend dashboard_stats.js trata grupoItem vazio
- * como "todos" e o MultiSelectDropdown mostra "Todos", não "Nenhum").
+ * Filtros padrão estáticos básicos (Padrão Geral).
+ * Tipo de documento = NF; Utilização = iniciadas com "VENDA"; Grupo do Item = []
+ * (vazio = TODOS os grupos).
  */
 const _currentDate = new Date()
 const _currentYearStr = String(_currentDate.getFullYear())
@@ -91,16 +85,9 @@ export function hasValidPeriodFilters(filters?: FilterState | null): boolean {
 }
 
 /**
- * Constrói o estado inicial dinâmico de filtros a partir das opções disponíveis na base de dados:
- * Regra padrão solicitada pelo usuário:
- * "Em ambos, manter o filtro padrão: Ano: atual; Mês: último disponível na base, exemplo: Ago-2026"
- *
- * Regra detalhada:
- * - ano: [String(ultimoAnoDisponivel)] (ex: '2026')
- * - mes: [String(ultimoMesDisponivel)] (ex: '8' = Ago/2026, último mês com dados na base — nunca mês atual do sistema sem dados, nunca vazio)
- * - tipoDocumento: ['NF']
- * - grupoItem: [] (VAZIO = todos os grupos — padrão geral)
- * - utilizacao: todas as opções distintas que começam com "VENDA"
+ * Constrói o estado inicial dinâmico de filtros a partir das opções da base.
+ * Padrão: ano/mês corrente, tipoDocumento NF, grupoItem vazio (todos) e a
+ * utilização = todas as opções que começam com "VENDA".
  */
 export function buildDynamicInitialFilters(options?: {
   anos?: number[]
@@ -112,34 +99,29 @@ export function buildDynamicInitialFilters(options?: {
   ultimoMes?: number
   maxDataLancamento?: string
 }): FilterState {
-  // 1. Data/mês atual real do sistema (regra do usuário: por padrão, mostrar dados do MÊS CORRENTE)
   const now = new Date()
   const currentYear = now.getFullYear()
-  const currentMonth = now.getMonth() + 1 // 1 a 12
+  const currentMonth = now.getMonth() + 1
 
-  // 2. Determinar se o ano/mês corrente é o padrão ou se cai no fallback da base
-  // A instrução do usuário é explícita:
-  // Filtros Globais e JP-Class devem sempre mostrar por padrão os dados do MÊS CORRENTE.
   let selectedAno = String(currentYear)
   let selectedMes = String(currentMonth)
 
-  // Caso opcional: se o chamador fornecer opções e o ano corrente for muito discrepante (ex: base legada),
-  // ainda podemos avaliar, mas por padrão respeita o ano/mês corrente do sistema
   if (options?.anos && options.anos.length > 0 && !options.anos.includes(currentYear)) {
     const anosDisponiveis = options.anos.slice().sort((a, b) => b - a)
     selectedAno = String(anosDisponiveis[0])
     selectedMes = String(options.ultimoMes || currentMonth)
   }
 
-  // Grupo do Item: padrão geral = VAZIO [] (todos os grupos).
-  // O backend dashboard_stats.js trata grupoItem vazio como "todos".
   const selectedGrupos: string[] = []
 
-  // Utilização: todas as opções distintas que INICIAM com "VENDA"
+  // Utilização: as opções distintas que INICIAM com "VENDA".
+  // Se a base ainda não trouxe as opções, usa a lista fixa das 6 VENDA: o
+  // "Padrão Geral" não pode voltar sem utilização só porque a consulta falhou.
   const rawUtilizacao = options?.utilizacao || []
-  const selectedUtilizacao = rawUtilizacao.filter((u) => u.toUpperCase().trim().startsWith('VENDA'))
+  const selectedUtilizacao = rawUtilizacao.length
+    ? rawUtilizacao.filter((u) => u.toUpperCase().trim().startsWith('VENDA'))
+    : [...DEFAULT_UTILIZACAO_VENDA]
 
-  // Tipo de Documento: "NF" (valor real da base; sem fallback legado 'NF de Saída')
   const rawDocs = options?.tipoDocumento || []
   const docMatch = rawDocs.find((d) => d.toUpperCase().trim() === 'NF')
   const selectedDoc = docMatch ? [docMatch] : ['NF']
@@ -163,27 +145,62 @@ export function buildDynamicInitialFilters(options?: {
 export const FILTERS_CHANGED_EVENT = 'paineis_vendas_filters_changed'
 
 /**
- * Chave do marcador de migração do padrão de Utilização, no localStorage.
+ * Identificador do CARREGAMENTO da aplicação.
  *
- * PEDIDO DO SILVIO (11/12/2026): "Force todos". Aplicar o padrão em quem já tem
- * sessão aberta. Feito com marcador de VERSÃO, não com `utilizacao` forçada em
- * toda carga: sem o marcador, quem desmarcasse as VENDA veria a seleção voltar
- * no próximo carregamento — o filtro brigaria com o usuário. Com ele, o padrão
- * entra UMA vez por navegador e depois vale a escolha de cada um.
- * Para reaplicar no futuro (novo padrão), basta trocar o número em
- * UTILIZACAO_FORCE_VERSION.
+ * Vive em memória do módulo: muda a cada recarregamento completo (F5, novo
+ * acesso, nova aba) e permanece o mesmo durante a navegação interna (SPA),
+ * que não recarrega o JS.
+ *
+ * PEDIDO DO SILVIO (11/12/2026): "sempre que o Painel de Vendas abrir deve
+ * seguir os filtros padrões". O sessionStorage sozinho não resolve, porque
+ * ele SOBREVIVE ao F5 — o usuário reabria o painel e continuava com os
+ * filtros da consulta anterior. Gravando o boot junto dos filtros, um
+ * carregamento novo invalida o que estava salvo e os padrões voltam a valer;
+ * a navegação entre telas, que não recarrega, continua respeitando a escolha
+ * do usuário.
+ */
+const BOOT_KEY = 'paineis_vendas_filters_boot'
+const BOOT_ID = String(Date.now()) + '-' + Math.random().toString(36).slice(2, 8)
+
+/**
+ * Filtros COMPLETAMENTE vazios — o que o botão "Limpar filtros" deve deixar.
+ *
+ * PEDIDO DO SILVIO (11/12/2026): "a ideia do Limpar Filtros é remover todos
+ * os filtros aplicados, apenas isso, para o usuário selecionar o que ele
+ * quer". Não é o padrão: não liga NF, não liga as 6 VENDA, não escolhe mês —
+ * devolve tudo em branco.
+ */
+export function buildClearedFilters(): FilterState {
+  return {
+    dataDe: '',
+    dataAte: '',
+    vendedorCliente: [],
+    vendedor: [],
+    grupoItem: [],
+    estado: [],
+    utilizacao: [],
+    tipoDocumento: [],
+    canal: [],
+    canalClientes: [],
+    deploy: [],
+    inside: [],
+    tipoCliente: [],
+    search: '',
+    ano: [],
+    mes: [],
+    dia: [],
+  }
+}
+
+/**
+ * Marcador de migração do padrão de Utilização (localStorage).
+ * Aplica o padrão das 6 VENDA uma única vez por navegador em quem já tinha
+ * sessão aberta; depois vale a escolha de cada um. Para reaplicar no futuro,
+ * basta trocar o número em UTILIZACAO_FORCE_VERSION.
  */
 const UTILIZACAO_FORCE_KEY = 'paineis_utilizacao_padrao_v'
 export const UTILIZACAO_FORCE_VERSION = '1'
 
-/**
- * Aplica o padrão das 6 VENDA uma única vez por navegador, sobre os filtros que
- * já estão na sessão. Preserva TODO o resto (período, grupo, tipo de documento,
- * busca): só a `utilizacao` é tocada. Devolve os filtros efetivos a usar.
- *
- * Só marca como aplicado quando realmente gravou — se o sessionStorage estiver
- * indisponível, tenta de novo na próxima carga em vez de dar o padrão por feito.
- */
 export function applyUtilizacaoPadraoUmaVez(filters: FilterState): FilterState {
   try {
     if (localStorage.getItem(UTILIZACAO_FORCE_KEY) === UTILIZACAO_FORCE_VERSION) {
@@ -196,6 +213,7 @@ export function applyUtilizacaoPadraoUmaVez(filters: FilterState): FilterState {
   const forced: FilterState = { ...filters, utilizacao: [...DEFAULT_UTILIZACAO_VENDA] }
   try {
     sessionStorage.setItem(STORAGE_KEY, JSON.stringify(forced))
+    sessionStorage.setItem(BOOT_KEY, BOOT_ID)
     localStorage.setItem(UTILIZACAO_FORCE_KEY, UTILIZACAO_FORCE_VERSION)
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent(FILTERS_CHANGED_EVENT, { detail: forced }))
@@ -209,6 +227,10 @@ export function applyUtilizacaoPadraoUmaVez(filters: FilterState): FilterState {
 export function saveFiltersToSession(filters: FilterState): void {
   try {
     sessionStorage.setItem(STORAGE_KEY, JSON.stringify(filters))
+    // Sela os filtros com o CARREGAMENTO atual: ao abrir o painel de novo
+    // (F5, novo acesso), o boot muda e o que estava salvo deixa de valer —
+    // o painel volta aos padrões, como o Silvio pediu em 11/12/2026.
+    sessionStorage.setItem(BOOT_KEY, BOOT_ID)
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent(FILTERS_CHANGED_EVENT, { detail: filters }))
     }
@@ -219,6 +241,10 @@ export function saveFiltersToSession(filters: FilterState): void {
 
 export function hasSavedFiltersInSession(): boolean {
   try {
+    // Filtros salvos só valem no MESMO carregamento: num painel recém-aberto
+    // (ou depois de um F5) o BOOT_ID muda, isto devolve false e as telas
+    // aplicam os padrões — pedido do Silvio, 11/12/2026.
+    if (sessionStorage.getItem(BOOT_KEY) !== BOOT_ID) return false
     return !!sessionStorage.getItem(STORAGE_KEY)
   } catch {
     return false
@@ -227,8 +253,15 @@ export function hasSavedFiltersInSession(): boolean {
 
 export function loadFiltersFromSession(): FilterState {
   try {
+    // Carregamento novo do painel (F5, novo acesso) ou pós-logout: aplica os
+    // padrões. É o que garante "ao abrir, seguir o padrão" — a sessão de
+    // filtros não atravessa um recarregamento.
+    if (sessionStorage.getItem(BOOT_KEY) !== BOOT_ID) {
+      sessionStorage.removeItem(STORAGE_KEY)
+      return applyUtilizacaoPadraoUmaVez({ ...DEFAULT_FILTERS })
+    }
     const raw = sessionStorage.getItem(STORAGE_KEY)
-    // Sem nada salvo (primeiro acesso ou pós-logout): usa os filtros padrão
+    // Sem nada salvo dentro deste carregamento: usa os filtros padrão
     if (!raw) return { ...DEFAULT_FILTERS }
     const parsed = JSON.parse(raw) as Record<string, unknown>
 
@@ -246,10 +279,8 @@ export function loadFiltersFromSession(): FilterState {
     const parsedTipoDoc = normalizeArray(parsed.tipoDocumento)
     const parsedUtilizacao = normalizeArray(parsed.utilizacao)
 
-    // Se há um estado salvo no sessionStorage (inclusive após "Limpar Filtros", onde ano e mes
-    // são arrays vazios []), respeita exatamente o que o usuário definiu no estado salvo!
-    // Não força DEFAULT_FILTERS.ano / DEFAULT_FILTERS.mes quando o usuário intencionalmente
-    // limpou os filtros ou escolheu ver todos os períodos.
+    // Respeita exatamente o que o usuário definiu no estado salvo — inclusive
+    // arrays vazios (ele limpou ou escolheu ver todos os períodos).
     const grupoItemMapped = parsedGrupoItem.map((g) => {
       const up = g.toUpperCase().trim()
       if (up === 'EQUIPAMENTOS') return 'EQUIPAMENTOS'
@@ -259,13 +290,9 @@ export function loadFiltersFromSession(): FilterState {
       return g
     })
 
-    // Sessões legadas: seleção apenas de PEÇAS/PECAS (pré-0.0.234) NÃO é mais promovida
-    // aos 4 grupos — o padrão geral agora é array vazio [] (todos os grupos).
     const finalGrupoItem = grupoItemMapped
 
-    // Migração legada: sessões anteriores ao 0.0.306 usavam 'NF de Saída' (valor que não
-    // existe mais na base — hoje tipo_documento ∈ {NF, DEVNF, NFCOMDEV, ...}). Promove
-    // para 'NF'. Seleção explícita de outros tipos é respeitada.
+    // Migração legada: 'NF de Saída' (valor que não existe mais) vira 'NF'.
     const tipoDocPromoted =
       parsedTipoDoc.length > 0 &&
       parsedTipoDoc.every(
@@ -274,9 +301,7 @@ export function loadFiltersFromSession(): FilterState {
         ? ['NF']
         : parsedTipoDoc
 
-    // Migração legada: sessões anteriores ao 0.0.306 selecionavam utilização contendo
-    // "VENDA" (inclusive "REMESSA ENTR FUTURA" case contém? não — mas "DEVENDA..." etc.);
-    // restringe para as que INICIAM com "VENDA", alinhando sessões antigas ao novo padrão.
+    // Migração legada: restringe a seleção às que INICIAM com "VENDA".
     // Sessões com seleção vazia (usuário limpou) permanecem vazias.
     const utilizacaoPromoted =
       parsedUtilizacao.length > 0 &&
@@ -326,19 +351,13 @@ export function clearFiltersFromSession(): void {
 // ============================================================================
 // Filtro local de período do módulo JP-Class
 // ============================================================================
-// Prioridade sobre os Filtros Globais: se o usuário escolher Ano (e/ou Mês)
-// aqui, esses valores SOBREPÕEM o período vindo dos Filtros Globais ao buscar
-// dados (fetchVendasExport). Campo local vazio ("") = segue o valor global.
-// Persistência em sessionStorage com chave própria do JP-Class.
 
 const JPCLASS_STORAGE_KEY = 'jpclass_periodo'
 
 /**
- * DEPRECIADO — a página /jp-class usa agora seleção múltipla de Ano/Mês
- * (mesmo padrão dos Filtros Globais), persistida sob a MESMA chave
- * sessionStorage "jpclass_periodo" como { anos: string[], meses: string[] }.
- * Mantido apenas para compatibilidade de tipos com códigos que ainda o
- * importam; o formato antigo single-select não é mais lido pela página.
+ * DEPRECIADO — a página /jp-class usa agora seleção múltipla de Ano/Mês,
+ * persistida sob a MESMA chave "jpclass_periodo" como { anos, meses }.
+ * Mantido para compatibilidade de tipos.
  */
 export interface JpClassPeriodoLocal {
   /** Ano escolhido localmente (string '2026') ou '' = segue os Filtros Globais */
@@ -382,10 +401,6 @@ export function clearJpClassPeriodoFromSession(): void {
 // ============================================================================
 // Filtros locais da Visão Canais (Ano, Mês, Data, Nota Fiscal e Pedido)
 // ============================================================================
-// Mesma mecânica do JP-Class: campo local PREENCHIDO SOBREPÕE o filtro global
-// correspondente ao montar o payload de busca da Visão Canais; campo VAZIO
-// ("") = segue o valor do Filtro Global. Persistência em sessionStorage com
-// chave própria da Visão Canais.
 
 const CANAIS_STORAGE_KEY = 'canais_filtros'
 
@@ -449,10 +464,8 @@ export function clearCanaisFiltrosFromSession(): void {
 }
 
 // ============================================================================
-// Filtros locais de Pedidos em Aberto (Categoria = Grupo do Item)
+// Filtros locais de Pedidos em Aberto
 // ============================================================================
-// Mesma mecânica do JP-Class e da Visão Canais: persistência em sessionStorage
-// com chave própria; array vazio [] = considerar todas as categorias.
 
 const PEDIDOS_ABERTOS_STORAGE_KEY = 'pedidos_abertos_filtros'
 
@@ -506,8 +519,7 @@ export function clearPedidosAbertosFiltrosFromSession(): void {
 }
 
 // ---------------------------------------------------------------------------
-// "Grupo do Item" de Pedidos em Aberto — helpers dedicados com chave própria
-// ("pedidosabertos_grupoitem"), no mesmo molde dos helpers acima.
+// "Grupo do Item" de Pedidos em Aberto — helpers com chave própria
 // ---------------------------------------------------------------------------
 
 const PEDIDOS_ABERTOS_GRUPO_ITEM_KEY = 'pedidosabertos_grupoitem'

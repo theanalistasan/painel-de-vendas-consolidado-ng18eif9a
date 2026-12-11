@@ -14,7 +14,7 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import type { FilterState, CanalOption, CanalClienteOption } from '@/types/sales'
 import { MESES_PT_BR, nomeMes } from '@/lib/formatters'
-import { DEFAULT_FILTERS } from '@/lib/filter-persistence'
+import { buildClearedFilters } from '@/lib/filter-persistence'
 import { cn } from '@/lib/utils'
 
 /**
@@ -325,23 +325,18 @@ export default function FilterBar({
   }
 
   const clearAllFilters = () => {
-    // "Limpar filtros" restaura o Padrão Geral COMPLETO (mesmos defaults da carga inicial):
-    // - Grupo do Item = [] (em branco = todos os grupos)
-    // - Tipo de documento = ['NF'] (Tipo de Devolução fica sem seleção)
-    // - Utilização = apenas as opções que começam com "VENDA" (e não vazio!)
-    // - Cliente / Vendedor / Busca / Estado / Tipo de Cliente = vazio
-    // - Ano = ano atual; Mês = mês atual (parâmetros padrões do "Limpar filtros")
-    // - Canais: LIMPOS por padrão; preservados SOMENTE quando a tela oculta o
-    //   bloco de canais (hideCanais), pois lá o usuário não consegue vê-los/editá-los
-    //   (a gestão de canais fica na Visão Canais).
-    const agora = new Date()
+    // "Limpar filtros" = REMOVER TODOS os filtros aplicados, e só isso
+    // (Silvio, 11/12/2026): devolve tudo em branco para o usuário escolher o
+    // que quiser. NÃO é o Padrão Geral — não liga NF, não liga as 6 VENDA e
+    // não escolhe mês. Antes ele restaurava o padrão completo, o que fazia o
+    // botão mentir: "limpar" trazia filtros de volta.
+    //
+    // Canais seguem preservados APENAS quando a tela os oculta (hideCanais):
+    // ali o usuário não consegue vê-los nem editá-los, então apagá-los seria
+    // remover algo que ele nem enxerga.
+    const cleared = buildClearedFilters()
     const emptyState: FilterState = {
-      ...DEFAULT_FILTERS,
-      ano: [String(agora.getFullYear())],
-      mes: [String(agora.getMonth() + 1)],
-      utilizacao: (options.utilizacao || []).filter((u) =>
-        u.toUpperCase().trim().startsWith('VENDA'),
-      ),
+      ...cleared,
       canal: hideCanais ? filters.canal || [] : [],
       canalClientes: hideCanais ? filters.canalClientes || [] : [],
       deploy: hideCanais ? filters.deploy || [] : [],
