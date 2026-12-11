@@ -162,6 +162,50 @@ export function buildDynamicInitialFilters(options?: {
 
 export const FILTERS_CHANGED_EVENT = 'paineis_vendas_filters_changed'
 
+/**
+ * Chave do marcador de migração do padrão de Utilização, no localStorage.
+ *
+ * PEDIDO DO SILVIO (11/12/2026): "Force todos". Aplicar o padrão em quem já tem
+ * sessão aberta. Feito com marcador de VERSÃO, não com `utilizacao` forçada em
+ * toda carga: sem o marcador, quem desmarcasse as VENDA veria a seleção voltar
+ * no próximo carregamento — o filtro brigaria com o usuário. Com ele, o padrão
+ * entra UMA vez por navegador e depois vale a escolha de cada um.
+ * Para reaplicar no futuro (novo padrão), basta trocar o número em
+ * UTILIZACAO_FORCE_VERSION.
+ */
+const UTILIZACAO_FORCE_KEY = 'paineis_utilizacao_padrao_v'
+export const UTILIZACAO_FORCE_VERSION = '1'
+
+/**
+ * Aplica o padrão das 6 VENDA uma única vez por navegador, sobre os filtros que
+ * já estão na sessão. Preserva TODO o resto (período, grupo, tipo de documento,
+ * busca): só a `utilizacao` é tocada. Devolve os filtros efetivos a usar.
+ *
+ * Só marca como aplicado quando realmente gravou — se o sessionStorage estiver
+ * indisponível, tenta de novo na próxima carga em vez de dar o padrão por feito.
+ */
+export function applyUtilizacaoPadraoUmaVez(filters: FilterState): FilterState {
+  try {
+    if (localStorage.getItem(UTILIZACAO_FORCE_KEY) === UTILIZACAO_FORCE_VERSION) {
+      return filters
+    }
+  } catch {
+    return filters
+  }
+
+  const forced: FilterState = { ...filters, utilizacao: [...DEFAULT_UTILIZACAO_VENDA] }
+  try {
+    sessionStorage.setItem(STORAGE_KEY, JSON.stringify(forced))
+    localStorage.setItem(UTILIZACAO_FORCE_KEY, UTILIZACAO_FORCE_VERSION)
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(FILTERS_CHANGED_EVENT, { detail: forced }))
+    }
+  } catch {
+    // sessionStorage cheio/indisponível: não marca como aplicado
+  }
+  return forced
+}
+
 export function saveFiltersToSession(filters: FilterState): void {
   try {
     sessionStorage.setItem(STORAGE_KEY, JSON.stringify(filters))
@@ -261,10 +305,10 @@ export function loadFiltersFromSession(): FilterState {
       dataAte: typeof parsed.dataAte === 'string' ? parsed.dataAte : '',
       search: typeof parsed.search === 'string' ? parsed.search : '',
     }
-    return merged
+    return applyUtilizacaoPadraoUmaVez(merged)
   } catch {
     // sessionStorage inválido: volta aos filtros padrão
-    return { ...DEFAULT_FILTERS }
+    return applyUtilizacaoPadraoUmaVez({ ...DEFAULT_FILTERS })
   }
 }
 
