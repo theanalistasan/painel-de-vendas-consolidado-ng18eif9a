@@ -69,6 +69,24 @@ globalThis.__statsCountsHandler = (e) => {
   // única de vendas é a coleção `netsales`. O conteúdo era `null`/"" e a tela
   // mostrava "NUNCA" e 0 registros com 143.470 linhas carregadas.
   //
+  // PERF (12/12/2026): o bloco ABAIXO fazia 6 consultas `ORDER BY data_carga
+  // DESC LIMIT 1`, uma por coleção, e as colunas `data_carga` das coleções de
+  // carga (netsales, produtos, pedidos_abertos, estoque_sap, tipos_cliente)
+  // NÃO têm índice — cada uma varria a tabela inteira. Medido em produção:
+  // 10 a 12 s na primeira chamada. Agora o payload INTEIRO (contagens +
+  // carimbos) é cacheado por 5 min em memória, então a tela paga isso uma vez,
+  // não a cada abertura. O cache de `counts` que já existia (30 s) ficou
+  // dentro deste, mais amplo.
+  const CACHE_FULL_TTL_MS = 300000
+  try {
+    if (globalThis.__skipStatsCountsFull) {
+      const c = globalThis.__skipStatsCountsFull
+      if (c.expiresAt > Date.now() && c.data) {
+        return e.json(200, c.data)
+      }
+    }
+  } catch (_) {}
+  //
   // Contagem: `countRecords('netsales_v4')` estourava e caía no catch, sempre 0.
   // Agora o nome real é usado, com fallback para o legado se algum dia existir.
   let netsalesV4Count = 0
@@ -212,6 +230,10 @@ globalThis.__statsCountsHandler = (e) => {
     ultimaCargaEstoqueSap: ultimaCargaEstoqueSap,
     ultimaCargaTiposCliente: ultimaCargaTiposCliente,
   }
+
+  try {
+    globalThis.__skipStatsCountsFull = { data: result, expiresAt: Date.now() + CACHE_FULL_TTL_MS }
+  } catch (_) {}
 
   return e.json(200, result)
 }

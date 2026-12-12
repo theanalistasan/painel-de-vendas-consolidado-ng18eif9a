@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-10T16:11:58.156Z",
+  "generatedAt": "2026-12-12T08:52:54.476Z",
   "collections": [
     {
       "name": "users",
@@ -29,21 +29,30 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         },
         {
           "name": "role",
           "type": "select",
           "required": false,
           "system": false,
-          "selectValues": ["admin", "user", "servico"]
+          "selectValues": [
+            "admin",
+            "user",
+            "servico"
+          ]
         },
         {
           "name": "active",
@@ -109,19 +118,25 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         }
       ],
       "indexes": [
         "CREATE UNIQUE INDEX idx_produtos_codigo_item ON produtos (codigo_item)",
-        "CREATE INDEX `idx_produtos_codigo_item_join` ON `produtos` (codigo_item)"
+        "CREATE INDEX `idx_produtos_codigo_item_join` ON `produtos` (codigo_item)",
+        "CREATE INDEX `idx_prod_data_carga` ON `produtos` (data_carga)"
       ]
     },
     {
@@ -308,14 +323,19 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         },
         {
           "name": "status_cadastro",
@@ -457,7 +477,8 @@
         "CREATE INDEX `idx_netsales_join_racnew` ON `netsales` (chave_documento, serial, docdate, codigo_cliente, codigo_item)",
         "CREATE INDEX `idx_netsales_chave_documento` ON `netsales` (chave_documento)",
         "CREATE INDEX `idx_netsales_serial` ON `netsales` (serial)",
-        "CREATE INDEX `idx_netsales_serial_equipamento` ON `netsales` (serial_equipamento)"
+        "CREATE INDEX `idx_netsales_serial_equipamento` ON `netsales` (serial_equipamento)",
+        "CREATE INDEX `idx_ns_data_carga` ON `netsales` (data_carga)"
       ]
     },
     {
@@ -758,14 +779,19 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         },
         {
           "name": "tem_racnew",
@@ -977,14 +1003,19 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         },
         {
           "name": "user_agent",
@@ -1081,14 +1112,19 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         },
         {
           "name": "segmento",
@@ -1234,14 +1270,19 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         }
       ],
       "indexes": [
@@ -1416,14 +1457,19 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         },
         {
           "name": "status_cadastro",
@@ -1497,7 +1543,8 @@
         "CREATE INDEX idx_pa_deploy ON pedidos_abertos (deploy)",
         "CREATE INDEX idx_pa_inside ON pedidos_abertos (inside)",
         "CREATE INDEX `idx_pa_codigo_vendedor` ON `pedidos_abertos` (codigo_vendedor)",
-        "CREATE INDEX `idx_pa_nome_vendedor` ON `pedidos_abertos` (nome_vendedor)"
+        "CREATE INDEX `idx_pa_nome_vendedor` ON `pedidos_abertos` (nome_vendedor)",
+        "CREATE INDEX `idx_pa_data_carga` ON `pedidos_abertos` (data_carga)"
       ]
     },
     {
@@ -1570,17 +1617,24 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         }
       ],
-      "indexes": ["CREATE UNIQUE INDEX idx_sync_state_chave ON canais_sync_state (chave)"]
+      "indexes": [
+        "CREATE UNIQUE INDEX idx_sync_state_chave ON canais_sync_state (chave)"
+      ]
     },
     {
       "name": "estoque_sap",
@@ -1640,14 +1694,19 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         },
         {
           "name": "descricao_ingles",
@@ -1768,19 +1827,25 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         }
       ],
       "indexes": [
         "CREATE INDEX idx_tipos_cliente_codigo ON tipos_cliente (codigo_pn)",
-        "CREATE INDEX idx_tipos_cliente_tipo ON tipos_cliente (tipo_cliente)"
+        "CREATE INDEX idx_tipos_cliente_tipo ON tipos_cliente (tipo_cliente)",
+        "CREATE INDEX `idx_tc_data_carga` ON `tipos_cliente` (data_carga)"
       ]
     },
     {
@@ -2111,14 +2176,19 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         },
         {
           "name": "serial_equipamento",
