@@ -10,7 +10,6 @@ import {
   hasSavedFiltersInSession,
   buildDynamicInitialFilters,
 } from '@/lib/filter-persistence'
-import { aquecerCacheTelas } from '@/services/cacheWarm'
 
 import { formatCurrency, formatCompactCurrency } from '@/lib/formatters'
 import {
@@ -124,10 +123,6 @@ export default function FiltrosGlobais() {
   const handleResetToDefault = useCallback(() => {
     const defaultFilters = buildDynamicInitialFilters(optionsData?.filterOptions)
     setFilters(defaultFilters)
-    // CACHE QUENTE PONTUAL (Silvio, 12/12/2026): restaurar o padrão também
-    // aquece as telas em segundo plano. Sem await — a tela responde na hora e o
-    // aquecimento corre atrás; falha aqui não incomoda ninguém.
-    aquecerCacheTelas('padrao-geral')
   }, [optionsData])
 
   // Busca apenas as opções dinâmicas dos filtros (base vazia ⇒ listas vazias, sem quebrar)
