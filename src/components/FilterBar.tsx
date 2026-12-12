@@ -15,6 +15,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import type { FilterState, CanalOption, CanalClienteOption } from '@/types/sales'
 import { MESES_PT_BR, nomeMes } from '@/lib/formatters'
 import { buildClearedFilters } from '@/lib/filter-persistence'
+import { aquecerCacheTelas } from '@/services/cacheWarm'
 import { cn } from '@/lib/utils'
 
 /**
@@ -322,6 +323,10 @@ export default function FilterBar({
     if (onApplyFilters) {
       onApplyFilters(localFilters)
     }
+    // CACHE QUENTE PONTUAL (Silvio, 12/12/2026): depois de aplicar os filtros,
+    // aquece as telas em segundo plano. Sem await: o usuário vê a tela na hora
+    // e o aquecimento corre atrás. Se falhar, ninguém é incomodado.
+    aquecerCacheTelas('filtros')
   }
 
   const clearAllFilters = () => {
