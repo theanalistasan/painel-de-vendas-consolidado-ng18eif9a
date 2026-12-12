@@ -9,6 +9,27 @@ import { type CanaisFiltroLocal, EMPTY_CANAIS_FILTRO_LOCAL } from '@/lib/filter-
 import type { FilterState } from '@/types/sales'
 
 /**
+ * Valor-sentinela da opção "Outros" do filtro de Categoria. Não existe como
+ * grupo_item na base: é traduzido, em buildCanaisFiltrosEfetivos, para a lista
+ * dos grupos que ficam FORA das 4 categorias principais.
+ */
+export const VALOR_OUTROS = '__OUTROS__'
+
+/**
+ * Grupos gravados em `vendas.grupo_item` que NÃO são Equipamentos, Acessórios,
+ * Tintas nem Peças. Conferidos contra a base em 12/12/2026: em 2026 somam
+ * R$ 172.490,70 de valor líquido, que sem esta opção ficava de fora de
+ * qualquer recorte e fazia as categorias não fecharem com o total.
+ */
+export const GRUPOS_FORA_DAS_4: string[] = [
+  'DENTAL',
+  'DENTAL ACCESSORIES',
+  'DP',
+  'DP ACCESSORIES',
+  'DIVERSOS',
+]
+
+/**
  * Monta os filtros EFETIVOS da Visão Canais aplicando a precedência:
  * filtro LOCAL preenchido SOBREPÕE o valor do Filtro Global correspondente;
  * campo local vazio ('') = segue o Filtro Global (mesma regra do JP-Class).
@@ -24,8 +45,11 @@ export function buildCanaisFiltrosEfetivos(
   if (locais.dataAte) efetivos.dataAte = locais.dataAte
   if (locais.numeroNfe) efetivos.numeroNfe = locais.numeroNfe
   if (locais.numeroPedido) efetivos.numeroPedido = locais.numeroPedido
-  // Categoria do item: recorta o relatório por Grupo do Item (12/12/2026).
-  if (locais.grupoItem) efetivos.grupoItem = [locais.grupoItem]
+  // Categoria do item (12/12/2026): recorta o relatório por Grupo do Item.
+  if (locais.grupoItem) {
+    efetivos.grupoItem =
+      locais.grupoItem === VALOR_OUTROS ? [...GRUPOS_FORA_DAS_4] : [locais.grupoItem]
+  }
   return efetivos
 }
 
@@ -46,13 +70,14 @@ export function hasCanaisFiltrosLocais(locais: CanaisFiltroLocal): boolean {
  * Categorias de item oferecidas no filtro local do relatório.
  * Os valores são EXATAMENTE os gravados em grupo_item na base (com acento),
  * conferidos contra vendas em 12/12/2026: EQUIPAMENTOS · ACESSÓRIOS · TINTAS · PEÇAS.
- * A ordem é a que o Silvio pediu.
+ * A ordem é a que o Silvio pediu em 12/12/2026.
  */
 export const CATEGORIAS_ITEM: { value: string; label: string }[] = [
   { value: 'EQUIPAMENTOS', label: 'Equipamentos' },
   { value: 'ACESSÓRIOS', label: 'Acessórios' },
   { value: 'TINTAS', label: 'Tintas' },
   { value: 'PEÇAS', label: 'Peças' },
+  { value: VALOR_OUTROS, label: 'Outros (Dental, DP, Diversos)' },
 ]
 
 const selectClass =
@@ -71,11 +96,9 @@ interface CanaisFiltrosLocaisBarProps {
 }
 
 /**
- * Barra de filtros LOCAIS da Visão Canais: Ano, Mês, Data (faixa), Nota Fiscal
- * e Pedido — no mesmo molde dos filtros locais do JP-Class (selects no topo).
+ * Barra de filtros LOCAIS da Visão Canais: Ano, Mês, Data (faixa), Nota Fiscal,
+ * Pedido e Categoria do Item — no mesmo molde dos filtros locais do JP-Class.
  * Filtro preenchido sobrepõe o Filtro Global; vazio = segue o global.
- * Anos e meses vêm SEMPRE da base ativa: sem fallback fixo de anos; meses em
- * ordem do calendário (Janeiro→Dezembro) com "Todos" primeiro.
  */
 export function CanaisFiltrosLocaisBar({
   filtros,
