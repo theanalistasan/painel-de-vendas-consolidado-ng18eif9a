@@ -644,7 +644,13 @@ export function VendasRelatorioTable({
     }
 
     for (const item of items) {
-      const rawDerived = getJpClass(item.grupo_item)
+      // 12/12/2026: no modo JP-Class o backend ja devolve a classe calculada
+      // (agregado por NF). Usar o valor do servidor garante que o grupo da
+      // tabela e o do subtotal sejam o MESMO criterio — sem recalcular no
+      // navegador e sem risco de divergir da regra SQL.
+      const doServidor = (item as unknown as { jp_class?: string }).jp_class
+      const rawDerived =
+        doServidor && doServidor.trim() ? doServidor.trim() : getJpClass(item.grupo_item)
       let standardGroup: string
       if (
         rawDerived === 'DGS' ||

@@ -569,6 +569,129 @@ var __vendasExportHandler = (e) => {
     // vendas em 1 linha por codigo_item, com Valor Total (Bruto) = SUM(total_nf_novo)
     // e Valor Líquido (NET) = SUM(valor_liquido) somados linha a linha.
     const isGroupByCodigoItem = body.groupByMode === 'codigo_item'
+    // 12/12/2026 — modo JP-Class AGREGADO NO SERVIDOR.
+    // O relatorio em 'jp_class' precisa de todos os itens do periodo para montar
+    // os grupos e os subtotais, mas baixar cada linha (18.781 linhas / 30 MB num
+    // ano) estourava: medido 5,7-24 s no endpoint e o cliente aborta em 40 s,
+    // com o gateway cortando antes. Aqui o SQL devolve UMA linha por
+    // (jp_class, numero_nfe) ja agregada; o front monta os grupos com essas
+    // linhas, que e tudo o que ele usa (subtotal, liquido, custo, quantidade).
+    const isGroupByJpClass = body.groupByMode === 'jp_class'
+
+    if (isGroupByJpClass) {
+      // Mesma regra de getJpClass() em src/lib/jp-class.ts, replicada em SQL.
+      // Ordem importa: DGS casa antes do fallback OTHERS.
+      const gpNorm =
+        "UPPER(TRIM(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(grupo_item,''),'Á','A'),'Ã','A'),'É','E'),'Í','I'),'Ç','C')))"
+      const dgsList =
+        "('3D ACCESSORIES','DENTAL ACCESSORIES','MEC COMPON MECANICOS','DENTAL','GRAVADORAS','DG SHAPE')"
+      const jpCase =
+        'CASE ' +
+        "WHEN TRIM(COALESCE(grupo_item,'')) = '' THEN 'Sem classe' " +
+        'WHEN ' +
+        gpNorm +
+        ' IN ' +
+        dgsList +
+        " THEN 'DGS' " +
+        'WHEN ' +
+        gpNorm +
+        " IN ('HARD','EQUIPAMENTOS','EQUIPAMENTO') THEN 'HARD' " +
+        'WHEN ' +
+        gpNorm +
+        " IN ('INKS','TINTAS','TINTA') THEN 'INKS' " +
+        'WHEN ' +
+        gpNorm +
+        " IN ('OTHERS','PECAS','PECA','ACESSORIOS','ACESSORIO','ASSESSORIOS','ASSESSORIO') THEN 'OTHERS' " +
+        'WHEN ' +
+        gpNorm +
+        " IN ('SEM CLASSE','SEM_CLASSE','SEM INFORMACAO','VAZIO') THEN 'Sem classe' " +
+        "ELSE 'OTHERS' END"
+
+      const jpRows = arrayOf(
+        new DynamicModel({
+          jp_class: '',
+          numero_nfe: '',
+          data_lancamento: '',
+          nome_cliente: '',
+          codigo_cliente: '',
+          vendedor_cliente: '',
+          grupo_item: '',
+          itens_qtd: '',
+          quantidade: '',
+          total_linha: '',
+          total_nf_sem_frete: '',
+          total_nf_novo: '',
+          valor_liquido: '',
+          custo_total: '',
+        }),
+      )
+
+      $app
+        .db()
+        .newQuery(
+          'SELECT ' +
+            jpCase +
+            ' AS jp_class, ' +
+            "COALESCE(NULLIF(numero_nfe,''), '(Sem NFe)') AS numero_nfe, " +
+            'MAX(data_lancamento) AS data_lancamento, ' +
+            "COALESCE(MAX(nome_cliente),'') AS nome_cliente, " +
+            "COALESCE(MAX(codigo_cliente),'') AS codigo_cliente, " +
+            "COALESCE(MAX(vendedor_cliente),'') AS vendedor_cliente, " +
+            "COALESCE(MAX(grupo_item),'') AS grupo_item, " +
+            'COUNT(*) AS itens_qtd, ' +
+            'COALESCE(SUM(quantidade),0) AS quantidade, ' +
+            'COALESCE(SUM(total_linha),0) AS total_linha, ' +
+            'COALESCE(SUM(total_nf_sem_frete),0) AS total_nf_sem_frete, ' +
+            'COALESCE(SUM(total_nf_novo),0) AS total_nf_novo, ' +
+            'COALESCE(SUM(valor_liquido),0) AS valor_liquido, ' +
+            'COALESCE(SUM(custo_total),0) AS custo_total ' +
+            'FROM vendas WHERE ' +
+            sqlWhere +
+            ' GROUP BY ' +
+            jpCase +
+            ", COALESCE(NULLIF(numero_nfe,''), '(Sem NFe)') " +
+            ' ORDER BY 2 DESC LIMIT 100000',
+        )
+        .all(jpRows)
+
+      if (Date.now() - startTime > MAX_EXEC_TIME_MS) {
+        throw new Error('TIMEOUT_EXCEEDED')
+      }
+
+      const jpItems = []
+      for (let i = 0; i < jpRows.length; i++) {
+        const r = jpRows[i]
+        const bruto = toNum(r.total_nf_novo)
+        const liquido = toNum(r.valor_liquido)
+        const custo = toNum(r.custo_total)
+        jpItems.push({
+          id: 'jp-' + String(i),
+          jp_class: r.jp_class,
+          numero_nfe: r.numero_nfe,
+          data_lancamento: r.data_lancamento,
+          nome_cliente: r.nome_cliente,
+          codigo_cliente: r.codigo_cliente,
+          vendedor_cliente: r.vendedor_cliente,
+          grupo_item: r.grupo_item,
+          itens_qtd: toInt(r.itens_qtd),
+          quantidade: toNum(r.quantidade),
+          total_linha: toNum(r.total_linha),
+          total_nf_sem_frete: toNum(r.total_nf_sem_frete),
+          total_nf_novo: bruto,
+          valor_liquido: liquido,
+          custo_total: custo,
+          lucro_bruto: Math.round((liquido - custo) * 100) / 100,
+        })
+      }
+
+      return e.json(200, {
+        items: jpItems,
+        totalItems: jpItems.length,
+        isGrouped: true,
+        groupedBy: 'jp_class',
+        agregadoNoServidor: true,
+      })
+    }
 
     if (isGroupByCodigoItem) {
       const itemRows = arrayOf(
