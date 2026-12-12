@@ -24,6 +24,8 @@ export function buildCanaisFiltrosEfetivos(
   if (locais.dataAte) efetivos.dataAte = locais.dataAte
   if (locais.numeroNfe) efetivos.numeroNfe = locais.numeroNfe
   if (locais.numeroPedido) efetivos.numeroPedido = locais.numeroPedido
+  // Categoria do item: recorta o relatório por Grupo do Item (12/12/2026).
+  if (locais.grupoItem) efetivos.grupoItem = [locais.grupoItem]
   return efetivos
 }
 
@@ -35,9 +37,23 @@ export function hasCanaisFiltrosLocais(locais: CanaisFiltroLocal): boolean {
     !!locais.dataDe ||
     !!locais.dataAte ||
     !!locais.numeroNfe ||
-    !!locais.numeroPedido
+    !!locais.numeroPedido ||
+    !!locais.grupoItem
   )
 }
+
+/**
+ * Categorias de item oferecidas no filtro local do relatório.
+ * Os valores são EXATAMENTE os gravados em grupo_item na base (com acento),
+ * conferidos contra vendas em 12/12/2026: EQUIPAMENTOS · ACESSÓRIOS · TINTAS · PEÇAS.
+ * A ordem é a que o Silvio pediu.
+ */
+export const CATEGORIAS_ITEM: { value: string; label: string }[] = [
+  { value: 'EQUIPAMENTOS', label: 'Equipamentos' },
+  { value: 'ACESSÓRIOS', label: 'Acessórios' },
+  { value: 'TINTAS', label: 'Tintas' },
+  { value: 'PEÇAS', label: 'Peças' },
+]
 
 const selectClass =
   'h-8 rounded-md border border-slate-300 bg-white px-2 py-1 text-xs font-medium text-slate-800 shadow-2xs focus:border-[#0B6E99] focus:outline-none focus:ring-1 focus:ring-[#0B6E99]/30'
@@ -185,6 +201,25 @@ export function CanaisFiltrosLocaisBar({
               placeholder="Nº do pedido"
               className={`${inputClass} w-36`}
             />
+          </label>
+
+          {/* Categoria do Item — pedido do Silvio (12/12/2026): recorta o
+              relatório por Grupo do Item. "Todas" = sem recorte. */}
+          <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-600">
+            <span>Categoria</span>
+            <select
+              value={filtros.grupoItem}
+              onChange={(e) => handleField('grupoItem', e.target.value)}
+              disabled={disabled}
+              className={selectClass}
+            >
+              <option value="">Todas</option>
+              {CATEGORIAS_ITEM.map((c) => (
+                <option key={c.value} value={c.value}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
           </label>
         </div>
 

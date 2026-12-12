@@ -436,12 +436,17 @@ export default function DashboardCanais() {
           // Consolidação no backend: 1 linha por NF, Nº do Pedido ou Código de Item
           groupByNfe: relatorioGroupByMode === 'nfe',
           // 'tipo_cliente' não é consolidado pelo /vendas/export (só pelo /vendas/list)
+          // 12/12/2026: jp_class FALTAVA aqui — sem ele o servidor devolvia todas as
+          // linhas detalhadas (18.781 / 30 MB) e o navegador agrupava, estourando o
+          // tempo. Com o modo, o SQL devolve 1 linha por (jp_class, NF) ja agregada.
           groupByMode:
-            relatorioGroupByMode === 'pedido'
-              ? 'pedido'
-              : relatorioGroupByMode === 'codigo_item'
-                ? 'codigo_item'
-                : undefined,
+            relatorioGroupByMode === 'jp_class'
+              ? 'jp_class'
+              : relatorioGroupByMode === 'pedido'
+                ? 'pedido'
+                : relatorioGroupByMode === 'codigo_item'
+                  ? 'codigo_item'
+                  : undefined,
         })
 
         if (seq !== relatorioRequestSeqRef.current) return

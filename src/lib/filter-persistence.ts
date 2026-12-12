@@ -418,6 +418,12 @@ export interface CanaisFiltroLocal {
   numeroNfe: string
   /** Busca textual por N° do Pedido (numero_documento_netsales) ou '' = segue o global */
   numeroPedido: string
+  /**
+   * Categoria do item (Grupo do Item). '' = todas; senão um dos grupos
+   * canônicos (EQUIPAMENTOS | ACESSÓRIOS | TINTAS | PEÇAS). Adicionado em
+   * 12/12/2026 a pedido do Silvio para recortar o relatório por categoria.
+   */
+  grupoItem: string
 }
 
 export const EMPTY_CANAIS_FILTRO_LOCAL: CanaisFiltroLocal = {
@@ -427,6 +433,7 @@ export const EMPTY_CANAIS_FILTRO_LOCAL: CanaisFiltroLocal = {
   dataAte: '',
   numeroNfe: '',
   numeroPedido: '',
+  grupoItem: '',
 }
 
 export function saveCanaisFiltrosToSession(filtros: CanaisFiltroLocal): void {
@@ -449,6 +456,7 @@ export function loadCanaisFiltrosFromSession(): CanaisFiltroLocal {
       dataAte: typeof parsed?.dataAte === 'string' ? parsed.dataAte : '',
       numeroNfe: typeof parsed?.numeroNfe === 'string' ? parsed.numeroNfe : '',
       numeroPedido: typeof parsed?.numeroPedido === 'string' ? parsed.numeroPedido : '',
+      grupoItem: typeof parsed?.grupoItem === 'string' ? parsed.grupoItem : '',
     }
   } catch {
     return { ...EMPTY_CANAIS_FILTRO_LOCAL }
