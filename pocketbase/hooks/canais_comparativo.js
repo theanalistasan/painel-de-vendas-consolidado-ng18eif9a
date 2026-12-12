@@ -351,9 +351,34 @@ var __canaisComparativoHandler = function (e) {
     // na base bruta `vendas` (Valor Total Bruto; nunca MAX/MIN por NF nem
     // total_linha). A resumo não tem a coluna — sai da base bruta.
     var whereClause = sqlParts.join(' AND ')
+    // 11/12/2026: o filtro de período era `substr(data_lancamento,1,7) IN
+    // (ymAtual, ymAnterior)`, que ANULA o índice idx_vendas_data_lancamento e
+    // obriga a varrer as ~143 mil linhas da base. Medido: 10-18s sob a carga
+    // normal da página, e a tela desiste em 15s -> o card do comparativo
+    // aparecia sempre vazio. Faixa de datas usa o índice e devolve o mesmo
+    // resultado (mês atual e o mesmo mês do ano anterior).
+    function ymBoundary(ano, mes) {
+      var a = ano
+      var m = mes + 1
+      if (m > 12) {
+        m = 1
+        a = a + 1
+      }
+      return a + '-' + String(m).padStart(2, '0') + '-01 00:00:00.000Z'
+    }
+    var condPeriodo =
+      "((data_lancamento >= '" +
+      ymAnterior +
+      "-01 00:00:00.000Z' AND data_lancamento < '" +
+      ymBoundary(anoAnterior, mesAtual) +
+      "') OR (data_lancamento >= '" +
+      ymAtual +
+      "-01 00:00:00.000Z' AND data_lancamento < '" +
+      ymBoundary(anoAtual, mesAtual) +
+      "'))"
     var whereClauseVendas = whereClause.replace(
-      /ano_mes IN \('[^']+', '[^']+'\)/,
-      "(substr(data_lancamento, 1, 7) IN ('" + ymAtual + "', '" + ymAnterior + "'))",
+      "ano_mes IN ('" + ymAtual + "', '" + ymAnterior + "')",
+      condPeriodo,
     )
     var sqlQuery =
       "SELECT substr(data_lancamento, 1, 7) AS ym, COALESCE(codigo_cliente,'') AS cc, COALESCE(nome_cliente,'') AS nc, " +
