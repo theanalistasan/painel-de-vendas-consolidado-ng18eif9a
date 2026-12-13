@@ -506,8 +506,30 @@ var __dashboardStatsHandler = (e) => {
       return e.json(200, cachedEntry.data)
     }
 
-    const sqlEsc = (s) => String(s).replace(/'/g, "''")
+    // SERVE-SEMPRE (13/12/2026, pedido do Silvio: "a qualquer momento entrar e
+    // ver dados"). O cache é de 30 min e, quando ele vence, a primeira visita
+    // paga a recomputação inteira (~8-19 s) e frequentemente estoura o tempo do
+    // navegador — a tela abre vazia com "Não foi possível carregar".
+    //
+    // Regra: se existe uma resposta ANTERIOR para esta mesma combinação de
+    // filtros, ela é servida IMEDIATAMENTE (mesmo vencida), com a marca
+    // `cacheStale: true` (e a idade em minutos) para a tela saber que pode
+    // atualizar em segundo plano. O recálculo continua acontecendo nos
+    // bastidores via /cache/aquecer, então a próxima visita pega o valor novo.
+    // Preferir dado de até algumas horas a tela vazia: foi a decisão do dono.
+    const STALE_MAX_MS = 12 * 60 * 60 * 1000
+    if (cachedEntry && cachedEntry.data && now - cachedEntry.expiresAt < STALE_MAX_MS) {
+      try {
+        const d = cachedEntry.data
+        if (d && typeof d === 'object' && !Array.isArray(d)) {
+          d.cacheStale = true
+          d.cacheAgeMinutes = Math.max(0, Math.round((now - (cachedEntry.storedAt || now)) / 60000))
+        }
+        return e.json(200, d)
+      } catch (_) {}
+    }
 
+    const sqlEsc = (s) => String(s).replace(/'/g, "''")
     // Último mês disponível na base (a partir do resumo pré-calculado) — usado
     // para a janela padrão das consultas na base bruta `vendas` e para a série
     // dos últimos 6 meses. Consulta única e barata (MAX sobre índice).
@@ -3065,6 +3087,7 @@ var __dashboardStatsHandler = (e) => {
         // elas não carregam". Agora o código usa a constante.
         globalThis.__skipDashboardCache.set(cacheKey, {
           data: responsePayload,
+          storedAt: Date.now(),
           expiresAt: Date.now() + TTL_MS,
         })
       }
