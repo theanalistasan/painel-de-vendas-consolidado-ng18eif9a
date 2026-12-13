@@ -43,8 +43,33 @@ routerAdd('POST', '/backend/v1/admin/pedidos-abertos/coletar-sap', (e) => {
   const startedAt = Date.now()
   const inicioIso = new Date().toISOString()
 
-  // 0.0.554 — MARCADOR PÚBLICO DE MANUTENÇÃO.
-  // A coleta é síncrona (quem dispara espera na mesma requisição), então não
+  // JANELA SAP (regra do Silvio, 13/12/2026): conversar com a Service Layer
+  // SOMENTE de segunda a sabado, 08:00-20:00 BRT. Fora disso responde 409 e
+  // NAO abre sessao no SAP. Vale para o cron, para o pipeline e para o botao
+  // manual — a regra e por codigo, nao so pelo agendamento.
+  const jw = (() => {
+    const brt = new Date(Date.now() - 3 * 60 * 60 * 1000)
+    const dow = brt.getUTCDay()
+    const h = brt.getUTCHours()
+    return { ok: dow >= 1 && dow <= 6 && h >= 8 && h < 20, dow: dow, h: h }
+  })()
+  if (!jw.ok) {
+    console.log(
+      '[janela-sap] coleta de pedidos bloqueada fora da janela: dia ' +
+        jw.dow +
+        ' ' +
+        jw.h +
+        'h BRT',
+    )
+    return e.json(409, {
+      error: 'Fora da janela de comunicacao com o SAP B1 (segunda a sabado, 08:00-20:00 BRT).',
+      janela: 'seg-sab 08:00-20:00 BRT',
+      agora_brt: String(jw.h).padStart(2, '0') + 'h do dia ' + jw.dow + ' (0=dom, 6=sab)',
+      bloqueado: true,
+    })
+  }
+
+  // A coleta e' sincrona (quem dispara espera na mesma requisicao), entao nao
   // havia como a tela de login saber que o SAP estava sendo lido. Marcamos aqui
   // e limpamos em TODO caminho de saída (sucesso, dryRun e erro). A validade de
   // 20 min é a rede de segurança: se o processo morrer sem limpar, a tela de

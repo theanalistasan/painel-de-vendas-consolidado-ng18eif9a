@@ -1083,7 +1083,6 @@ var __dashboardStatsHandler = (e) => {
       }
       return rows
     }
-
     const toNum = (v) => {
       const n = parseFloat(v)
       return isNaN(n) ? 0 : n

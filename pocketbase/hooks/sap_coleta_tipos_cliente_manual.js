@@ -55,6 +55,24 @@ routerAdd('POST', '/backend/v1/admin/tipos-cliente/coletar-sap', (e) => {
   const startedAt = Date.now()
   const inicioIso = new Date().toISOString()
 
+  // JANELA SAP (regra do Silvio, 13/12/2026): somente seg-sab, 08:00-20:00 BRT.
+  // Fora disso responde 409 e nao abre sessao no SAP.
+  const _tw = (function () {
+    const b = new Date(Date.now() - 3 * 60 * 60 * 1000)
+    const d = b.getUTCDay()
+    const h = b.getUTCHours()
+    return { ok: d >= 1 && d <= 6 && h >= 8 && h < 20, d: d, h: h }
+  })()
+  if (!_tw.ok) {
+    console.log('[janela-sap] tipos de cliente bloqueado: dia ' + _tw.d + ' ' + _tw.h + 'h BRT')
+    return e.json(409, {
+      error: 'Fora da janela de comunicacao com o SAP B1 (segunda a sabado, 08:00-20:00 BRT).',
+      janela: 'seg-sab 08:00-20:00 BRT',
+      agora_brt: String(_tw.h).padStart(2, '0') + 'h do dia ' + _tw.d + ' (0=dom, 6=sab)',
+      bloqueado: true,
+    })
+  }
+
   const SQL_CODE = 'TIPO_CLIENTE_PAINEL'
   const TOP_N = 19
   const MAX_PAGINAS = LIMITE_PAGINAS > 0 ? LIMITE_PAGINAS : 1200

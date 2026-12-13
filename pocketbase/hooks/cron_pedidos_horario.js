@@ -24,6 +24,13 @@
 //   08:00 BRT = 11:00 UTC   ...   17:00 BRT = 20:00 UTC
 // Logo: '0 11-20 * * 1-5' = 10 execuções por dia.
 //
+// JANELA ATUALIZADA (13/12/2026, regra do Silvio): toda atividade que fala com
+// a Service Layer roda SOMENTE de segunda a sábado, das 08:00 às 20:00 BRT.
+//   08:00 BRT = 11:00 UTC   ...   20:00 BRT = 23:00 UTC  -> horas 11..22
+// Logo: '0 11-22 * * 1-6' = 13 execuções por dia (a última às 19:00 BRT;
+// o tick das 20:00 BRT exatos cai na hora 23 UTC e foi deixado fora para
+// nenhuma coleta começar quando a janela fecha).
+//
 // ORÇAMENTO DE TEMPO: o callback do cron do Skip segura a instância, mas o
 // corredor HTTP interno corta cada chamada em 120 s. Por isso cada coleta é
 // uma chamada própria com timeout folgado abaixo disso: estoque 110 s
@@ -40,7 +47,7 @@
 //
 // REGRA DE ESCOPO DO SKIP (PocketBase JSVM): nada no topo do arquivo além do
 // cronAdd; todo helper vive dentro do callback.
-cronAdd('sap_coleta_pedidos_abertos_horario', '0 11-20 * * 1-5', () => {
+cronAdd('sap_coleta_pedidos_abertos_horario', '0 11-22 * * 1-6', () => {
   const INICIO = new Date().toISOString()
   const chave = $secrets.get('SAP_SYNC_KEY') || ''
   const BASE = 'https://painel-de-vendas-consolidado-41ef1.shrd03.internal.goskip.dev/backend/v1'

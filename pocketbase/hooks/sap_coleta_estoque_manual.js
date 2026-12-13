@@ -53,6 +53,24 @@ routerAdd('POST', '/backend/v1/admin/estoque/coletar-sap', (e) => {
   const startedAt = Date.now()
   const inicioIso = new Date().toISOString()
 
+  // JANELA SAP (regra do Silvio, 13/12/2026): somente seg-sab, 08:00-20:00 BRT.
+  // Fora disso responde 409 e nao abre sessao no SAP.
+  const _jw = (function () {
+    const b = new Date(Date.now() - 3 * 60 * 60 * 1000)
+    const d = b.getUTCDay()
+    const h = b.getUTCHours()
+    return { ok: d >= 1 && d <= 6 && h >= 8 && h < 20, d: d, h: h }
+  })()
+  if (!_jw.ok) {
+    console.log('[janela-sap] coleta de estoque bloqueada: dia ' + _jw.d + ' ' + _jw.h + 'h BRT')
+    return e.json(409, {
+      error: 'Fora da janela de comunicacao com o SAP B1 (segunda a sabado, 08:00-20:00 BRT).',
+      janela: 'seg-sab 08:00-20:00 BRT',
+      agora_brt: String(_jw.h).padStart(2, '0') + 'h do dia ' + _jw.d + ' (0=dom, 6=sab)',
+      bloqueado: true,
+    })
+  }
+
   const SQL_CODE = 'EST_PAINEL'
   // O Service Layer devolve no máximo 20 linhas por execução: 20 por página
   // fecha a base de ~5.596 linhas em ~281 páginas (era TOP 19 -> ~295 idas).
