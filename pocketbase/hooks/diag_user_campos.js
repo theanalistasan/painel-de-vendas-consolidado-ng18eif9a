@@ -149,37 +149,12 @@ routerAdd('GET', '/backend/v1/diag/user-campos', (e) => {
         // objetos/arrays (UserPermission, Defaults...) sao omitidos de proposito
       }
 
-      // Procura um CardCode: campos U_* cujo valor exista como BusinessPartner.
-      let bpNome = ''
-      let bpCampo = ''
-      const possiveis = []
-      for (let j = 0; j < chaves.length; j++) {
-        const k = chaves[j]
-        if (k.indexOf('U_') !== 0) continue
-        const v = u[k]
-        if (v === null || v === undefined) continue
-        const s = String(v).trim()
-        if (!s || s.length > 20) continue
-        if (!/^[A-Za-z0-9._-]+$/.test(s)) continue
-        possiveis.push({ campo: k, valor: s })
-      }
-      for (let j = 0; j < possiveis.length; j++) {
-        const cand = possiveis[j]
-        const bp = sl(
-          'GET',
-          "/BusinessPartners('" + encodeURIComponent(cand.valor) + "')?$select=CardCode,CardName",
-          null,
-          45,
-        )
-        if (bp.status === 200 && bp.json && bp.json.CardName) {
-          bpNome = String(bp.json.CardName)
-          bpCampo = cand.campo + ' = ' + cand.valor
-          break
-        }
-      }
-
-      simples.__bp_vinculado = bpCampo || null
-      simples.__bp_nome = bpNome || null
+      // O vinculo usuario -> parceiro de negocio NAO e resolvido aqui: a
+      // tentativa de consultar /BusinessPartners por candidato estourava o
+      // tempo do gateway (504). O SELECT do Silvio usa OUSR.USER_CODE e
+      // OUSR.U_NAME, que ja vem em UserCode/UserName acima.
+      simples.__bp_vinculado = null
+      simples.__bp_nome = null
       saida.push(simples)
     }
 
