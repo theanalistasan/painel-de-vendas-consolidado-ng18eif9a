@@ -1,15 +1,12 @@
 // DIAGNÓSTICO TEMPORÁRIO — SOMENTE LEITURA.
 // GET /backend/v1/diag/user-campos
 //
-// Serve para o SELECT do Silvio, que usa OUSR."U_NAME" como "Nome do Usuário".
+// Devolve TODOS os campos (inclusive U_*) dos usuários pedidos em `?codigos=`.
+// Sem `codigos`, usa os três do SELECT do Silvio.
 //
-// No SQL do SAP B1, a tabela OUSR tem as colunas USER_CODE e U_NAME. Na
-// Service Layer essas mesmas colunas aparecem como `UserCode` e `UserName`
-// (o `U_NAME` do SQL NÃO é um campo customizado U_* — é o nome do usuário).
-//
-// Este endpoint devolve, para os UserCodes pedidos, TODOS os campos da entidade
-// User (inclusive os U_* customizados) e, se algum campo apontar para um
-// parceiro de negócios (CardCode), traz também o CardName do BP.
+// OTIMIZAÇÃO (14/12/2026): a versão anterior varria os 295 usuários (15 páginas
+// de 20) e estourava o tempo do gateway (504). Agora o Service Layer filtra
+// pelo próprio UserCode na query, trazendo só o que interessa.
 //
 // NÃO grava nada: POST /Login, GETs e POST /Logout.
 // JANELA: seg-sáb 08:00-20:00 BRT.
@@ -41,7 +38,6 @@ routerAdd('GET', '/backend/v1/diag/user-campos', (e) => {
     })
   }
 
-  // Quais UserCodes trazer. Sem parâmetro, usa os três do SELECT do Silvio.
   let alvos = ['hardtech.roland', 'digitec.roland', 'lombok.roland']
   try {
     const q = e.requestInfo().query || {}
@@ -70,7 +66,7 @@ routerAdd('GET', '/backend/v1/diag/user-campos', (e) => {
   const sl = (method, path, body, timeout) => {
     const headers = { 'Content-Type': 'application/json' }
     if (sid) headers.Cookie = 'B1SESSION=' + sid
-    const o = { url: SAP_URL + path, method: method, headers: headers, timeout: timeout || 60 }
+    const o = { url: SAP_URL + path, method: method, headers: headers, timeout: timeout || 45 }
     if (body !== undefined && body !== null) o.body = JSON.stringify(body)
     const r = $http.send(o)
     let j = null
@@ -88,7 +84,7 @@ routerAdd('GET', '/backend/v1/diag/user-campos', (e) => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ CompanyDB: SAP_DB, UserName: SAP_USER, Password: SAP_PASS }),
-      timeout: 60,
+      timeout: 45,
     })
     if (lg.statusCode !== 200) {
       return e.json(502, { ok: false, etapa: 'Login', detalhe: String(lg.raw || '').slice(0, 300) })
@@ -101,61 +97,32 @@ routerAdd('GET', '/backend/v1/diag/user-campos', (e) => {
 
   const logout = () => {
     try {
-      sl('POST', '/Logout', null, 30)
+      sl('POST', '/Logout', null, 20)
     } catch (_) {}
   }
 
   try {
-    // Percorre /Users SEM $select: assim vêm todos os campos, inclusive U_*.
-    const encontrados = []
-    for (let p = 0; p < 60; p++) {
-      const r = sl('GET', '/Users?$top=20&$skip=' + p * 20 + '&$orderby=UserCode', null, 60)
+    const usuarios = []
+    for (let i = 0; i < alvos.length; i++) {
+      const alvo = alvos[i]
+      // Filtro no servidor: um usuário por chamada. O parâmetro `codigos` também
+      // aceita lista separada por vírgula, mas o SAP trata como igualdade única.
+      const r = sl('GET', "/Users('" + encodeURIComponent(alvo) + "')", null, 45)
       if (r.status !== 200) {
-        logout()
-        return e.json(502, {
-          ok: false,
-          etapa: 'GET /Users',
-          http: r.status,
-          detalhe: r.raw.slice(0, 400),
-        })
+        usuarios.push({ UserCode: alvo, _erro: 'HTTP ' + r.status, _detalhe: r.raw.slice(0, 200) })
+        continue
       }
-      const vals = (r.json && r.json.value) || []
-      if (!vals.length) break
-      for (let i = 0; i < vals.length; i++) {
-        const u = vals[i]
-        const uc = String(u.UserCode || '').trim()
-        if (alvos.indexOf(uc.toLowerCase()) >= 0) encontrados.push(u)
-      }
-      if (vals.length < 20) break
-    }
-
-    // Para cada usuário, limpa os campos pesados (objetos aninhados) mas
-    // preserva os U_* e os interessantes. Se algum U_* parecer um CardCode,
-    // busca o BP para trazer o CardName.
-    const saida = []
-    for (let i = 0; i < encontrados.length; i++) {
-      const u = encontrados[i]
+      const u = r.json || {}
       const simples = {}
       const chaves = Object.keys(u)
       for (let j = 0; j < chaves.length; j++) {
         const k = chaves[j]
         const v = u[k]
-        const tipo = typeof v
-        if (v === null) {
-          simples[k] = null
-        } else if (tipo === 'string' || tipo === 'number' || tipo === 'boolean') {
-          simples[k] = v
-        }
-        // objetos/arrays (UserPermission, Defaults...) sao omitidos de proposito
+        const t = typeof v
+        if (v === null) simples[k] = null
+        else if (t === 'string' || t === 'number' || t === 'boolean') simples[k] = v
       }
-
-      // O vinculo usuario -> parceiro de negocio NAO e resolvido aqui: a
-      // tentativa de consultar /BusinessPartners por candidato estourava o
-      // tempo do gateway (504). O SELECT do Silvio usa OUSR.USER_CODE e
-      // OUSR.U_NAME, que ja vem em UserCode/UserName acima.
-      simples.__bp_vinculado = null
-      simples.__bp_nome = null
-      saida.push(simples)
+      usuarios.push(simples)
     }
 
     logout()
@@ -163,9 +130,9 @@ routerAdd('GET', '/backend/v1/diag/user-campos', (e) => {
     return e.json(200, {
       ok: true,
       pedidos: alvos,
-      encontrados: saida.length,
-      usuarios: saida,
-      nota: 'No SQL do SAP B1, OUSR.U_NAME e a coluna do NOME do usuario; na Service Layer ela aparece como UserName. Nao e campo customizado.',
+      encontrados: usuarios.length,
+      usuarios: usuarios,
+      nota: 'No SQL do SAP B1, OUSR.U_NAME e a coluna do NOME do usuario; na Service Layer ela aparece como UserName. Nao e campo customizado U_*.',
       leitura: 'somente GET (Login/Logout) — nenhuma escrita',
     })
   } catch (err) {
