@@ -894,6 +894,8 @@ export default function EstoqueFaltante() {
           'Nº de Clientes': item.clientes_qtd,
           Clientes: item.clientes_nomes,
           'Em Trânsito': item.em_transito,
+          'Depósito 1': (item as { deposito_01_qtd?: number }).deposito_01_qtd ?? 0,
+          'Depósito 30': (item as { deposito_30_qtd?: number }).deposito_30_qtd ?? 0,
           'Status Trânsito':
             item.em_transito > 0 ? 'Com Trânsito' : 'Sem Trânsito (Faltante Total)',
           'Média Mensal Vendas (6m)': item.media_mensal_vendas,
@@ -1555,6 +1557,22 @@ export default function EstoqueFaltante() {
                           <ArrowUpDown className="w-3 h-3 text-slate-400" />
                         </div>
                       </th>
+                      {/* Saldo físico por depósito (pedido do Silvio, 14/12/2026):
+                          as duas colunas existem para CONFERIR antes de tratar o
+                          item como falta — o 30 é a área logística alugada do
+                          parceiro (Rodobanker), de onde o item transfere para o 01. */}
+                      <th
+                        className="p-3 text-center sticky top-0 bg-slate-100"
+                        title="Saldo físico no Depósito 1 (Cotia) — depósito de vendas da Roland"
+                      >
+                        <span>Depósito 1</span>
+                      </th>
+                      <th
+                        className="p-3 text-center sticky top-0 bg-slate-100"
+                        title="Saldo físico no Depósito 30 (Rodobanker) — área logística alugada do parceiro"
+                      >
+                        <span>Depósito 30</span>
+                      </th>
                       <th
                         className="p-3 text-right cursor-pointer hover:bg-slate-200/70 transition-colors sticky top-0 bg-slate-100"
                         onClick={() => handleSort('media_mensal_vendas')}
@@ -1570,7 +1588,7 @@ export default function EstoqueFaltante() {
                   <tbody className="divide-y divide-slate-100">
                     {listLoading ? (
                       <tr>
-                        <td colSpan={10} className="p-8 text-center text-slate-400">
+                        <td colSpan={12} className="p-8 text-center text-slate-400">
                           <div className="flex items-center justify-center gap-2">
                             <div className="w-4 h-4 border-2 border-[#0B6E99] border-t-transparent rounded-full animate-spin" />
                             <span>Carregando itens faltantes...</span>
@@ -1579,7 +1597,7 @@ export default function EstoqueFaltante() {
                       </tr>
                     ) : items.length === 0 ? (
                       <tr>
-                        <td colSpan={10} className="p-12 text-center text-slate-400">
+                        <td colSpan={12} className="p-12 text-center text-slate-400">
                           <AlertCircle className="w-8 h-8 text-slate-300 mx-auto mb-2" />
                           <p className="font-semibold text-slate-600">
                             Nenhum item faltante encontrado
@@ -1660,6 +1678,40 @@ export default function EstoqueFaltante() {
                                 <Badge className="bg-rose-100 text-rose-800 border-rose-300 font-bold text-[10px]">
                                   0 (Faltante Total)
                                 </Badge>
+                              )}
+                            </td>
+
+                            {/* Depósito 1 */}
+                            <td className="p-3 text-center">
+                              {(Number((item as { deposito_01_qtd?: number }).deposito_01_qtd) ||
+                                0) > 0 ? (
+                                <span className="font-bold text-emerald-700">
+                                  {formatNumber(
+                                    Number(
+                                      (item as { deposito_01_qtd?: number }).deposito_01_qtd,
+                                    ) || 0,
+                                  )}{' '}
+                                  un
+                                </span>
+                              ) : (
+                                <span className="text-slate-300 font-mono">0</span>
+                              )}
+                            </td>
+
+                            {/* Depósito 30 (Rodobanker) */}
+                            <td className="p-3 text-center">
+                              {(Number((item as { deposito_30_qtd?: number }).deposito_30_qtd) ||
+                                0) > 0 ? (
+                                <span className="font-bold text-teal-700">
+                                  {formatNumber(
+                                    Number(
+                                      (item as { deposito_30_qtd?: number }).deposito_30_qtd,
+                                    ) || 0,
+                                  )}{' '}
+                                  un
+                                </span>
+                              ) : (
+                                <span className="text-slate-300 font-mono">0</span>
                               )}
                             </td>
 

@@ -369,6 +369,42 @@ routerAdd(
 
     const whereSql = ' WHERE ' + whereClauses.join(' AND ')
 
+    // ── SALDO POR DEPÓSITO (pedido do Silvio, 14/12/2026) ────────────
+    // O relatório mostra duas colunas novas: Depósito 1 e Depósito 30, com
+    // o saldo de cada um. Leio a estoque_sap (OITW) uma vez e monto dois
+    // mapas código->quantidade, casados depois linha a linha — O(1) por
+    // linha, sem subconsulta correlacionada (que já custou segundos aqui).
+    // Normalizo o depósito do mesmo jeito que o resto do arquivo: '01' -> '1'.
+    const mapSaldoDep = function (codDep) {
+      const m = {}
+      try {
+        const dRows = arrayOf(new DynamicModel({ ci: '', q: '' }))
+        $app
+          .db()
+          .newQuery(
+            'SELECT codigo_item AS ci, CAST(COALESCE(SUM(quantidade_estoque),0.0) AS REAL) AS q ' +
+              'FROM estoque_sap WHERE ' +
+              "TRIM(COALESCE(codigo_item, '')) != '' AND " +
+              'COALESCE(quantidade_estoque, 0) != 0 AND ' +
+              "(CASE WHEN substr(TRIM(deposito), 1, 1) = '0' THEN substr(TRIM(deposito), 2) ELSE TRIM(deposito) END) = '" +
+              codDep +
+              "' GROUP BY codigo_item",
+          )
+          .all(dRows)
+        for (let i = 0; i < dRows.length; i++) {
+          const ci = String(dRows[i].ci || '')
+            .trim()
+            .toUpperCase()
+          if (ci) m[ci] = toNum(dRows[i].q)
+        }
+      } catch (depErr) {
+        console.warn('estoque_faltante list: saldo dep ' + codDep + ' err:', depErr)
+      }
+      return m
+    }
+    const mapDep01 = mapSaldoDep('1')
+    const mapDep30 = mapSaldoDep('30')
+
     // Item 6 do plano: agrupamentos do Relatório de Itens Faltantes.
     // - grupoPorItem:  1 linha por CÓDIGO DE ITEM (todas as filiais/canais somados),
     //                  com Valor Total (Bruto) em Aberto = SUM(valor_em_aberto).
@@ -560,6 +596,24 @@ routerAdd(
           em_transito: toNum(r.em_transito),
           media_mensal_vendas: 0,
           qtd_vendida_6m: 0,
+          // Saldo físico nos dois depósitos que o Comercial consulta antes de
+          // tratar o item como falta (pedido do Silvio, 14/12/2026).
+          // 0 = sem saldo; > 0 = quantidade disponível. O item só entra
+          // neste relatório quando o 30 está zerado (regra aplicada no
+          // whereClauses), então o 30 normalmente vem 0 — a coluna existe
+          // para o usuário CONFERIR, não para filtrar de novo.
+          deposito_01_qtd: (function () {
+            const k = String(r.codigo_item || '')
+              .trim()
+              .toUpperCase()
+            return mapDep01[k] || 0
+          })(),
+          deposito_30_qtd: (function () {
+            const k = String(r.codigo_item || '')
+              .trim()
+              .toUpperCase()
+            return mapDep30[k] || 0
+          })(),
         })
       }
     } catch (qErr) {

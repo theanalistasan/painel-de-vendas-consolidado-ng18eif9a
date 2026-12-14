@@ -37,6 +37,14 @@ export interface EstoqueFaltanteItem {
   em_transito: number
   media_mensal_vendas: number
   qtd_vendida_6m: number
+  /** Saldo físico no Depósito 1 (Cotia), lido da estoque_sap (OITW).
+   *  Pedido do Silvio, 14/12/2026: coluna de conferência no relatório —
+   *  antes de tratar o item como falta. */
+  deposito_01_qtd?: number
+  /** Saldo físico no Depósito 30 (Rodobanker, área logística alugada do
+   *  parceiro). Item com saldo aqui não entra no relatório (regra de
+   *  14/12/2026), então normalmente vem 0: a coluna serve para conferir. */
+  deposito_30_qtd?: number
 }
 
 /** Linha dos agrupamentos "Por Código de Item" e "Por Cliente" (item 6 do plano). */
