@@ -342,7 +342,6 @@ routerAdd('POST', '/backend/v1/admin/pedidos-abertos/coletar-sap', (e) => {
   } catch (vErr) {
     $app.logger().warn('sap_coleta_manual: SalesPersons indisponivel', 'err', String(vErr))
   }
-
   const usuariosMap = {}
   try {
     const uset = {}
@@ -369,7 +368,60 @@ routerAdd('POST', '/backend/v1/admin/pedidos-abertos/coletar-sap', (e) => {
     $app.logger().warn('sap_coleta_manual: Users indisponivel', 'err', String(uErr))
   }
 
-  const depositosMap = {}
+  // Departamentos dos usuarios: separa ATA (14) / REVENDA (13) / ROLAND.
+  const departamentoUsuario = {}
+  try {
+    for (let p = 0; p < 20; p++) {
+      const b = sapGet(
+        '/Users',
+        {
+          $select: 'InternalKey,UserCode,UserName,Department',
+          $top: 20,
+          $skip: p * 20,
+          $orderby: 'UserCode',
+        },
+        sid,
+      )
+      const vals = b && b.value ? b.value : []
+      if (!vals.length) break
+      for (let i = 0; i < vals.length; i++) {
+        departamentoUsuario[String(vals[i].InternalKey)] = {
+          codigo: String(vals[i].UserCode || '').trim(),
+          nome: String(vals[i].UserName || '').trim(),
+          depto: vals[i].Department,
+        }
+      }
+      if (vals.length < 20) break
+    }
+  } catch (dErr) {
+    $app.logger().warn('sap_coleta_manual: Department indisponivel', 'err', String(dErr))
+  }
+
+  const grupoDoDepartamento = (d) => {
+    const n = Number(d)
+    if (n === 14) return 'ATA'
+    if (n === 13) return 'REVENDA'
+    return 'ROLAND'
+  }
+  const grupoPorNomeVendedor = (nome) => {
+    const alvo = String(nome || '')
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, '')
+    if (!alvo) return 'ROLAND'
+    const chaves = Object.keys(departamentoUsuario)
+    for (let i = 0; i < chaves.length; i++) {
+      const u = departamentoUsuario[chaves[i]]
+      const base = String(u.codigo || '')
+        .split('.')[0]
+        .toUpperCase()
+        .replace(/[^A-Z0-9]/g, '')
+      if (!base || base.length < 4) continue
+      if (alvo.indexOf(base) >= 0 || base.indexOf(alvo) >= 0) {
+        return grupoDoDepartamento(u.depto)
+      }
+    }
+    return 'ROLAND'
+  }
   try {
     const b = sapGet('/Warehouses', { $select: 'WarehouseCode,WarehouseName' }, sid)
     const vals = b && b.value ? b.value : []
@@ -597,6 +649,13 @@ routerAdd('POST', '/backend/v1/admin/pedidos-abertos/coletar-sap', (e) => {
       ),
       nome_vendedor: vendedoresMap[String(l._SalesPersonCode)] || '',
       usuario_emitente: usuario,
+      // Dois grupos do relatorio (14/12/2026): quem abriu e o vendedor.
+      grupo_emissor: grupoDoDepartamento(
+        departamentoUsuario[String(l._UserSign)]
+          ? departamentoUsuario[String(l._UserSign)].depto
+          : null,
+      ),
+      grupo_vendedor: grupoPorNomeVendedor(vendedoresMap[String(l._SalesPersonCode)] || ''),
       linha: Number(l.LineNum || 0),
       codigo_item: codItem,
       descricao_item: String(
@@ -711,6 +770,8 @@ routerAdd('POST', '/backend/v1/admin/pedidos-abertos/coletar-sap', (e) => {
         rec.set('status_cadastro', r.status_cadastro)
         rec.set('tipo_pn', r.tipo_pn)
         rec.set('tipo_cliente', r.tipo_cliente)
+        rec.set('grupo_emissor', r.grupo_emissor)
+        rec.set('grupo_vendedor', r.grupo_vendedor)
         rec.set('origem', r.origem)
         rec.set('data_carga', r.data_carga)
         txApp.save(rec)
