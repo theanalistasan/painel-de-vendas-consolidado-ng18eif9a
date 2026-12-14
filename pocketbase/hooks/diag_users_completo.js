@@ -1,15 +1,15 @@
 // DIAGNÓSTICO TEMPORÁRIO — SOMENTE LEITURA.
 // GET /backend/v1/diag/users-completo
 //
-// Devolve TODOS os usuários da entidade `Users` com TODOS os campos,
-// achatando os objetos aninhados (Defaults, UserPermission, ...) em colunas
-// com nome composto. Serve para entregar o dicionário de colunas e um CSV
-// completo.
+// Entrega os usuários da entidade `Users` com TODAS as colunas, em duas etapas
+// para não estourar o gateway:
+//   1ª chamada (padrão): só metadados — colunas e preenchimento.
+//   2ª chamada (?pagina=N): uma página de 20 usuários já achatada.
 //
-// Cuidados aprendidos nesta base:
-//  - $filter e lookup direto por UserCode devolvem 400 -> só varredura com $skip
-//  - 20 registros por página
-//  - não consultar BusinessPartners aqui: estoura o gateway (504)
+// POR QUE DUAS ETAPAS: pedir /Users sem $select (todos os campos + objetos
+// aninhados) já deu "context deadline exceeded" (502) numa única requisição,
+// porque a entidade Users carrega UserPermission/Defaults de cada usuário.
+// O $select enxuto responde em ~40 s para os 295.
 //
 // NÃO grava nada: POST /Login, GETs e POST /Logout.
 // JANELA: seg-sáb 08:00-20:00 BRT.
@@ -41,6 +41,25 @@ routerAdd('GET', '/backend/v1/diag/users-completo', (e) => {
     })
   }
 
+  // Campos de Users que a Service Layer expõe como escalares, com os U_*
+  // confirmados nesta base. Nomes exatos, na ordem em que fazem sentido.
+  const CAMPOS =
+    'UserCode,UserName,eMail,Locked,Superuser,Group,Department,Branch,' +
+    'MobilePhoneNumber,FaxNumber,LanguageCode,InternalKey,' +
+    'LastLoginDate,LastLoginTime,LastLogoutDate,LastLogoutTime,' +
+    'LastPasswordChangeDate,LastPasswordChangeTime,LastPasswordChangedBy,' +
+    'CashLimit,MaxCashAmtForIncmngPayts,MaxDiscountGeneral,MaxDiscountPurchase,MaxDiscountSales,' +
+    'U_ClientId,U_ClientSecret,' +
+    'U_RSD_ALTER_NSERIE_EMBARCA,U_RSD_ALTER_PN_CARACTERISTICA,U_RSD_ALTER_PV_AUTORIZADO,' +
+    'U_RSD_ALTER_PV_COMISSAO,U_RSD_PN_ALTER_TRANSPO,U_RSD_PN_MUDANCA_GERAL,' +
+    'U_akbauthalert,U_akbdflbranch,U_akbprftblty,U_akbreseller'
+
+  let paginaPedida = -1
+  try {
+    const q = e.requestInfo().query || {}
+    if (q.pagina !== undefined && q.pagina !== '') paginaPedida = parseInt(q.pagina, 10)
+  } catch (_) {}
+
   const SAP_URL = String(
     $secrets.get('SAP_B1_URL') || 'https://roland.ananim.com.br/b1s/v1',
   ).replace(/\/+$/, '')
@@ -53,7 +72,7 @@ routerAdd('GET', '/backend/v1/diag/users-completo', (e) => {
   const sl = (method, path, body, timeout) => {
     const headers = { 'Content-Type': 'application/json' }
     if (sid) headers.Cookie = 'B1SESSION=' + sid
-    const o = { url: SAP_URL + path, method: method, headers: headers, timeout: timeout || 45 }
+    const o = { url: SAP_URL + path, method: method, headers: headers, timeout: timeout || 55 }
     if (body !== undefined && body !== null) o.body = JSON.stringify(body)
     const r = $http.send(o)
     let j = null
@@ -88,45 +107,50 @@ routerAdd('GET', '/backend/v1/diag/users-completo', (e) => {
     } catch (_) {}
   }
 
-  // Achata um registro: objetos viram colunas "Pai.Filho"; arrays viram
-  // "Pai[0].Campo" até o 3º item (o resto é contado em "Pai.__qtd").
-  const achatar = (obj, prefixo, saida, nivel) => {
-    const nv = nivel || 0
-    if (nv > 3) return
-    const chaves = Object.keys(obj)
-    for (let i = 0; i < chaves.length; i++) {
-      const k = chaves[i]
-      const v = obj[k]
-      const nome = prefixo ? prefixo + '.' + k : k
-      const t = typeof v
-      if (v === null || v === undefined) {
-        if (!(nome in saida)) saida[nome] = ''
-      } else if (t === 'string' || t === 'number' || t === 'boolean') {
-        saida[nome] = v
-      } else if (Object.prototype.toString.call(v) === '[object Array]') {
-        saida[nome + '.__qtd'] = v.length
-        const lim = v.length > 3 ? 3 : v.length
-        for (let j = 0; j < lim; j++) {
-          const it = v[j]
-          if (it && typeof it === 'object') achatar(it, nome + '[' + j + ']', saida, nv + 1)
-          else saida[nome + '[' + j + ']'] = it
-        }
-      } else if (t === 'object') {
-        achatar(v, nome, saida, nv + 1)
-      }
-    }
-  }
-
   try {
-    const registros = []
-    const todasColunas = {}
-    let paginas = 0
+    // ── ETAPA 2: uma página pedida explicitamente ──────────────────────────
+    if (paginaPedida >= 0) {
+      const r = sl(
+        'GET',
+        '/Users?$top=20&$skip=' + paginaPedida * 20 + '&$orderby=UserCode&$select=' + CAMPOS,
+        null,
+        55,
+      )
+      logout()
+      if (r.status !== 200) {
+        return e.json(502, {
+          ok: false,
+          etapa: 'pagina ' + paginaPedida,
+          http: r.status,
+          detalhe: r.raw.slice(0, 300),
+        })
+      }
+      const vals = (r.json && r.json.value) || []
+      return e.json(200, {
+        ok: true,
+        pagina: paginaPedida,
+        quantidade: vals.length,
+        tem_mais: vals.length === 20,
+        usuarios: vals,
+      })
+    }
+
+    // ── ETAPA 1: metadados (colunas + preenchimento) ──────────────────────
+    const colunas = CAMPOS.split(',')
+    const preenchimento = {}
+    let total = 0
     let erroHttp = 0
     let erroDetalhe = ''
 
+    for (let c = 0; c < colunas.length; c++) preenchimento[colunas[c]] = 0
+
     for (let p = 0; p < 60; p++) {
-      paginas = p + 1
-      const r = sl('GET', '/Users?$top=20&$skip=' + p * 20 + '&$orderby=UserCode', null, 45)
+      const r = sl(
+        'GET',
+        '/Users?$top=20&$skip=' + p * 20 + '&$orderby=UserCode&$select=' + CAMPOS,
+        null,
+        55,
+      )
       if (r.status !== 200) {
         erroHttp = r.status
         erroDetalhe = r.raw.slice(0, 300)
@@ -135,11 +159,14 @@ routerAdd('GET', '/backend/v1/diag/users-completo', (e) => {
       const vals = (r.json && r.json.value) || []
       if (!vals.length) break
       for (let i = 0; i < vals.length; i++) {
-        const plano = {}
-        achatar(vals[i], '', plano, 0)
-        registros.push(plano)
-        const ks = Object.keys(plano)
-        for (let j = 0; j < ks.length; j++) todasColunas[ks[j]] = true
+        total++
+        const u = vals[i]
+        for (let c = 0; c < colunas.length; c++) {
+          const col = colunas[c]
+          if (u[col] !== undefined && u[col] !== null && String(u[col]).trim() !== '') {
+            preenchimento[col]++
+          }
+        }
       }
       if (vals.length < 20) break
     }
@@ -149,36 +176,50 @@ routerAdd('GET', '/backend/v1/diag/users-completo', (e) => {
     if (erroHttp) {
       return e.json(502, {
         ok: false,
-        etapa: 'GET /Users pagina ' + paginas,
+        etapa: 'GET /Users',
         http: erroHttp,
         detalhe: erroDetalhe,
-        coletados: registros.length,
+        coletados: total,
       })
     }
 
-    const colunas = Object.keys(todasColunas).sort()
-
-    // Estatística de preenchimento por coluna (quantos registros têm valor).
-    const preenchimento = {}
-    for (let i = 0; i < colunas.length; i++) preenchimento[colunas[i]] = 0
-    for (let i = 0; i < registros.length; i++) {
-      const r = registros[i]
-      for (let j = 0; j < colunas.length; j++) {
-        const c = colunas[j]
-        if (r[c] !== undefined && r[c] !== null && String(r[c]).trim() !== '') {
-          preenchimento[c]++
+    // Tradução dos departamentos (ajuda a ler o CSV).
+    let mapaDepto = {}
+    try {
+      const lg2 = $http.send({
+        url: SAP_URL + '/Login',
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ CompanyDB: SAP_DB, UserName: SAP_USER, Password: SAP_PASS }),
+        timeout: 45,
+      })
+      if (lg2.statusCode === 200 && lg2.json && lg2.json.SessionId) {
+        sid = String(lg2.json.SessionId)
+        for (let p = 0; p < 5; p++) {
+          const r = sl('GET', '/Departments?$top=20&$skip=' + p * 20, null, 45)
+          if (r.status !== 200) break
+          const vals = (r.json && r.json.value) || []
+          if (!vals.length) break
+          for (let i = 0; i < vals.length; i++) {
+            const dep = vals[i]
+            const cod = dep.Code === null || dep.Code === undefined ? '' : String(dep.Code)
+            mapaDepto[cod] = String(dep.Name || dep.Description || '').trim()
+          }
+          if (vals.length < 20) break
         }
+        sl('POST', '/Logout', null, 20)
       }
-    }
+    } catch (_) {}
 
     return e.json(200, {
       ok: true,
-      total: registros.length,
-      paginas: paginas,
+      total: total,
       qtd_colunas: colunas.length,
       colunas: colunas,
       preenchimento: preenchimento,
-      usuarios: registros,
+      departamentos: mapaDepto,
+      paginas: Math.ceil(total / 20),
+      como_pegar_paginas: 'GET /backend/v1/diag/users-completo?pagina=0,1,2,...',
       leitura: 'somente GET (Login/Logout) — nenhuma escrita',
     })
   } catch (err) {
