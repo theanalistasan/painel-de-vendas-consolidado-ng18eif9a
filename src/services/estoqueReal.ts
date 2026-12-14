@@ -178,6 +178,16 @@ export interface EstoqueRealVendasMesResult {
   serie: Array<{ mes: string; total: number }>
 }
 
+/** Valores de um item DENTRO de um depósito (quebra da árvore). */
+export interface ValorImobilizadoDeposito {
+  deposito: string
+  qtd: number
+  transito: number
+  aberto: number
+  real: number
+  valor: number
+}
+
 /** Linha do relatório "Maior valor imobilizado (custo × quantidade)". */
 export interface ValorImobilizadoItem {
   codigo_item: string
@@ -190,6 +200,12 @@ export interface ValorImobilizadoItem {
   aberto: number
   real: number
   valor: number
+  /**
+   * Quebra do item por depósito, para o nível "Depósito" da árvore.
+   * A soma desta lista é igual aos campos acima (os totais do item).
+   * Item sem linha em nenhum depósito vem com lista vazia.
+   */
+  por_deposito?: ValorImobilizadoDeposito[]
 }
 
 export interface ValorImobilizadoResult {

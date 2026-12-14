@@ -1056,7 +1056,11 @@ export default function EstoqueReal() {
         </CardHeader>
         <CardContent className="p-0">
           <div className="overflow-x-auto">
-            <ValorImobilizadoArvore itens={valorItens} loading={loadingValor} />
+            <ValorImobilizadoArvore
+              itens={valorItens}
+              loading={loadingValor}
+              depositos={opcoes.depositos}
+            />
           </div>
         </CardContent>
       </Card>

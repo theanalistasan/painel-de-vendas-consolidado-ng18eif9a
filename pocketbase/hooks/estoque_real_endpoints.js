@@ -1044,6 +1044,7 @@ routerAdd('POST', '/backend/v1/estoque-real/valor-imobilizado', (e) => {
           nome_grupo: '',
           nome_subgrupo: '',
           custo_item: '',
+          deposito: '',
           qtd: '',
           transito: '',
           aberto: '',
@@ -1054,7 +1055,7 @@ routerAdd('POST', '/backend/v1/estoque-real/valor-imobilizado', (e) => {
       $app
         .db()
         .newQuery(
-          'SELECT codigo_item, ' +
+          'SELECT codigo_item, deposito, ' +
             "       MAX(COALESCE(descricao_item,'')) AS descricao_item, " +
             "       MAX(COALESCE(nome_grupo,'')) AS nome_grupo, " +
             "       MAX(COALESCE(nome_subgrupo,'')) AS nome_subgrupo, " +
@@ -1067,23 +1068,59 @@ routerAdd('POST', '/backend/v1/estoque-real/valor-imobilizado', (e) => {
             'FROM ' +
             fonte +
             whereSql +
-            ' GROUP BY codigo_item ORDER BY valor DESC, codigo_item ASC LIMIT 6000',
+            ' GROUP BY codigo_item, deposito ORDER BY valor DESC, codigo_item ASC',
         )
         .bind(bind)
         .all(rows)
 
-      const itens = rows.map((r) => ({
-        codigo_item: String(r.codigo_item || ''),
-        descricao_item: String(r.descricao_item || ''),
-        nome_grupo: String(r.nome_grupo || ''),
-        nome_subgrupo: String(r.nome_subgrupo || ''),
-        custo_item: num(r.custo_item),
-        qtd: num(r.qtd),
-        transito: num(r.transito),
-        aberto: num(r.aberto),
-        real: num(r.real),
-        valor: num(r.valor),
-      }))
+      // Agrupa item × depósito em UM item com os valores totais (soma dos
+      // depósitos) e o detalhe por depósito. A agregação por item continua
+      // sendo a mesma de antes; o que muda é que agora carregamos junto a
+      // quebra por depósito, para a árvore poder abrir Depósito como nível.
+      // `deposito` vazio (item sem linha em depósito nenhum) não entra na
+      // quebra: fica só no total.
+      const porItem = {}
+      const ordemItens = []
+      rows.forEach((r) => {
+        const cod = String(r.codigo_item || '')
+        let it = porItem[cod]
+        if (!it) {
+          it = {
+            codigo_item: cod,
+            descricao_item: String(r.descricao_item || ''),
+            nome_grupo: String(r.nome_grupo || ''),
+            nome_subgrupo: String(r.nome_subgrupo || ''),
+            custo_item: num(r.custo_item),
+            qtd: 0,
+            transito: 0,
+            aberto: 0,
+            real: 0,
+            valor: 0,
+            por_deposito: [],
+          }
+          porItem[cod] = it
+          ordemItens.push(cod)
+        }
+        it.qtd += num(r.qtd)
+        it.transito += num(r.transito)
+        it.aberto += num(r.aberto)
+        it.real += num(r.real)
+        it.valor += num(r.valor)
+        const dep = String(r.deposito || '').trim()
+        if (dep) {
+          it.por_deposito.push({
+            deposito: dep,
+            qtd: num(r.qtd),
+            transito: num(r.transito),
+            aberto: num(r.aberto),
+            real: num(r.real),
+            valor: num(r.valor),
+          })
+        }
+      })
+
+      const itens = ordemItens.map((cod) => porItem[cod])
+      itens.sort((a, b) => b.valor - a.valor || a.codigo_item.localeCompare(b.codigo_item))
 
       // Totais do recorte inteiro (para o rodapé e o total do CSV).
       let totQtd = 0
