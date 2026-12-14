@@ -547,6 +547,7 @@ routerAdd(
     try {
       const querySql =
         'SELECT id, numero_pedido, data_pedido, codigo_cliente, nome_cliente, usuario_emitente, ' +
+        "COALESCE(grupo_emissor, '') AS grupo_emissor, COALESCE(grupo_vendedor, '') AS grupo_vendedor, " +
         'CAST(COALESCE(linha, 1) AS INTEGER) AS linha, codigo_item, descricao_item, grupo_item, ' +
         'CAST(COALESCE(qtd_solicitada, 0.0) AS REAL) AS qtd_solicitada, status_linha, ' +
         'CAST(COALESCE(qtd_aberto, 0.0) AS REAL) AS qtd_aberto, ' +
@@ -694,6 +695,8 @@ routerAdd(
           codigo_cliente: r.codigo_cliente || '',
           nome_cliente: r.nome_cliente || '',
           usuario_emitente: r.usuario_emitente || '',
+          grupo_emissor: r.grupo_emissor || '',
+          grupo_vendedor: r.grupo_vendedor || '',
           linha: toInt(r.linha) || 1,
           codigo_item: r.codigo_item || '',
           descricao_item: r.descricao_item || '',
