@@ -1,12 +1,11 @@
 // DIAGNÓSTICO TEMPORÁRIO — SOMENTE LEITURA.
 // GET /backend/v1/diag/vendedor-usuario
 //
-// Pergunta: como ligar `Orders.SalesPersonCode` (o vendedor do pedido) ao
-// usuário do SAP e, por ele, ao Department (14=ATA, 13=REVENDA)?
+// Pergunta: como ligar `Orders.SalesPersonCode` ao Department do usuário
+// (14 = ATA, 13 = REVENDA)? SalesPersonCode NÃO é o InternalKey do usuário:
+//   435 = HARDTECH em /SalesPersons, mas hardtech.roland tem InternalKey 249.
 //
-// Sabemos que SalesPersonCode NÃO é o InternalKey do usuário:
-//   SalesPersonCode 435 = HARDTECH, mas hardtech.roland tem InternalKey 249.
-// Então preciso ver todos os campos de /SalesPersons para achar a ponte.
+// /SalesPersons NÃO aceita $filter (400). Só varredura com $skip.
 //
 // NÃO grava nada: POST /Login, GETs e POST /Logout.
 // REMOVER (repor stub vazio, sem routerAdd) depois do diagnóstico.
@@ -88,94 +87,68 @@ routerAdd('GET', '/backend/v1/diag/vendedor-usuario', (e) => {
   }
 
   try {
-    // 1) TODOS os campos de /SalesPersons (sem $select, 1 registro)
-    const um = sl('GET', '/SalesPersons?$top=1', 55)
-    let campos = []
-    let amostra = null
-    if (um.status === 200) {
-      amostra = ((um.json && um.json.value) || [])[0] || null
-      campos = amostra ? Object.keys(amostra) : []
+    // 1) Todos os vendedores (varredura, porque $filter dá 400)
+    const todos = []
+    let pags = 0
+    for (let p = 0; p < 60; p++) {
+      pags = p + 1
+      const r = sl(
+        'GET',
+        '/SalesPersons?$top=20&$skip=' +
+          p * 20 +
+          '&$select=SalesEmployeeCode,SalesEmployeeName,EmployeeID,Remarks,U_RSD_REVENDA,Active,Locked',
+        50,
+      )
+      if (r.status !== 200) {
+        logout()
+        return e.json(502, {
+          ok: false,
+          etapa: 'SalesPersons pagina ' + pags,
+          http: r.status,
+          detalhe: r.raw.slice(0, 300),
+          coletados: todos.length,
+        })
+      }
+      const vals = (r.json && r.json.value) || []
+      if (!vals.length) break
+      for (let i = 0; i < vals.length; i++) todos.push(vals[i])
+      if (vals.length < 20) break
     }
 
-    // 2) Os vendedores que aparecem nos pedidos abertos, um por um
+    // 2) Os 6 que aparecem nos pedidos, destacados
     const alvos = [1, 345, 348, 404, 431, 435]
-    const vendedores = []
-    for (let i = 0; i < alvos.length; i++) {
-      const r = sl('GET', '/SalesPersons?$filter=SalesEmployeeCode eq ' + alvos[i] + '&$top=1', 45)
-      const v = r.status === 200 ? ((r.json && r.json.value) || [])[0] || null : null
-      vendedores.push({
-        code: alvos[i],
-        http: r.status,
-        registro: v,
-        erro:
-          r.status === 200
-            ? ''
-            : String(r.raw || '')
-                .replace(/\s+/g, ' ')
-                .slice(0, 160),
-      })
+    const destacados = []
+    for (let i = 0; i < todos.length; i++) {
+      const c = todos[i].SalesEmployeeCode
+      if (alvos.indexOf(Number(c)) >= 0) destacados.push(todos[i])
     }
 
-    // 3) Para cada nome de vendedor, tentar casar com um UserCode .roland
-    const nomes = {}
-    for (let i = 0; i < vendedores.length; i++) {
-      const reg = vendedores[i].registro
-      if (reg && reg.SalesEmployeeName) {
-        nomes[String(vendedores[i].code)] = String(reg.SalesEmployeeName)
-      }
-    }
-    const candidatosUser = {}
-    const chaves = Object.keys(nomes)
-    for (let i = 0; i < chaves.length; i++) {
-      const code = chaves[i]
-      const nome = nomes[code]
-      // procura usuário com esse nome ou com o nome normalizado no UserCode
-      const alvo = nome.toUpperCase().replace(/[^A-Z0-9]/g, '')
-      const achados = []
-      // varredura paginada de /Users por UserName em lotes (UserCode eq dá 400)
-      for (let p = 0; p < 15; p++) {
-        const ru = sl(
-          'GET',
-          '/Users?$top=20&$skip=' +
-            p * 20 +
-            '&$orderby=UserCode&$select=UserCode,UserName,Department,InternalKey',
-          50,
-        )
-        if (ru.status !== 200) break
-        const vals = (ru.json && ru.json.value) || []
-        if (!vals.length) break
-        for (let j = 0; j < vals.length; j++) {
-          const u = vals[j]
-          const uNome = String(u.UserName || '')
-            .toUpperCase()
-            .replace(/[^A-Z0-9]/g, '')
-          const uCode = String(u.UserCode || '')
-            .toUpperCase()
-            .replace(/[^A-Z0-9]/g, '')
-          if (
-            alvo &&
-            (uNome.indexOf(alvo) >= 0 || alvo.indexOf(uNome) >= 0 || uCode.indexOf(alvo) >= 0)
-          ) {
-            achados.push({
-              UserCode: u.UserCode,
-              UserName: u.UserName,
-              Department: u.Department,
-              InternalKey: u.InternalKey,
-            })
-          }
-        }
-        if (vals.length < 20) break
-      }
-      candidatosUser[code] = achados.slice(0, 5)
+    // 3) Todos os usuários, para casar nome e achar .roland
+    const usuarios = []
+    for (let p = 0; p < 20; p++) {
+      const ru = sl(
+        'GET',
+        '/Users?$top=20&$skip=' +
+          p * 20 +
+          '&$orderby=UserCode&$select=UserCode,UserName,Department,InternalKey',
+        50,
+      )
+      if (ru.status !== 200) break
+      const vals = (ru.json && ru.json.value) || []
+      if (!vals.length) break
+      for (let j = 0; j < vals.length; j++) usuarios.push(vals[j])
+      if (vals.length < 20) break
     }
 
     logout()
     return e.json(200, {
       ok: true,
-      campos_salespersons: campos,
-      amostra_salesperson: amostra,
-      vendedores: vendedores,
-      candidatos_usuario_por_vendedor: candidatosUser,
+      total_salespersons: todos.length,
+      paginas: pags,
+      destacados: destacados,
+      total_usuarios: usuarios.length,
+      usuarios: usuarios,
+      todos_salespersons: todos,
       leitura: 'somente GET (Login/Logout) — nenhuma escrita',
     })
   } catch (err) {
