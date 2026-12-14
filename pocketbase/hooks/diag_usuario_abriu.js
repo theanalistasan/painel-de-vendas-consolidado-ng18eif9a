@@ -1,13 +1,15 @@
 // DIAGNÓSTICO TEMPORÁRIO — SOMENTE LEITURA.
-// GET /backend/v1/diag/usuario-abriu?pagina=N
+// GET /backend/v1/diag/usuario-abriu
 //
-// Objetivo: descobrir QUAL campo da entidade Orders do SAP guarda quem abriu
-// o pedido. A coleta atual grava `usuario_emitente` a partir de `UserSign`,
-// mas o Silvio apontou que o pedido 36263 foi aberto pela Monica e a base
-// mostra UserSign=431 (DIGITEC). Logo UserSign não é quem digitou.
+// Duas perguntas, uma resposta:
+//  1) Quais campos de "quem criou/alterou" existem de fato em /Orders
+//     (testados um a um, porque um nome inválido derruba a consulta inteira).
+//  2) Quem são os UserSign dos pedidos ABERTOS e a qual departamento cada um
+//     pertence — é isso que decide o grupo ATA / REVENDA.
 //
-// Devolve, por pedido: todos os campos candidatos a "criado/alterado por",
-// e a lista de campos brutos do primeiro registro para inspeção.
+// Contexto: `UserSign` é quem criou o documento; `SalesPersonCode` é o vendedor.
+// O Silvio confirmou que o pedido 36263 foi aberto pela Monica, o que bate com
+// UserSign (a coleta grava usuario_emitente a partir de UserSign).
 //
 // NÃO grava nada: POST /Login, GETs e POST /Logout.
 // JANELA: seg-sáb 08:00-20:00 BRT.
@@ -39,10 +41,10 @@ routerAdd('GET', '/backend/v1/diag/usuario-abriu', (e) => {
     })
   }
 
-  let pagina = 0
+  let etapaPedida = ''
   try {
     const q = e.requestInfo().query || {}
-    if (q.pagina) pagina = parseInt(q.pagina, 10) || 0
+    etapaPedida = String(q.etapa || '')
   } catch (_) {}
 
   const SAP_URL = String(
@@ -92,108 +94,131 @@ routerAdd('GET', '/backend/v1/diag/usuario-abriu', (e) => {
     } catch (_) {}
   }
 
-  try {
-    // Sem $select no primeiro registro: quero ver TODOS os campos que o SAP devolve.
-    const r0 = sl('GET', '/Orders?$top=1&$orderby=DocEntry asc', null, 55)
-    if (r0.status !== 200) {
-      logout()
-      return e.json(502, {
-        ok: false,
-        etapa: 'Orders sem select',
-        http: r0.status,
-        detalhe: r0.raw.slice(0, 400),
+  // ── ETAPA A: quais campos candidatos existem em /Orders ─────────────────
+  if (etapaPedida === 'campos') {
+    const candidatos = [
+      'UserSign',
+      'UserSign2',
+      'SalesPersonCode',
+      'OwnerCode',
+      'CreationDate',
+      'CreationTime',
+      'UpdateDate',
+      'UpdateTime',
+      'DataOwnershipfield',
+      'DocumentsOwner',
+      'AttachmentEntry',
+      'Confirmed',
+      'DocumentStatus',
+      'Printed',
+      'DocTime',
+      'U_Usuario',
+      'U_UserCode',
+      'U_Abriu',
+      'U_Solicitante',
+    ]
+    const resultado = []
+    for (let i = 0; i < candidatos.length; i++) {
+      const c = candidatos[i]
+      const r = sl('GET', '/Orders?$top=1&$select=DocEntry,' + c, null, 45)
+      resultado.push({
+        campo: c,
+        existe: r.status === 200,
+        http: r.status,
+        valor:
+          r.status === 200 && r.json && r.json.value && r.json.value[0] ? r.json.value[0][c] : null,
+        erro:
+          r.status === 200
+            ? ''
+            : String(r.raw || '')
+                .replace(/\s+/g, ' ')
+                .slice(0, 140),
       })
     }
-    const amostra = ((r0.json && r0.json.value) || [])[0] || {}
-    const campos = Object.keys(amostra)
-
-    // Campos que cheiram a "quem criou / quem alterou / usuário".
-    const candidatos = []
-    for (let i = 0; i < campos.length; i++) {
-      const c = campos[i]
-      const lc = c.toLowerCase()
-      if (
-        lc.indexOf('user') >= 0 ||
-        lc.indexOf('autor') >= 0 ||
-        lc.indexOf('creat') >= 0 ||
-        lc.indexOf('owner') >= 0 ||
-        lc.indexOf('owner') >= 0 ||
-        lc.indexOf('solicit') >= 0
-      ) {
-        candidatos.push({ campo: c, valor: amostra[c] })
-      }
-    }
-
-    // Página de pedidos com os candidatos + UserSign para comparar.
-    const camposPedido =
-      'DocEntry,DocNum,DocDate,CardCode,CardName,SalesPersonCode,UserSign,DocumentStatus,DocTotal,' +
-      'CreationDate,UpdateDate,' +
-      (candidatos.length > 0 ? candidatos.map((c) => c.campo).join(',') : '')
-
-    const r1 = sl(
-      'GET',
-      '/Orders?$top=20&$skip=' + pagina * 20 + '&$orderby=DocEntry asc&$select=' + camposPedido,
-      null,
-      55,
-    )
     logout()
+    return e.json(200, { ok: true, etapa: 'campos', resultado: resultado })
+  }
 
-    if (r1.status !== 200) {
-      return e.json(502, {
-        ok: false,
-        etapa: 'Orders com select',
-        http: r1.status,
-        detalhe: r1.raw.slice(0, 400),
-        campos_orders: campos,
-      })
+  // ── ETAPA B: pedidos abertos, quem abriu (UserSign) e vendedor ──────────
+  try {
+    const pedidos = []
+    let paginas = 0
+    for (let p = 0; p < 60; p++) {
+      paginas = p + 1
+      const r = sl(
+        'GET',
+        '/Orders?$top=20&$skip=' +
+          p * 20 +
+          '&$orderby=DocEntry asc&$select=DocEntry,DocNum,DocDate,UserSign,SalesPersonCode,CardCode,CardName,DocumentStatus,DocTotal',
+        null,
+        55,
+      )
+      if (r.status !== 200) {
+        logout()
+        return e.json(502, {
+          ok: false,
+          etapa: 'Orders abertos',
+          http: r.status,
+          detalhe: r.raw.slice(0, 300),
+          coletados: pedidos.length,
+        })
+      }
+      const vals = (r.json && r.json.value) || []
+      if (!vals.length) break
+      for (let i = 0; i < vals.length; i++) pedidos.push(vals[i])
+      if (vals.length < 20) break
     }
 
-    const vals = (r1.json && r1.json.value) || []
-
-    // Mapa InternalKey -> UserCode/UserName, para traduzir os campos numéricos.
-    let usuarios = {}
-    try {
-      const uset = {}
-      const lista = []
-      for (let i = 0; i < vals.length; i++) {
-        for (let c = 0; c < candidatos.length; c++) {
-          const v = vals[i][candidatos[c].campo]
-          if (v !== null && v !== undefined && String(v) !== '' && !isNaN(Number(v))) {
-            const s = String(v)
-            if (!uset[s]) {
-              uset[s] = 1
-              lista.push(s)
-            }
-          }
+    // Resolve UserSign e SalesPersonCode -> UserCode/UserName/Department
+    const chaves = {}
+    for (let i = 0; i < pedidos.length; i++) {
+      if (pedidos[i].UserSign !== null && pedidos[i].UserSign !== undefined)
+        chaves[String(pedidos[i].UserSign)] = 1
+    }
+    const lista = Object.keys(chaves)
+    const usuarios = {}
+    for (let start = 0; start < lista.length; start += 15) {
+      const lote = lista.slice(start, start + 15)
+      const filtro = lote.map((u) => 'InternalKey eq ' + u).join(' or ')
+      const rb = sl(
+        'GET',
+        '/Users?$select=InternalKey,UserCode,UserName,Department&$filter=' + filtro,
+        null,
+        45,
+      )
+      const vv = (rb.json && rb.json.value) || []
+      for (let i = 0; i < vv.length; i++) {
+        usuarios[String(vv[i].InternalKey)] = {
+          codigo: String(vv[i].UserCode || ''),
+          nome: String(vv[i].UserName || ''),
+          depto: vv[i].Department,
         }
       }
-      for (let start = 0; start < lista.length; start += 15) {
-        const lote = lista.slice(start, start + 15)
-        const filtro = lote.map((u) => 'InternalKey eq ' + u).join(' or ')
-        const rb = sl(
-          'GET',
-          '/Users?$select=InternalKey,UserCode,UserName&$filter=' + filtro,
-          null,
-          45,
-        )
-        const vv = (rb.json && rb.json.value) || []
-        for (let i = 0; i < vv.length; i++) {
-          usuarios[String(vv[i].InternalKey)] = {
-            codigo: String(vv[i].UserCode || ''),
-            nome: String(vv[i].UserName || ''),
-          }
-        }
-      }
-    } catch (_) {}
+    }
 
+    // Departamentos com nome
+    const deptos = {}
+    for (let p = 0; p < 5; p++) {
+      const rd = sl('GET', '/Departments?$top=20&$skip=' + p * 20, null, 45)
+      if (rd.status !== 200) break
+      const vv = (rd.json && rd.json.value) || []
+      if (!vv.length) break
+      for (let i = 0; i < vv.length; i++) {
+        const cod = vv[i].Code === null || vv[i].Code === undefined ? '' : String(vv[i].Code)
+        deptos[cod] = String(vv[i].Name || '').trim()
+      }
+      if (vv.length < 20) break
+    }
+
+    logout()
     return e.json(200, {
       ok: true,
-      pagina: pagina,
-      quantidade: vals.length,
-      campos_orders_completos: campos,
-      candidatos_encontrados: candidatos,
+      etapa: 'abertos',
+      paginas: paginas,
+      total_pedidos: pedidos.length,
       usuarios: usuarios,
-      pedidos: vals,
+      departamentos: deptos,
+      pedidos: pedidos,
       leitura: 'somente GET (Login/Logout) — nenhuma escrita',
     })
   } catch (err) {
