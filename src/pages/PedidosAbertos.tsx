@@ -4110,9 +4110,11 @@ export default function PedidosAbertos() {
                                     chave: 'dep-30',
                                     titulo: 'Depósito 30 · Rodobanker (parceiro)',
                                     descricao:
-                                      'item com saldo no depósito do parceiro — transfere para o 01 antes de faltar',
+                                      'sem saldo no 01 e com saldo no depósito do parceiro — transfere para o 01 antes de faltar',
                                     linhas: porStatus.aberta.filter(
-                                      (i) => (Number(i.deposito_30_qtd) || 0) > 0,
+                                      (i) =>
+                                        (Number(i.deposito_01_qtd) || 0) <= 0 &&
+                                        (Number(i.deposito_30_qtd) || 0) > 0,
                                     ),
                                     tom: 'dep30',
                                   },
