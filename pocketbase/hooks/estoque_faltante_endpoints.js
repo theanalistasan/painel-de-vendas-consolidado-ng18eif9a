@@ -45,6 +45,23 @@ routerAdd(
       "(UPPER(TRIM(COALESCE(codigo_item, ''))) != 'SERVICOS')",
     ]
 
+    // ── DEPÓSITO 30 (Rodobanker) — regra do Silvio, 14/12/2026 ──
+    // O que "parece faltante" só é faltante se o depósito 30 também estiver
+    // vazio. O 30 é a área logística alugada do parceiro (Rodobanker): item
+    // com saldo lá não falta, ele TRANSFERE para o 01. Os pedidos continuam
+    // sempre abertos no 01 — o 30 é visão, não depósito de venda.
+    // Subconsulta na estoque_sap (OITW) porque pedidos_abertos não tem coluna
+    // de depósito 30. O filtro de codigo_item vazio e quantidade > 0 evita o
+    // NULL do NOT IN, que descartaria todas as linhas em silêncio.
+    whereClauses.push(
+      "UPPER(TRIM(COALESCE(codigo_item, ''))) NOT IN (" +
+        'SELECT UPPER(TRIM(codigo_item)) FROM estoque_sap WHERE ' +
+        "TRIM(COALESCE(codigo_item, '')) != '' AND " +
+        'COALESCE(quantidade_estoque, 0) > 0 AND ' +
+        "(CASE WHEN substr(TRIM(deposito), 1, 1) = '0' THEN substr(TRIM(deposito), 2) ELSE TRIM(deposito) END) = '30'" +
+        ')',
+    )
+
     // Filtro por trânsito se especificado
     if (statusTransito === 'com_transito') {
       whereClauses.push('em_transito > 0')
@@ -667,6 +684,17 @@ routerAdd(
       'qtd_aberto > 0',
       "(UPPER(TRIM(COALESCE(codigo_item, ''))) != 'SERVICOS')",
     ]
+
+    // ── DEPÓSITO 30 (Rodobanker) — regra do Silvio, 14/12/2026 ──
+    // Mesma regra do endpoint /list: item com saldo no 30 não entra nos KPIs.
+    whereClauses.push(
+      "UPPER(TRIM(COALESCE(codigo_item, ''))) NOT IN (" +
+        'SELECT UPPER(TRIM(codigo_item)) FROM estoque_sap WHERE ' +
+        "TRIM(COALESCE(codigo_item, '')) != '' AND " +
+        'COALESCE(quantidade_estoque, 0) > 0 AND ' +
+        "(CASE WHEN substr(TRIM(deposito), 1, 1) = '0' THEN substr(TRIM(deposito), 2) ELSE TRIM(deposito) END) = '30'" +
+        ')',
+    )
 
     // Tipo de Cliente: builder INLINE (bug 0.0.373 — VM separado por callback).
     const tcListClause = (function (filtro) {

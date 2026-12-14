@@ -4011,7 +4011,7 @@ export default function PedidosAbertos() {
                                 if (outros > 0) return 'outros'
                                 return 'zero'
                               }
-                              const nos: {
+                              let nos: {
                                 chave: string
                                 titulo: string
                                 descricao: string
@@ -4070,6 +4070,48 @@ export default function PedidosAbertos() {
                                   tom: 'zero',
                                 },
                               ]
+
+                              // ── VISÃO POR DEPÓSITO no "Com Estoque" ──────────────
+                              // Pedido do Silvio, 14/12/2026: no filtro Com Estoque o
+                              // segundo nível é o DEPÓSITO — 01 (Cotia, venda) e 30
+                              // (Rodobanker, área logística alugada do parceiro).
+                              //
+                              // Por que existe: os pedidos sempre abrem no 01, mas o
+                              // item pode estar no 30. Antes de considerar falta, o
+                              // Comercial precisa ver o 30 — de lá o item TRANSFERE
+                              // para o 01. O 30 não é depósito de venda.
+                              //
+                              // Cada nó lista as linhas cujo item tem saldo NAQUELE
+                              // depósito (deposito_01_qtd / deposito_30_qtd, lidos da
+                              // estoque_sap no backend). O mesmo item pode aparecer nos
+                              // dois nós porque tem saldo nos dois — por isso o total do
+                              // cliente continua somando LINHAS DISTINTAS (group.items),
+                              // nunca a soma dos nós, que contaria o item duas vezes.
+                              if (statusLinhaFilter === 'ComEstoque') {
+                                nos = [
+                                  {
+                                    chave: 'dep-01',
+                                    titulo: 'Depósito 01 · Cotia (venda)',
+                                    descricao:
+                                      'item com saldo no depósito de vendas da Roland — é daqui que o pedido fatura',
+                                    linhas: porStatus.aberta.filter(
+                                      (i) => (Number(i.deposito_01_qtd) || 0) > 0,
+                                    ),
+                                    tom: 'estoque',
+                                  },
+                                  {
+                                    chave: 'dep-30',
+                                    titulo: 'Depósito 30 · Rodobanker (parceiro)',
+                                    descricao:
+                                      'item com saldo no depósito do parceiro — transfere para o 01 antes de faltar',
+                                    linhas: porStatus.aberta.filter(
+                                      (i) => (Number(i.deposito_30_qtd) || 0) > 0,
+                                    ),
+                                    tom: 'dep30',
+                                  },
+                                ]
+                              }
+
                               const tomCls = {
                                 fechada: {
                                   linha: 'bg-slate-100/80 hover:bg-slate-200/70',
