@@ -422,6 +422,7 @@ routerAdd('POST', '/backend/v1/admin/pedidos-abertos/coletar-sap', (e) => {
     }
     return 'ROLAND'
   }
+  const depositosMap = {}
   try {
     const b = sapGet('/Warehouses', { $select: 'WarehouseCode,WarehouseName' }, sid)
     const vals = b && b.value ? b.value : []
