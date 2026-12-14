@@ -4090,6 +4090,13 @@ export default function PedidosAbertos() {
                               if (statusLinhaFilter === 'ComEstoque') {
                                 nos = [
                                   {
+                                    chave: 'fechada',
+                                    titulo: 'Fechada',
+                                    descricao: 'item já entregue ao cliente',
+                                    linhas: porStatus.fechada,
+                                    tom: 'fechada',
+                                  },
+                                  {
                                     chave: 'dep-01',
                                     titulo: 'Depósito 01 · Cotia (venda)',
                                     descricao:
