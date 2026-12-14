@@ -46,8 +46,8 @@ routerAdd('GET', '/backend/v1/diag/users-completo', (e) => {
   const CAMPOS =
     'UserCode,UserName,eMail,Locked,Superuser,Group,Department,Branch,' +
     'MobilePhoneNumber,FaxNumber,LanguageCode,InternalKey,' +
-    'LastLoginDate,LastLoginTime,LastLogoutDate,LastLogoutTime,' +
-    'LastPasswordChangeDate,LastPasswordChangeTime,LastPasswordChangedBy,' +
+    'LastLoginTime,LastLogoutDate,LastLogoutTime,' +
+    'LastPasswordChangeTime,LastPasswordChangedBy,' +
     'CashLimit,MaxCashAmtForIncmngPayts,MaxDiscountGeneral,MaxDiscountPurchase,MaxDiscountSales,' +
     'U_ClientId,U_ClientSecret,' +
     'U_RSD_ALTER_NSERIE_EMBARCA,U_RSD_ALTER_PN_CARACTERISTICA,U_RSD_ALTER_PV_AUTORIZADO,' +
