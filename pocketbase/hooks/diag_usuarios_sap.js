@@ -104,18 +104,17 @@ routerAdd('GET', '/backend/v1/diag/usuarios-sap', (e) => {
         : []
     const totalAmostra = amostra.json ? amostra.json['odata.count'] : null
 
-    // Paginação por keyset em UserCode, 20 por página (limite do Service Layer).
+    // Paginação por $skip — o Service Layer NÃO aceita $filter em UserCode
+    // (devolveu HTTP 400), então percorremos por deslocamento até vir página vazia.
     const usuarios = []
-    let ultimo = ''
     let paginas = 0
-    for (let p = 1; p <= 200; p++) {
-      paginas = p
-      const filtro = ultimo
-        ? "&$filter=UserCode gt '" + String(ultimo).replace(/'/g, "''") + "'"
-        : ''
+    for (let p = 0; p < 200; p++) {
+      paginas = p + 1
       const r = sl(
         'GET',
-        '/Users?$top=20&$orderby=UserCode' + filtro + '&$select=UserCode,UserName,eMail,Locked',
+        '/Users?$top=20&$skip=' +
+          p * 20 +
+          '&$orderby=UserCode&$select=UserCode,UserName,eMail,Locked',
         null,
         60,
       )
@@ -123,7 +122,7 @@ routerAdd('GET', '/backend/v1/diag/usuarios-sap', (e) => {
         logout()
         return e.json(502, {
           ok: false,
-          etapa: 'pagina ' + p,
+          etapa: 'pagina ' + (p + 1),
           http: r.status,
           detalhe: r.raw.slice(0, 400),
           coletados_ate_agora: usuarios.length,
@@ -140,7 +139,6 @@ routerAdd('GET', '/backend/v1/diag/usuarios-sap', (e) => {
           Locked: String(u.Locked || ''),
         })
       }
-      ultimo = String(vals[vals.length - 1].UserCode || '')
       if (vals.length < 20) break
     }
 
