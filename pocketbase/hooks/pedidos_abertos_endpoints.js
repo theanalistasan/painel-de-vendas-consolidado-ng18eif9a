@@ -607,6 +607,8 @@ routerAdd(
           status_cadastro: '',
           tipo_pn: '',
           tipo_cliente: '',
+          grupo_emissor: '',
+          grupo_vendedor: '',
           origem: '',
           data_carga: '',
         }),
