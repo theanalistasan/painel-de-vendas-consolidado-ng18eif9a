@@ -391,6 +391,14 @@ export interface PedidoAberto extends RecordModel {
   status_cadastro?: string
   tipo_pn?: string
   tipo_cliente?: string
+  /** Dois grupos do Relatório de Pedidos em Aberto (14/12/2026).
+   *  Calculados na coleta a partir do Department do usuário no SAP:
+   *  14 = ATA · 13 = REVENDA · qualquer outro = ROLAND (interno).
+   *  - grupo_emissor: do usuário que ABRIU o pedido (Orders.UserSign)
+   *  - grupo_vendedor: do usuário cujo UserCode casa com o vendedor
+   *    do pedido (Orders.SalesPersonCode) */
+  grupo_emissor?: 'ATA' | 'REVENDA' | 'ROLAND' | string
+  grupo_vendedor?: 'ATA' | 'REVENDA' | 'ROLAND' | string
   origem: string
   data_carga: string
 }

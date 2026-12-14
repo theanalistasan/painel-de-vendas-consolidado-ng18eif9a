@@ -21,6 +21,8 @@ import {
   Briefcase,
   Users,
   Filter,
+  UserPlus,
+  UserCheck,
 } from 'lucide-react'
 import { fetchPedidosAbertosList, fetchPedidosAbertosStats } from '@/services/pedidosAbertos'
 import {
@@ -43,6 +45,7 @@ import PedidosAbertosFilterBar, {
 } from '@/components/PedidosAbertosFilterBar'
 import KpiCard from '@/components/KpiCard'
 import PedidosAbertosDashboard from '@/components/PedidosAbertosDashboard'
+import PedidosAbertosGrupoAtaRevenda from '@/components/PedidosAbertosGrupoAtaRevenda'
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -108,6 +111,8 @@ type ViewMode =
   | 'tipo_cliente'
   | 'pedido'
   | 'deposito'
+  | 'aberto_por'
+  | 'vendedor'
   | 'detalhado'
 
 export type StatusLinhaFilter = 'todos' | 'Aberta' | 'Fechada' | 'Parcial' | 'ComEstoque'
@@ -2673,9 +2678,54 @@ export default function PedidosAbertos() {
                   <FileText className="w-3 h-3" />
                   Agrupado por Pedido
                 </button>
+                {/* 8. Aberto pela ATA / Aberto pela REVENDA — quem ABRIU o pedido */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setViewMode('aberto_por')
+                    setExpandedClients(new Set())
+                    setExpandedCanais(new Set())
+                    setExpandedFaturamentos(new Set())
+                    setExpandedTiposCliente(new Set())
+                    setExpandedPedidos(new Set())
+                    setExpandedDepositos(new Set())
+                  }}
+                  className={cn(
+                    'px-2.5 py-1 text-[11px] font-bold rounded-md transition-all cursor-pointer flex items-center gap-1',
+                    viewMode === 'aberto_por'
+                      ? 'bg-white text-[#0B6E99] shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900',
+                  )}
+                  title="Agrupar por quem ABRIU o pedido (usuário do SAP): ATA, REVENDA ou Roland interno"
+                >
+                  <UserPlus className="w-3 h-3" />
+                  Aberto por ATA / Revenda
+                </button>
+                {/* 9. Vendedor ATA / REVENDA — vendedor atribuído ao pedido */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setViewMode('vendedor')
+                    setExpandedClients(new Set())
+                    setExpandedCanais(new Set())
+                    setExpandedFaturamentos(new Set())
+                    setExpandedTiposCliente(new Set())
+                    setExpandedPedidos(new Set())
+                    setExpandedDepositos(new Set())
+                  }}
+                  className={cn(
+                    'px-2.5 py-1 text-[11px] font-bold rounded-md transition-all cursor-pointer flex items-center gap-1',
+                    viewMode === 'vendedor'
+                      ? 'bg-white text-[#0B6E99] shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900',
+                  )}
+                  title="Agrupar pelo VENDEDOR do pedido (código do vendedor no SAP): ATA, REVENDA ou Roland interno"
+                >
+                  <UserCheck className="w-3 h-3" />
+                  Vendedor ATA / Revenda
+                </button>
               </div>
             </div>
-
             {/* Ações de Expandir/Colapsar todos quando agrupado por Canal de Faturamento */}
             {viewMode === 'faturamento' && faturamentoGroups.length > 0 && (
               <div className="flex items-center gap-1.5 self-end sm:self-auto">
@@ -2973,2342 +3023,2387 @@ export default function PedidosAbertos() {
 
         <CardContent className="p-0">
           <div className="max-h-[65vh] overflow-auto border-b border-gray-100">
-            <table className="w-full text-left border-collapse text-xs min-w-[1000px]">
-              <thead className="sticky top-0 z-20 bg-slate-100 shadow-2xs">
-                {viewMode === 'tipo_cliente' || viewMode === 'none' || viewMode === 'detalhado' ? (
-                  <tr className="bg-slate-100 text-slate-700 font-bold border-b border-slate-200 uppercase tracking-wider text-[11px]">
-                    {viewMode === 'tipo_cliente' && (
+            {/* Dois agrupamentos novos (14/12/2026): quem ABRIU e VENDEDOR.
+                Tabela própria, com cabeçalho e total, porque o <thead> abaixo è
+                compartilhado por 8 modos e não tem as colunas Grupo/Clientes. */}
+            {(viewMode === 'aberto_por' || viewMode === 'vendedor') && (
+              <PedidosAbertosGrupoAtaRevenda
+                pedidos={allFilteredPedidos.length > 0 ? allFilteredPedidos : paginatedPedidos}
+                modo={viewMode === 'aberto_por' ? 'emissor' : 'vendedor'}
+              />
+            )}
+            {/* A tabela compartilhada some nos dois modos novos */}
+            <div className={viewMode === 'aberto_por' || viewMode === 'vendedor' ? 'hidden' : ''}>
+              <table className="w-full text-left border-collapse text-xs min-w-[1000px]">
+                <thead className="sticky top-0 z-20 bg-slate-100 shadow-2xs">
+                  {viewMode === 'tipo_cliente' ||
+                  viewMode === 'none' ||
+                  viewMode === 'detalhado' ? (
+                    <tr className="bg-slate-100 text-slate-700 font-bold border-b border-slate-200 uppercase tracking-wider text-[11px]">
+                      {viewMode === 'tipo_cliente' && (
+                        <th className="py-3 px-2 w-10 text-center sticky top-0 bg-slate-100">
+                          <Layers className="w-3.5 h-3.5 mx-auto text-slate-400" />
+                        </th>
+                      )}
+                      {renderThHeader('Cliente (Código)', 'nome_cliente', '')}
+                      {renderThHeader('Valor em Aberto', 'valor_em_aberto', 'text-right')}
+                      {renderThHeader('Canal / Deploy', 'nome_canal', '')}
+                      {renderThHeader('Nº Pedido / Linha', 'numero_pedido', '')}
+                      {renderThHeader('Data', 'data_pedido', '')}
+                      {renderThHeader('Tipo de Cliente', 'tipo_cliente', '')}
+                      {renderThHeader('Status Linha', 'status_linha', 'text-center', true)}
+                      {renderThHeader('Estoque / Trânsito', 'em_estoque', 'text-center', true)}
+                      {renderThHeader('Status do Cadastro', 'status_cadastro', '')}
+                      {renderThHeader('Tipo de PN', 'tipo_pn', '')}
+                      {renderThHeader('Item', 'codigo_item', '')}
+                      {renderThHeader('Qtde', 'qtd_aberto', 'text-center', true)}
+                      {renderThHeader('Preço', 'preco_apos_desconto', 'text-right')}
+                      {viewMode !== 'tipo_cliente' &&
+                        renderThHeader('Vendedor', 'nome_vendedor', '')}
+                    </tr>
+                  ) : (
+                    <tr className="bg-slate-100 text-slate-700 font-bold border-b border-slate-200 uppercase tracking-wider text-[11px]">
                       <th className="py-3 px-2 w-10 text-center sticky top-0 bg-slate-100">
                         <Layers className="w-3.5 h-3.5 mx-auto text-slate-400" />
                       </th>
-                    )}
-                    {renderThHeader('Cliente (Código)', 'nome_cliente', '')}
-                    {renderThHeader('Valor em Aberto', 'valor_em_aberto', 'text-right')}
-                    {renderThHeader('Canal / Deploy', 'nome_canal', '')}
-                    {renderThHeader('Nº Pedido / Linha', 'numero_pedido', '')}
-                    {renderThHeader('Data', 'data_pedido', '')}
-                    {renderThHeader('Tipo de Cliente', 'tipo_cliente', '')}
-                    {renderThHeader('Status Linha', 'status_linha', 'text-center', true)}
-                    {renderThHeader('Estoque / Trânsito', 'em_estoque', 'text-center', true)}
-                    {renderThHeader('Status do Cadastro', 'status_cadastro', '')}
-                    {renderThHeader('Tipo de PN', 'tipo_pn', '')}
-                    {renderThHeader('Item', 'codigo_item', '')}
-                    {renderThHeader('Qtde', 'qtd_aberto', 'text-center', true)}
-                    {renderThHeader('Preço', 'preco_apos_desconto', 'text-right')}
-                    {viewMode !== 'tipo_cliente' && renderThHeader('Vendedor', 'nome_vendedor', '')}
-                  </tr>
-                ) : (
-                  <tr className="bg-slate-100 text-slate-700 font-bold border-b border-slate-200 uppercase tracking-wider text-[11px]">
-                    <th className="py-3 px-2 w-10 text-center sticky top-0 bg-slate-100">
-                      <Layers className="w-3.5 h-3.5 mx-auto text-slate-400" />
-                    </th>
-                    {renderThHeader('Cliente (Código)', 'nome_cliente', '')}
-                    {renderThHeader('Valor em Aberto', 'valor_em_aberto', 'text-right')}
-                    {renderThHeader('Nº Pedido / Linha', 'numero_pedido', '')}
-                    {renderThHeader('Canal / Deploy', 'nome_canal', '')}
-                    {renderThHeader('Data', 'data_pedido', '')}
-                    {renderThHeader('Tipo de Cliente', 'tipo_cliente', '')}
-                    {renderThHeader('Status Linha', 'status_linha', 'text-center', true)}
-                    {renderThHeader('Estoque / Trânsito', 'em_estoque', 'text-center', true)}
-                    {renderThHeader('Status do Cadastro', 'status_cadastro', '')}
-                    {renderThHeader('Tipo de PN', 'tipo_pn', '')}
-                    {renderThHeader('Item', 'codigo_item', '')}
-                    {renderThHeader('Qtde', 'qtd_aberto', 'text-center', true)}
-                    {renderThHeader('Preço', 'preco_apos_desconto', 'text-right')}
-                    {renderThHeader('Vendedor', 'nome_vendedor', '')}
-                  </tr>
-                )}
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {loading ? (
-                  <tr>
-                    <td
-                      colSpan={viewMode === 'none' || viewMode === 'detalhado' ? 14 : 15}
-                      className="p-8 text-center text-slate-400"
-                    >
-                      <div className="flex items-center justify-center gap-2">
-                        <div className="w-4 h-4 border-2 border-[#0B6E99] border-t-transparent rounded-full animate-spin" />
-                        <span>Carregando pedidos em aberto...</span>
-                      </div>
-                    </td>
-                  </tr>
-                ) : (
-                    viewMode === 'faturamento'
-                      ? faturamentoGroups.length === 0
-                      : viewMode === 'canal'
-                        ? canalGroups.length === 0
-                        : viewMode === 'cliente'
-                          ? clientGroups.length === 0
-                          : viewMode === 'tipo_cliente'
-                            ? tipoClienteGroups.length === 0
-                            : viewMode === 'pedido'
-                              ? pedidoGroups.length === 0
-                              : paginatedPedidos.length === 0
-                  ) ? (
-                  <tr>
-                    <td
-                      colSpan={viewMode !== 'none' && viewMode !== 'detalhado' ? 14 : 13}
-                      className="p-12 text-center text-slate-400"
-                    >
-                      <AlertCircle className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-                      <p className="font-semibold text-slate-600">
-                        Nenhum pedido em aberto encontrado
-                      </p>
-                      <p className="text-xs text-slate-400 mt-1">
-                        Verifique os filtros selecionados ou importe a planilha do SAP na tela de
-                        importação.
-                      </p>
-                    </td>
-                  </tr>
-                ) : viewMode === 'faturamento' ? (
-                  /* MODO AGRUPADO / COLAPSÁVEL POR CANAL DE FATURAMENTO */
-                  faturamentoGroups.map((group) => {
-                    const isExpanded = expandedFaturamentos.has(group.key)
-                    return (
-                      <React.Fragment key={group.key}>
-                        {/* Linha Consolidada do Canal de Faturamento (Cabeçalho com soma de todos os valores) */}
-                        <tr
-                          onClick={() => toggleFaturamentoGroup(group.key)}
-                          className={cn(
-                            'cursor-pointer transition-colors border-y border-slate-200/80 font-semibold select-none',
-                            isExpanded
-                              ? 'bg-blue-50/80 hover:bg-blue-100/70 text-slate-900'
-                              : 'bg-slate-50/90 hover:bg-slate-100/80 text-slate-800',
-                          )}
-                          title={
-                            isExpanded
-                              ? 'Clique para recolher pedidos do canal de faturamento'
-                              : 'Clique para expandir pedidos do canal de faturamento'
-                          }
-                        >
-                          {/* Toggle */}
-                          <td className="py-2.5 px-2 text-center align-middle">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                toggleFaturamentoGroup(group.key)
-                              }}
-                              className="p-1 rounded hover:bg-blue-200/60 text-blue-800 focus:outline-hidden transition-colors"
-                            >
-                              {isExpanded ? (
-                                <ChevronDown className="w-4 h-4 text-[#0B6E99]" />
-                              ) : (
-                                <ChevronRight className="w-4 h-4 text-slate-500" />
-                              )}
-                            </button>
-                          </td>
-                          <td className="p-3 min-w-[200px]">
-                            <div className="font-bold text-slate-800 text-xs">
-                              {group.totalClientes} cliente(s) distinto(s)
-                            </div>
-                            <div className="text-[11px] text-slate-400">
-                              {group.items.length} itens no canal
-                            </div>
-                          </td>
-                          <td className="p-3 text-right whitespace-nowrap font-black text-blue-900 text-sm bg-blue-100/40">
-                            {formatCurrency(group.totalValorEmAberto)}
-                          </td>
-                          <td className="p-3 whitespace-nowrap min-w-[180px]">
-                            {group.key === 'SEM_FATURAMENTO' ? (
-                              <span className="text-slate-500 font-bold italic">
-                                Sem Canal de Faturamento
-                              </span>
-                            ) : (
-                              <div className="space-y-0.5">
-                                <span className="inline-block text-xs font-black text-[#0B6E99]">
-                                  {group.canal_faturamento}
-                                </span>
-                                <div className="text-[10px] text-slate-500 font-semibold">
-                                  Canal de Faturamento
-                                </div>
-                              </div>
-                            )}
-                          </td>
-                          <td className="p-3 font-semibold text-slate-900 whitespace-nowrap">
-                            <Badge
-                              variant="outline"
-                              className="text-xs bg-white text-[#0B6E99] border-sky-200 font-bold"
-                            >
-                              {group.totalPedidos} pedido(s) • {group.totalLinhas} lin.
-                            </Badge>
-                          </td>
-                          <td className="p-3 text-slate-500 whitespace-nowrap text-[11px]">
-                            {isExpanded ? 'Detalhamento ▼' : 'Consolidado ▲'}
-                          </td>
-                          <td className="p-3 text-center text-slate-300">-</td>
-                          <td className="p-3 text-center text-slate-300">-</td>
-                          <td className="p-3 text-center whitespace-nowrap">
-                            <Badge
-                              variant="secondary"
-                              className="text-[10px] font-bold bg-blue-100 text-blue-950 border border-blue-200"
-                            >
-                              {isExpanded ? 'Expandido' : 'Colapsado'}
-                            </Badge>
-                          </td>
-                          <td className="p-3 text-center whitespace-nowrap text-[10px] text-slate-400 font-medium">
-                            {isExpanded ? 'Recolher ▲' : 'Ver pedidos ▼'}
-                          </td>
-                          <td className="p-3 text-center text-slate-300">-</td>
-                          <td className="p-3 text-center text-slate-300">-</td>
-                          <td className="p-3 text-slate-600 text-[11px]">
-                            <span className="font-bold text-slate-800">
-                              {group.totalLinhas} item(ns)
-                            </span>
-                            <span className="text-slate-400 ml-1">pendente(s)</span>
-                          </td>
-                          <td className="p-3 text-center whitespace-nowrap">
-                            <div className="font-extrabold text-slate-900">
-                              {formatNumber(group.totalQtdAberto)}
-                            </div>
-                            <div className="text-[10px] text-slate-400">
-                              de {formatNumber(group.totalQtdSolicitada)} solicit.
-                            </div>
-                          </td>
-                          <td className="p-3 text-right text-slate-600 whitespace-nowrap font-medium text-[11px]">
-                            {group.totalQtdAberto > 0
-                              ? formatCurrency(group.totalValorEmAberto / group.totalQtdAberto)
-                              : '-'}
-                            <span className="block text-[9px] text-slate-400">preço médio</span>
-                          </td>
-                        </tr>
-
-                        {/* Linhas detalhadas quando canal de faturamento expandido */}
-                        {isExpanded &&
-                          group.items.map((item) => (
-                            <tr
-                              key={item.id}
-                              className="bg-white hover:bg-slate-50/80 transition-colors border-b border-slate-100/80"
-                            >
-                              <td className="py-2.5 px-2 text-center text-slate-300">
-                                <span className="inline-block w-1.5 h-1.5 rounded-full bg-slate-300" />
-                              </td>
-                              <td className="p-3 min-w-[200px]">
-                                <div
-                                  className="font-medium text-slate-800 truncate"
-                                  title={item.nome_cliente}
-                                >
-                                  {item.nome_cliente || 'Cliente não identificado'}
-                                </div>
-                                {item.codigo_cliente && (
-                                  <div className="text-[11px] text-slate-400 font-mono">
-                                    {item.codigo_cliente}
-                                  </div>
-                                )}
-                              </td>
-                              <td className="p-3 text-right whitespace-nowrap font-bold text-amber-700">
-                                {formatCurrency(Number(item.valor_em_aberto) || 0)}
-                              </td>
-                              <td className="p-3 whitespace-nowrap">
-                                {item.nome_canal ? (
-                                  <div className="space-y-0.5">
-                                    <span className="inline-block text-[11px] font-bold text-[#0B6E99]">
-                                      {item.nome_canal}
-                                    </span>
-                                    {item.deploy && (
-                                      <div className="text-[10px] text-slate-500 font-medium">
-                                        Deploy: {item.deploy}
-                                      </div>
-                                    )}
-                                  </div>
-                                ) : (
-                                  <span className="text-slate-400 text-[11px] italic">—</span>
-                                )}
-                              </td>
-                              <td className="p-3 font-semibold text-slate-900 whitespace-nowrap">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="font-mono text-xs text-[#0B6E99] font-bold">
-                                    {item.numero_pedido}
-                                  </span>
-                                  <span className="text-[11px] text-slate-400">
-                                    / L{item.linha}
-                                  </span>
-                                </div>
-                              </td>
-                              <td className="p-3 text-slate-600 whitespace-nowrap">
-                                {item.data_pedido ? formatDate(item.data_pedido) : '-'}
-                              </td>
-                              <td className="p-3 whitespace-nowrap">
-                                {renderTipoClienteBadge(resolveClienteInfo(item).tipo_cliente)}
-                              </td>
-                              <td className="p-3 text-center whitespace-nowrap">
-                                <Badge
-                                  variant="outline"
-                                  className={
-                                    item.status_linha?.toLowerCase() === 'fechada'
-                                      ? 'bg-slate-100 text-slate-600 border-slate-200'
-                                      : 'bg-amber-50 text-amber-700 border-amber-200 font-semibold'
-                                  }
-                                >
-                                  {item.status_linha || 'Aberta'}
-                                </Badge>
-                              </td>
-                              <td className="p-3 text-center whitespace-nowrap text-[11px]">
-                                <div className="flex items-center justify-center gap-2">
-                                  <span
-                                    className={`font-semibold ${
-                                      item.em_estoque > 0 ? 'text-emerald-600' : 'text-slate-400'
-                                    }`}
-                                    title="Em Estoque"
-                                  >
-                                    Est: {formatNumber(item.em_estoque)}
-                                  </span>
-                                  <span className="text-slate-300">|</span>
-                                  <span
-                                    className={`font-semibold ${
-                                      item.em_transito > 0 ? 'text-sky-600' : 'text-slate-400'
-                                    }`}
-                                    title="Em Trânsito"
-                                  >
-                                    Trân: {formatNumber(item.em_transito)}
-                                  </span>
-                                </div>
-                                {renderDepositoInfo(item)}
-                              </td>
-                              <td className="p-3 whitespace-nowrap">
-                                {renderStatusCadastroCell(resolveClienteInfo(item).status_cadastro)}
-                              </td>
-                              <td className="p-3 whitespace-nowrap">
-                                {renderTipoPnCell(resolveClienteInfo(item).tipo_pn)}
-                              </td>
-                              <td className="p-3 min-w-[220px]">
-                                <div className="font-mono text-xs font-semibold text-slate-800">
-                                  {item.codigo_item || '-'}
-                                </div>
-                                <div
-                                  className="text-[11px] text-slate-600 truncate"
-                                  title={item.descricao_item}
-                                >
-                                  {item.descricao_item || '-'}
-                                </div>
-                                {item.grupo_item && (
-                                  <span className="inline-block text-[10px] text-slate-400 uppercase tracking-tight mt-0.5">
-                                    Grupo: {item.grupo_item}
-                                  </span>
-                                )}
-                              </td>
-                              <td className="p-3 text-center whitespace-nowrap">
-                                <div className="font-bold text-slate-900">
-                                  {formatNumber(item.qtd_aberto)}
-                                </div>
-                                <div className="text-[10px] text-slate-400">
-                                  de {formatNumber(item.qtd_solicitada)} ped.
-                                </div>
-                              </td>
-                              <td className="p-3 text-right text-slate-700 whitespace-nowrap font-medium">
-                                {formatCurrency(
-                                  Number(item.preco_apos_desconto) ||
-                                    Number(item.preco_unitario) ||
-                                    0,
-                                )}
-                                {Number(item.desconto_percentual) > 0 && (
-                                  <span className="block text-[10px] text-rose-500">
-                                    -{Math.round(Number(item.desconto_percentual))}%
-                                  </span>
-                                )}
-                              </td>
-                              <td className="p-3 min-w-[170px]">
-                                <div
-                                  className="font-medium text-slate-800 truncate"
-                                  title={item.nome_vendedor}
-                                >
-                                  {item.nome_vendedor || '-'}
-                                </div>
-                              </td>
-                            </tr>
-                          ))}
-                      </React.Fragment>
-                    )
-                  })
-                ) : viewMode === 'canal' ? (
-                  /* MODO AGRUPADO / COLAPSÁVEL POR CANAL */
-                  canalGroups.map((group) => {
-                    const isExpanded = expandedCanais.has(group.key)
-                    return (
-                      <React.Fragment key={group.key}>
-                        {/* Linha Consolidada do Canal (Cabeçalho com soma de todos os valores) */}
-                        <tr
-                          onClick={() => toggleCanalGroup(group.key)}
-                          className={cn(
-                            'cursor-pointer transition-colors border-y border-slate-200/80 font-semibold select-none',
-                            isExpanded
-                              ? 'bg-cyan-50/70 hover:bg-cyan-100/60 text-slate-900'
-                              : 'bg-slate-50/90 hover:bg-slate-100/80 text-slate-800',
-                          )}
-                          title={
-                            isExpanded
-                              ? 'Clique para recolher pedidos do canal'
-                              : 'Clique para expandir pedidos do canal'
-                          }
-                        >
-                          {/* Toggle */}
-                          <td className="py-2.5 px-2 text-center align-middle">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                toggleCanalGroup(group.key)
-                              }}
-                              className="p-1 rounded hover:bg-cyan-200/60 text-cyan-800 focus:outline-hidden transition-colors"
-                            >
-                              {isExpanded ? (
-                                <ChevronDown className="w-4 h-4 text-[#0B6E99]" />
-                              ) : (
-                                <ChevronRight className="w-4 h-4 text-slate-500" />
-                              )}
-                            </button>
-                          </td>
-                          <td className="p-3 min-w-[200px]">
-                            <div className="font-bold text-slate-800 text-xs">
-                              {group.totalClientes} cliente(s) distinto(s)
-                            </div>
-                            <div className="text-[11px] text-slate-400">
-                              {group.items.length} itens no canal
-                            </div>
-                          </td>
-                          <td className="p-3 text-right whitespace-nowrap font-black text-cyan-900 text-sm bg-cyan-100/40">
-                            {formatCurrency(group.totalValorEmAberto)}
-                          </td>
-                          <td className="p-3 whitespace-nowrap min-w-[180px]">
-                            {group.key === 'SEM_CANAL' ? (
-                              <span className="text-slate-500 font-bold italic">Sem Canal</span>
-                            ) : (
-                              <div className="space-y-0.5">
-                                <span className="inline-block text-xs font-black text-[#0B6E99]">
-                                  {group.nome_canal}
-                                </span>
-                                {group.deploy && (
-                                  <div className="text-[10px] text-slate-500 font-semibold">
-                                    Deploy: {group.deploy}
-                                  </div>
-                                )}
-                              </div>
-                            )}
-                          </td>
-                          <td className="p-3 font-semibold text-slate-900 whitespace-nowrap">
-                            <Badge
-                              variant="outline"
-                              className="text-xs bg-white text-[#0B6E99] border-sky-200 font-bold"
-                            >
-                              {group.totalPedidos} pedido(s) • {group.totalLinhas} lin.
-                            </Badge>
-                          </td>
-                          <td className="p-3 text-slate-500 whitespace-nowrap text-[11px]">
-                            {isExpanded ? 'Detalhamento ▼' : 'Consolidado ▲'}
-                          </td>
-                          <td className="p-3 text-center text-slate-300">-</td>
-                          <td className="p-3 text-center text-slate-300">-</td>
-                          <td className="p-3 text-center whitespace-nowrap">
-                            <Badge
-                              variant="secondary"
-                              className="text-[10px] font-bold bg-cyan-100 text-cyan-950 border border-cyan-200"
-                            >
-                              {isExpanded ? 'Expandido' : 'Colapsado'}
-                            </Badge>
-                          </td>
-                          <td className="p-3 text-center whitespace-nowrap text-[10px] text-slate-400 font-medium">
-                            {isExpanded ? 'Recolher ▲' : 'Ver pedidos ▼'}
-                          </td>
-                          <td className="p-3 text-center text-slate-300">-</td>
-                          <td className="p-3 text-center text-slate-300">-</td>
-                          <td className="p-3 text-slate-600 text-[11px]">
-                            <span className="font-bold text-slate-800">
-                              {group.totalLinhas} item(ns)
-                            </span>
-                            <span className="text-slate-400 ml-1">pendente(s)</span>
-                          </td>
-                          <td className="p-3 text-center whitespace-nowrap">
-                            <div className="font-extrabold text-slate-900">
-                              {formatNumber(group.totalQtdAberto)}
-                            </div>
-                            <div className="text-[10px] text-slate-400">
-                              de {formatNumber(group.totalQtdSolicitada)} solicit.
-                            </div>
-                          </td>
-                          <td className="p-3 text-right text-slate-600 whitespace-nowrap font-medium text-[11px]">
-                            {group.totalQtdAberto > 0
-                              ? formatCurrency(group.totalValorEmAberto / group.totalQtdAberto)
-                              : '-'}
-                            <span className="block text-[9px] text-slate-400">preço médio</span>
-                          </td>
-                        </tr>
-
-                        {/* Linhas detalhadas quando canal expandido */}
-                        {isExpanded &&
-                          group.items.map((item) => (
-                            <tr
-                              key={item.id}
-                              className="bg-white hover:bg-slate-50/80 transition-colors border-b border-slate-100/80"
-                            >
-                              <td className="py-2.5 px-2 text-center text-slate-300">
-                                <span className="inline-block w-1.5 h-1.5 rounded-full bg-slate-300" />
-                              </td>
-                              <td className="p-3 min-w-[200px]">
-                                <div
-                                  className="font-medium text-slate-800 truncate"
-                                  title={item.nome_cliente}
-                                >
-                                  {item.nome_cliente || 'Cliente não identificado'}
-                                </div>
-                                {item.codigo_cliente && (
-                                  <div className="text-[11px] text-slate-400 font-mono">
-                                    {item.codigo_cliente}
-                                  </div>
-                                )}
-                              </td>
-                              <td className="p-3 text-right whitespace-nowrap font-bold text-amber-700">
-                                {formatCurrency(Number(item.valor_em_aberto) || 0)}
-                              </td>
-                              <td className="p-3 whitespace-nowrap">
-                                {item.nome_canal ? (
-                                  <div className="space-y-0.5">
-                                    <span className="inline-block text-[11px] font-bold text-[#0B6E99]">
-                                      {item.nome_canal}
-                                    </span>
-                                    {item.deploy && (
-                                      <div className="text-[10px] text-slate-500 font-medium">
-                                        Deploy: {item.deploy}
-                                      </div>
-                                    )}
-                                  </div>
-                                ) : (
-                                  <span className="text-slate-400 text-[11px] italic">—</span>
-                                )}
-                              </td>
-                              <td className="p-3 font-semibold text-slate-900 whitespace-nowrap">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="font-mono text-xs text-[#0B6E99] font-bold">
-                                    {item.numero_pedido}
-                                  </span>
-                                  <span className="text-[11px] text-slate-400">
-                                    / L{item.linha}
-                                  </span>
-                                </div>
-                              </td>
-                              <td className="p-3 text-slate-600 whitespace-nowrap">
-                                {item.data_pedido ? formatDate(item.data_pedido) : '-'}
-                              </td>
-                              <td className="p-3 whitespace-nowrap">
-                                {renderTipoClienteBadge(resolveClienteInfo(item).tipo_cliente)}
-                              </td>
-                              <td className="p-3 text-center whitespace-nowrap">
-                                <Badge
-                                  variant="outline"
-                                  className={
-                                    item.status_linha?.toLowerCase() === 'fechada'
-                                      ? 'bg-slate-100 text-slate-600 border-slate-200'
-                                      : 'bg-amber-50 text-amber-700 border-amber-200 font-semibold'
-                                  }
-                                >
-                                  {item.status_linha || 'Aberta'}
-                                </Badge>
-                              </td>
-                              <td className="p-3 text-center whitespace-nowrap text-[11px]">
-                                <div className="flex items-center justify-center gap-2">
-                                  <span
-                                    className={`font-semibold ${
-                                      item.em_estoque > 0 ? 'text-emerald-600' : 'text-slate-400'
-                                    }`}
-                                    title="Em Estoque"
-                                  >
-                                    Est: {formatNumber(item.em_estoque)}
-                                  </span>
-                                  <span className="text-slate-300">|</span>
-                                  <span
-                                    className={`font-semibold ${
-                                      item.em_transito > 0 ? 'text-sky-600' : 'text-slate-400'
-                                    }`}
-                                    title="Em Trânsito"
-                                  >
-                                    Trân: {formatNumber(item.em_transito)}
-                                  </span>
-                                </div>
-                                {renderDepositoInfo(item)}
-                              </td>
-                              <td className="p-3 whitespace-nowrap">
-                                {renderStatusCadastroCell(resolveClienteInfo(item).status_cadastro)}
-                              </td>
-                              <td className="p-3 whitespace-nowrap">
-                                {renderTipoPnCell(resolveClienteInfo(item).tipo_pn)}
-                              </td>
-                              <td className="p-3 min-w-[220px]">
-                                <div className="font-mono text-xs font-semibold text-slate-800">
-                                  {item.codigo_item || '-'}
-                                </div>
-                                <div
-                                  className="text-[11px] text-slate-600 truncate"
-                                  title={item.descricao_item}
-                                >
-                                  {item.descricao_item || '-'}
-                                </div>
-                                {item.grupo_item && (
-                                  <span className="inline-block text-[10px] text-slate-400 uppercase tracking-tight mt-0.5">
-                                    Grupo: {item.grupo_item}
-                                  </span>
-                                )}
-                              </td>
-                              <td className="p-3 text-center whitespace-nowrap">
-                                <div className="font-bold text-slate-900">
-                                  {formatNumber(item.qtd_aberto)}
-                                </div>
-                                <div className="text-[10px] text-slate-400">
-                                  de {formatNumber(item.qtd_solicitada)} ped.
-                                </div>
-                              </td>
-                              <td className="p-3 text-right text-slate-700 whitespace-nowrap font-medium">
-                                {formatCurrency(
-                                  Number(item.preco_apos_desconto) ||
-                                    Number(item.preco_unitario) ||
-                                    0,
-                                )}
-                                {Number(item.desconto_percentual) > 0 && (
-                                  <span className="block text-[10px] text-rose-500">
-                                    -{Math.round(Number(item.desconto_percentual))}%
-                                  </span>
-                                )}
-                              </td>
-                              <td className="p-3 min-w-[170px]">
-                                <div
-                                  className="font-medium text-slate-800 truncate"
-                                  title={item.nome_vendedor}
-                                >
-                                  {item.nome_vendedor || '-'}
-                                </div>
-                              </td>
-                            </tr>
-                          ))}
-                      </React.Fragment>
-                    )
-                  })
-                ) : viewMode === 'cliente' ? (
-                  /* MODO AGRUPADO / COLAPSÁVEL POR CLIENTE */
-                  clientGroups.map((group) => {
-                    const isExpanded = expandedClients.has(group.key)
-                    return (
-                      <React.Fragment key={group.key}>
-                        {/* Linha Consolidada do Cliente (Cabeçalho com soma de todos os valores) */}
-                        <tr
-                          onClick={() => toggleClientGroup(group.key)}
-                          className={cn(
-                            'cursor-pointer transition-colors border-y border-slate-200/80 font-semibold select-none',
-                            isExpanded
-                              ? 'bg-amber-50/70 hover:bg-amber-100/60 text-slate-900'
-                              : 'bg-slate-50/90 hover:bg-slate-100/80 text-slate-800',
-                          )}
-                          title={
-                            isExpanded
-                              ? 'Clique para recolher pedidos do cliente'
-                              : 'Clique para expandir pedidos do cliente'
-                          }
-                        >
-                          {/* Toggle */}
-                          <td className="py-2.5 px-2 text-center align-middle">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                toggleClientGroup(group.key)
-                              }}
-                              className="p-1 rounded hover:bg-amber-200/60 text-amber-800 focus:outline-hidden transition-colors"
-                            >
-                              {isExpanded ? (
-                                <ChevronDown className="w-4 h-4 text-amber-700" />
-                              ) : (
-                                <ChevronRight className="w-4 h-4 text-slate-500" />
-                              )}
-                            </button>
-                          </td>
-                          <td className="p-3 min-w-[200px]">
-                            <div
-                              className="font-extrabold text-slate-900 truncate"
-                              title={group.nome_cliente}
-                            >
-                              {group.nome_cliente}
-                            </div>
-                            {group.codigo_cliente && (
-                              <div className="text-[11px] text-slate-500 font-mono font-bold">
-                                Cód: {group.codigo_cliente}
-                              </div>
-                            )}
-                          </td>
-                          <td className="p-3 text-right whitespace-nowrap font-black text-amber-800 text-sm bg-amber-100/40">
-                            {formatCurrency(group.totalValorEmAberto)}
-                          </td>
-                          <td className="p-3 whitespace-nowrap min-w-[180px]">
-                            {group.nome_canal ? (
-                              <div className="space-y-0.5">
-                                <span className="inline-block text-[11px] font-bold text-[#0B6E99]">
-                                  {group.nome_canal}
-                                </span>
-                                {group.deploy && (
-                                  <div className="text-[10px] text-slate-500 font-medium">
-                                    Deploy: {group.deploy}
-                                  </div>
-                                )}
-                              </div>
-                            ) : (
-                              <span className="text-slate-400 text-[11px] italic">—</span>
-                            )}
-                          </td>
-                          <td className="p-3 font-semibold text-slate-900 whitespace-nowrap">
-                            <Badge
-                              variant="outline"
-                              className="text-xs bg-white text-[#0B6E99] border-sky-200 font-bold"
-                            >
-                              {group.totalPedidos} pedido(s) • {group.totalLinhas} lin.
-                            </Badge>
-                          </td>
-                          <td className="p-3 text-slate-500 whitespace-nowrap text-[11px]">
-                            {isExpanded ? 'Detalhamento ▼' : 'Consolidado ▲'}
-                          </td>
-                          <td className="p-3 whitespace-nowrap">
-                            {(() => {
-                              const clientCod = (group.codigo_cliente || '').trim().toUpperCase()
-                              const clientInfo = clientCod ? tiposClienteMap[clientCod] : undefined
-                              return renderTipoClienteBadge(clientInfo?.tipo_cliente)
-                            })()}
-                          </td>
-                          <td className="p-3 text-center whitespace-nowrap">
-                            <Badge
-                              variant="secondary"
-                              className="text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-200"
-                            >
-                              {isExpanded ? 'Expandido' : 'Colapsado'}
-                            </Badge>
-                          </td>
-                          <td className="p-3 text-center whitespace-nowrap text-[10px] text-slate-400 font-medium">
-                            {isExpanded ? 'Recolher ▲' : 'Ver itens ▼'}
-                          </td>
-                          <td className="p-3 whitespace-nowrap">
-                            {(() => {
-                              const clientCod = (group.codigo_cliente || '').trim().toUpperCase()
-                              const clientInfo = clientCod ? tiposClienteMap[clientCod] : undefined
-                              return renderStatusCadastroCell(clientInfo?.status_cadastro)
-                            })()}
-                          </td>
-                          <td className="p-3 whitespace-nowrap">
-                            {(() => {
-                              const clientCod = (group.codigo_cliente || '').trim().toUpperCase()
-                              const clientInfo = clientCod ? tiposClienteMap[clientCod] : undefined
-                              return renderTipoPnCell(clientInfo?.tipo_pn)
-                            })()}
-                          </td>
-                          <td className="p-3 text-slate-600 text-[11px]">
-                            <span className="font-bold text-slate-800">
-                              {group.totalLinhas} item(ns)
-                            </span>
-                            <span className="text-slate-400 ml-1">pendente(s)</span>
-                          </td>
-                          <td className="p-3 text-center whitespace-nowrap">
-                            <div className="font-extrabold text-slate-900">
-                              {formatNumber(group.totalQtdAberto)}
-                            </div>
-                            <div className="text-[10px] text-slate-400">
-                              de {formatNumber(group.totalQtdSolicitada)} solicit.
-                            </div>
-                          </td>
-                          <td className="p-3 text-right text-slate-600 whitespace-nowrap font-medium text-[11px]">
-                            {group.totalQtdAberto > 0
-                              ? formatCurrency(group.totalValorEmAberto / group.totalQtdAberto)
-                              : '-'}
-                            <span className="block text-[9px] text-slate-400">preço médio</span>
-                          </td>
-                          <td className="p-3 min-w-[170px]">
-                            {(() => {
-                              const primeiroItem = group.items[0]
-                              const nomV = primeiroItem?.nome_vendedor
-                              if (!nomV) return <span className="text-slate-300">-</span>
-                              return (
-                                <div className="font-medium text-slate-800 truncate" title={nomV}>
-                                  {nomV || '-'}
-                                </div>
-                              )
-                            })()}
-                          </td>
-                        </tr>
-
-                        {/* Linhas detalhadas: cascata Cliente > Status Linha no filtro 'Parcial' */}
-                        {isExpanded &&
-                          (() => {
-                            // A cascata por disponibilidade vale no 'Parcial' e no 'Aberta'.
-                            // (No 'Aberta' nao ha linha fechada, entao esse sub-grupo simplesmente
-                            // nao aparece; sobram Estoque Fisico, Transito e Zero.)
-                            if (
-                              statusLinhaFilter !== 'Parcial' &&
-                              statusLinhaFilter !== 'Aberta' &&
-                              statusLinhaFilter !== 'ComEstoque'
-                            ) {
-                              return group.items.map((item) => (
-                                <tr
-                                  key={item.id}
-                                  className="bg-white hover:bg-slate-50/80 transition-colors border-b border-slate-100/80"
-                                >
-                                  <td className="py-2.5 px-2 text-center text-slate-300">
-                                    <span className="inline-block w-1.5 h-1.5 rounded-full bg-slate-300" />
-                                  </td>
-                                  <td className="p-3 min-w-[200px]">
-                                    <div
-                                      className="font-medium text-slate-800 truncate"
-                                      title={item.nome_cliente}
-                                    >
-                                      {item.nome_cliente || 'Cliente não identificado'}
-                                    </div>
-                                    {item.codigo_cliente && (
-                                      <div className="text-[11px] text-slate-400 font-mono">
-                                        {item.codigo_cliente}
-                                      </div>
-                                    )}
-                                  </td>
-                                  <td className="p-3 text-right whitespace-nowrap font-bold text-amber-700">
-                                    {formatCurrency(Number(item.valor_em_aberto) || 0)}
-                                  </td>
-                                  <td className="p-3 whitespace-nowrap">
-                                    {item.nome_canal ? (
-                                      <div className="space-y-0.5">
-                                        <span className="inline-block text-[11px] font-bold text-[#0B6E99]">
-                                          {item.nome_canal}
-                                        </span>
-                                        {item.deploy && (
-                                          <div className="text-[10px] text-slate-500 font-medium">
-                                            Deploy: {item.deploy}
-                                          </div>
-                                        )}
-                                      </div>
-                                    ) : (
-                                      <span className="text-slate-400 text-[11px] italic">—</span>
-                                    )}
-                                  </td>
-                                  <td className="p-3 font-semibold text-slate-900 whitespace-nowrap">
-                                    <div className="flex items-center gap-1.5">
-                                      <span className="font-mono text-xs text-[#0B6E99] font-bold">
-                                        {item.numero_pedido}
-                                      </span>
-                                      <span className="text-[11px] text-slate-400">
-                                        / L{item.linha}
-                                      </span>
-                                    </div>
-                                  </td>
-                                  <td className="p-3 text-slate-600 whitespace-nowrap">
-                                    {item.data_pedido ? formatDate(item.data_pedido) : '-'}
-                                  </td>
-                                  <td className="p-3 whitespace-nowrap">
-                                    {renderTipoClienteBadge(resolveClienteInfo(item).tipo_cliente)}
-                                  </td>
-                                  <td className="p-3 text-center whitespace-nowrap">
-                                    <Badge
-                                      variant="outline"
-                                      className={
-                                        item.status_linha?.toLowerCase() === 'fechada'
-                                          ? 'bg-slate-100 text-slate-600 border-slate-200'
-                                          : 'bg-amber-50 text-amber-700 border-amber-200 font-semibold'
-                                      }
-                                    >
-                                      {item.status_linha || 'Aberta'}
-                                    </Badge>
-                                  </td>
-                                  <td className="p-3 text-center whitespace-nowrap text-[11px]">
-                                    <div className="flex items-center justify-center gap-2">
-                                      <span
-                                        className={`font-semibold ${
-                                          item.em_estoque > 0
-                                            ? 'text-emerald-600'
-                                            : 'text-slate-400'
-                                        }`}
-                                        title="Em Estoque"
-                                      >
-                                        Est: {formatNumber(item.em_estoque)}
-                                      </span>
-                                      <span className="text-slate-300">|</span>
-                                      <span
-                                        className={`font-semibold ${
-                                          item.em_transito > 0 ? 'text-sky-600' : 'text-slate-400'
-                                        }`}
-                                        title="Em Trânsito"
-                                      >
-                                        Trân: {formatNumber(item.em_transito)}
-                                      </span>
-                                    </div>
-                                    {renderDepositoInfo(item)}
-                                  </td>
-                                  <td className="p-3 whitespace-nowrap">
-                                    {renderStatusCadastroCell(
-                                      resolveClienteInfo(item).status_cadastro,
-                                    )}
-                                  </td>
-                                  <td className="p-3 whitespace-nowrap">
-                                    {renderTipoPnCell(resolveClienteInfo(item).tipo_pn)}
-                                  </td>
-                                  <td className="p-3 min-w-[220px]">
-                                    <div className="font-mono text-xs font-semibold text-slate-800">
-                                      {item.codigo_item || '-'}
-                                    </div>
-                                    <div
-                                      className="text-[11px] text-slate-600 truncate"
-                                      title={item.descricao_item}
-                                    >
-                                      {item.descricao_item || '-'}
-                                    </div>
-                                    {item.grupo_item && (
-                                      <span className="inline-block text-[10px] text-slate-400 uppercase tracking-tight mt-0.5">
-                                        Grupo: {item.grupo_item}
-                                      </span>
-                                    )}
-                                  </td>
-                                  <td className="p-3 text-center whitespace-nowrap">
-                                    <div className="font-bold text-slate-900">
-                                      {formatNumber(item.qtd_aberto)}
-                                    </div>
-                                    <div className="text-[10px] text-slate-400">
-                                      de {formatNumber(item.qtd_solicitada)} ped.
-                                    </div>
-                                  </td>
-                                  <td className="p-3 text-right text-slate-700 whitespace-nowrap font-medium">
-                                    {formatCurrency(
-                                      Number(item.preco_apos_desconto) ||
-                                        Number(item.preco_unitario) ||
-                                        0,
-                                    )}
-                                    {Number(item.desconto_percentual) > 0 && (
-                                      <span className="block text-[10px] text-rose-500">
-                                        -{Math.round(Number(item.desconto_percentual))}%
-                                      </span>
-                                    )}
-                                  </td>
-                                  <td className="p-3 min-w-[170px]">
-                                    <div
-                                      className="font-medium text-slate-800 truncate"
-                                      title={item.nome_vendedor}
-                                    >
-                                      {item.nome_vendedor || '-'}
-                                    </div>
-                                  </td>
-                                </tr>
-                              ))
-                            }
-                            // CASCATA: agrupa as linhas do cliente por status — aberta (aguardando
-                            // faturar / em transito) e fechada (item ja entregue ao cliente).
-                            const porStatus: Record<string, typeof group.items> = {
-                              aberta: [],
-                              fechada: [],
-                            }
-                            for (const item of group.items) {
-                              if (normalizaStatusLinha(item) === 'fechada')
-                                porStatus.fechada.push(item)
-                              else porStatus.aberta.push(item)
-                            }
-                            // Terceiro nivel: 'Aberta' se divide pela disponibilidade do item.
-                            //
-                            // REGRA DO SILVIO (08/12/2026):
-                            //   estoque  = tem saldo físico NO DEPÓSITO 01 (o oficial de vendas)
-                            //   transito = sem físico em 01, mas com trânsito
-                            //   outros   = sem físico e sem trânsito, MAS existe estoque
-                            //              num depósito VENDÁVEL que não é o da linha
-                            //              (20 Itajaí ou 30 Terceiros) — é o caso em que o
-                            //              Comercial pede transferência do 30 para o 01
-                            //   zero     = não existe em lugar nenhum vendável
-                            //
-                            // POR QUE 4 ESTADOS E NÃO 3: o nó antigo "Aberta (Zero)" juntava
-                            // "não tem no meu depósito" com "não tem em lugar nenhum", e era
-                            // por isso que o gerente não achava o item do depósito 30.
-                            // Agora o nó de 'outros' EXIGE que exista estoque em outro
-                            // depósito vendável e diz QUAL (badge "30 · Terceiros: 12 un").
-                            // DEPÓSITO 30 (Silvio, 09/12/2026): a ordem importa e cada linha
-                            // cai em UM nó só, para os totais fecharem.
-                            //   1º tem no 01  -> 'estoque'
-                            //   2º tem trânsito -> 'transito'
-                            //   3º tem no 30 (Terceiros) -> 'dep30'   <-- nó novo
-                            //   4º tem em outro vendável (20) -> 'outros'
-                            //   5º não tem em lugar nenhum -> 'zero'
-                            // O nó do 30 vem antes de 'outros' porque é o caso que ele pediu
-                            // e a fonte é confiável (estoque_sap/OITW); 'outros' continua
-                            // existindo para o depósito 20, cuja contagem vem do payload do SAP.
-                            const disp = (
-                              it: PedidoAberto,
-                            ): 'estoque' | 'transito' | 'dep30' | 'outros' | 'zero' => {
-                              const est = Number(it.em_estoque) || 0
-                              const tra = Number(it.em_transito) || 0
-                              if (est > 0) return 'estoque'
-                              if (tra > 0) return 'transito'
-                              const q30 = Number(it.deposito_30_qtd) || 0
-                              if (q30 > 0) return 'dep30'
-                              const outros = Number(it.em_estoque_outros) || 0
-                              if (outros > 0) return 'outros'
-                              return 'zero'
-                            }
-                            const nos: {
-                              chave: string
-                              titulo: string
-                              descricao: string
-                              linhas: typeof group.items
-                              tom: 'fechada' | 'estoque' | 'transito' | 'dep30' | 'outros' | 'zero'
-                            }[] = [
-                              {
-                                chave: 'fechada',
-                                titulo: 'Fechada',
-                                descricao: 'item já entregue ao cliente',
-                                linhas: porStatus.fechada,
-                                tom: 'fechada',
-                              },
-                              {
-                                chave: 'aberta-estoque',
-                                titulo: 'Em Estoque (Depósito 01)',
-                                descricao: 'disponível no depósito oficial de vendas',
-                                linhas: porStatus.aberta.filter((i) => disp(i) === 'estoque'),
-                                tom: 'estoque',
-                              },
-                              {
-                                chave: 'aberta-transito',
-                                titulo: 'Aberta (Trânsito)',
-                                descricao: 'sem estoque físico, produto em trânsito',
-                                linhas: porStatus.aberta.filter((i) => disp(i) === 'transito'),
-                                tom: 'transito',
-                              },
-                              {
-                                chave: 'aberta-dep30',
-                                titulo: 'Em estoque (Depósito 30)',
-                                descricao:
-                                  'item dos pedidos deste cliente que existe no Depósito 30 (Terceiros) — dá para transferir para o 01',
-                                linhas: porStatus.aberta.filter((i) => disp(i) === 'dep30'),
-                                tom: 'dep30',
-                              },
-                              {
-                                chave: 'aberta-outros',
-                                titulo: 'Aberta (zero e outros depósitos)',
-                                descricao:
-                                  'sem estoque no Depósito 01, disponível em outro depósito vendável',
-                                linhas: porStatus.aberta.filter((i) => disp(i) === 'outros'),
-                                tom: 'outros',
-                              },
-                              {
-                                chave: 'aberta-zero',
-                                titulo: 'Aberta (Sem estoque em nenhum depósito)',
-                                descricao: 'não existe em nenhum depósito vendável (01, 20 ou 30)',
-                                linhas: porStatus.aberta.filter((i) => disp(i) === 'zero'),
-                                tom: 'zero',
-                              },
-                            ]
-                            const tomCls = {
-                              fechada: {
-                                linha: 'bg-slate-100/80 hover:bg-slate-200/70',
-                                ponto: 'bg-slate-500',
-                                botao: 'hover:bg-slate-300/60 text-slate-700',
-                                badge: 'text-slate-600 border-slate-300',
-                                titulo: 'text-slate-700',
-                              },
-                              estoque: {
-                                linha: 'bg-emerald-50/80 hover:bg-emerald-100/70',
-                                ponto: 'bg-emerald-500',
-                                botao: 'hover:bg-emerald-200/60 text-emerald-800',
-                                badge: 'text-emerald-800 border-emerald-300',
-                                titulo: 'text-emerald-900',
-                              },
-                              transito: {
-                                linha: 'bg-sky-50/80 hover:bg-sky-100/70',
-                                ponto: 'bg-sky-500',
-                                botao: 'hover:bg-sky-200/60 text-sky-800',
-                                badge: 'text-sky-800 border-sky-300',
-                                titulo: 'text-sky-900',
-                              },
-                              // Âmbar: nem verde (tem no 01), nem azul (vem em
-                              // trânsito), nem vermelho (não existe). É o caso de
-                              // TRANSFERÊNCIA — existe, mas em outro depósito.
-                              // Teal = existe no depósito 30 (Terceiros). É o caso de
-                              // TRANSFERÊNCIA que ele pediu: some no 01, mas está lá.
-                              dep30: {
-                                linha: 'bg-teal-50/80 hover:bg-teal-100/70',
-                                ponto: 'bg-teal-500',
-                                botao: 'hover:bg-teal-200/60 text-teal-900',
-                                badge: 'text-teal-900 border-teal-400',
-                                titulo: 'text-teal-900',
-                              },
-                              outros: {
-                                linha: 'bg-amber-50/80 hover:bg-amber-100/70',
-                                ponto: 'bg-amber-500',
-                                botao: 'hover:bg-amber-200/60 text-amber-900',
-                                badge: 'text-amber-900 border-amber-400',
-                                titulo: 'text-amber-900',
-                              },
-                              zero: {
-                                linha: 'bg-rose-50/80 hover:bg-rose-100/70',
-                                ponto: 'bg-rose-500',
-                                botao: 'hover:bg-rose-200/60 text-rose-800',
-                                badge: 'text-rose-800 border-rose-300',
-                                titulo: 'text-rose-900',
-                              },
-                            }
-                            // Os sub-grupos seguem a ordenacao ativa quando ela e de valor/quantidade;
-                            // caso contrario mantem a ordem natural (fechada, fisico, transito, zero).
-                            const somaDe = (arr: typeof group.items) =>
-                              arr.reduce((s, it) => s + (Number(it.valor_em_aberto) || 0), 0)
-                            const qtdDe = (arr: typeof group.items) =>
-                              arr.reduce((s, it) => s + (Number(it.qtd_aberto) || 0), 0)
-                            const metrica: 'valor' | 'qtd' | null =
-                              sort.field === 'valor_em_aberto'
-                                ? 'valor'
-                                : sort.field === 'qtd_aberto'
-                                  ? 'qtd'
-                                  : null
-                            if (metrica) {
-                              const dir = sort.dir === 'desc' ? -1 : 1
-                              nos.sort((a, b) => {
-                                const va = metrica === 'valor' ? somaDe(a.linhas) : qtdDe(a.linhas)
-                                const vb = metrica === 'valor' ? somaDe(b.linhas) : qtdDe(b.linhas)
-                                return (va - vb) * dir
-                              })
-                            }
-                            return nos.map((no) => {
-                              const linhas = no.linhas
-                              if (linhas.length === 0) return null
-                              const subKey = group.key + '::' + no.chave
-                              const subAberto = expandedStatusLinha.has(subKey)
-                              const cls = tomCls[no.tom]
-                              const totalValor = linhas.reduce(
-                                (s, it) => s + (Number(it.valor_em_aberto) || 0),
-                                0,
-                              )
-                              const totalQtdAberto = linhas.reduce(
-                                (s, it) => s + (Number(it.qtd_aberto) || 0),
-                                0,
-                              )
-                              return (
-                                <React.Fragment key={subKey}>
-                                  {/* Sub-cabecalho do status dentro do cliente */}
-                                  <tr
-                                    onClick={() => toggleStatusLinhaGroup(subKey)}
-                                    className={cn(
-                                      'cursor-pointer select-none border-b border-slate-100',
-                                      cls.linha,
-                                    )}
-                                    title={
-                                      no.titulo + ' — ' + no.descricao + '. Clique para recolher.'
-                                    }
-                                  >
-                                    <td className="py-2 px-2 text-center align-middle">
-                                      <button
-                                        type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation()
-                                          toggleStatusLinhaGroup(subKey)
-                                        }}
-                                        className={cn('p-1 rounded transition-colors', cls.botao)}
-                                      >
-                                        {subAberto ? (
-                                          <ChevronDown className="w-3.5 h-3.5" />
-                                        ) : (
-                                          <ChevronRight className="w-3.5 h-3.5" />
-                                        )}
-                                      </button>
-                                    </td>
-                                    <td className="py-2 px-3">
-                                      <div className="flex items-center gap-2">
-                                        <span
-                                          className={cn(
-                                            'inline-block w-2 h-2 rounded-full shrink-0',
-                                            cls.ponto,
-                                          )}
-                                        />
-                                        <span
-                                          className={cn(
-                                            'text-[11px] font-black uppercase tracking-wide',
-                                            cls.titulo,
-                                          )}
-                                        >
-                                          {no.titulo}
-                                        </span>
-                                      </div>
-                                      <div className="text-[10px] text-slate-500 font-medium">
-                                        {no.descricao}
-                                      </div>
-                                    </td>
-                                    <td className="py-2 px-3 text-right whitespace-nowrap font-bold text-slate-700">
-                                      {formatCurrency(totalValor)}
-                                    </td>
-                                    <td className="py-2 px-3" colSpan={12}>
-                                      <div className="flex items-center gap-2 flex-wrap">
-                                        <Badge
-                                          variant="outline"
-                                          className={cn(
-                                            'text-[10px] font-bold bg-white',
-                                            cls.badge,
-                                          )}
-                                        >
-                                          {linhas.length} linha(s)
-                                          {totalQtdAberto > 0
-                                            ? ` • ${formatNumber(totalQtdAberto)} un. a faturar`
-                                            : ''}
-                                        </Badge>
-                                        {/* Onde está o estoque, quando o nó é o de
-                                            transferência: é o que o Comercial precisa
-                                            ver para pedir a transferência do 30 para o 01.
-                                            Ex.: "Disponível no 30 · Terceiros: 12 un". */}
-                                        {no.tom === 'outros' &&
-                                          (() => {
-                                            const porDep: Record<string, number> = {}
-                                            for (let li = 0; li < linhas.length; li++) {
-                                              const d = String(linhas[li].deposito_outros || '')
-                                              const q = Number(linhas[li].deposito_outros_qtd) || 0
-                                              if (d && q > 0) porDep[d] = (porDep[d] || 0) + q
-                                            }
-                                            const chaves = Object.keys(porDep).sort(
-                                              (a, b) => porDep[b] - porDep[a],
-                                            )
-                                            if (chaves.length === 0) return null
-                                            return (
-                                              <Badge
-                                                variant="outline"
-                                                className="text-[10px] font-bold bg-amber-100/70 text-amber-900 border-amber-400"
-                                              >
-                                                {chaves
-                                                  .slice(0, 3)
-                                                  .map(
-                                                    (d) =>
-                                                      `${d} · ${nomeDepositoCurto(d)}: ${formatNumber(porDep[d])} un`,
-                                                  )
-                                                  .join('  |  ')}
-                                              </Badge>
-                                            )
-                                          })()}
-                                        <span className="text-[10px] text-slate-400">
-                                          {subAberto ? 'Recolher ▲' : 'Ver itens ▼'}
-                                        </span>
-                                      </div>
-                                    </td>
-                                  </tr>
-                                  {subAberto &&
-                                    linhas.map((item) => (
-                                      <tr
-                                        key={item.id}
-                                        className="bg-white hover:bg-slate-50/80 transition-colors border-b border-slate-100/80"
-                                      >
-                                        <td className="py-2.5 px-2 text-center text-slate-300">
-                                          <span className="inline-block w-1.5 h-1.5 rounded-full bg-slate-300" />
-                                        </td>
-                                        <td className="p-3 min-w-[200px]">
-                                          <div
-                                            className="font-medium text-slate-800 truncate"
-                                            title={item.nome_cliente}
-                                          >
-                                            {item.nome_cliente || 'Cliente nao identificado'}
-                                          </div>
-                                          {item.codigo_cliente && (
-                                            <div className="text-[11px] text-slate-400 font-mono">
-                                              {item.codigo_cliente}
-                                            </div>
-                                          )}
-                                        </td>
-                                        <td className="p-3 text-right whitespace-nowrap font-bold text-amber-700">
-                                          {formatCurrency(Number(item.valor_em_aberto) || 0)}
-                                        </td>
-                                        <td className="p-3 whitespace-nowrap">
-                                          {item.nome_canal ? (
-                                            <div className="space-y-0.5">
-                                              <span className="inline-block text-[11px] font-bold text-[#0B6E99]">
-                                                {item.nome_canal}
-                                              </span>
-                                              {item.deploy && (
-                                                <div className="text-[10px] text-slate-500 font-medium">
-                                                  Deploy: {item.deploy}
-                                                </div>
-                                              )}
-                                            </div>
-                                          ) : (
-                                            <span className="text-slate-400 text-[11px] italic">
-                                              —
-                                            </span>
-                                          )}
-                                        </td>
-                                        <td className="p-3 font-semibold text-slate-900 whitespace-nowrap">
-                                          <div className="flex items-center gap-1.5">
-                                            <span className="font-mono text-xs text-[#0B6E99] font-bold">
-                                              {item.numero_pedido}
-                                            </span>
-                                            <span className="text-[11px] text-slate-400">
-                                              / L{item.linha}
-                                            </span>
-                                          </div>
-                                        </td>
-                                        <td className="p-3 text-slate-600 whitespace-nowrap">
-                                          {item.data_pedido ? formatDate(item.data_pedido) : '-'}
-                                        </td>
-                                        <td className="p-3 whitespace-nowrap">
-                                          {renderTipoClienteBadge(
-                                            resolveClienteInfo(item).tipo_cliente,
-                                          )}
-                                        </td>
-                                        <td className="p-3 text-center whitespace-nowrap">
-                                          <Badge
-                                            variant="outline"
-                                            className={
-                                              item.status_linha?.toLowerCase() === 'fechada'
-                                                ? 'bg-slate-100 text-slate-600 border-slate-200'
-                                                : 'bg-amber-50 text-amber-700 border-amber-200 font-semibold'
-                                            }
-                                          >
-                                            {item.status_linha || 'Aberta'}
-                                          </Badge>
-                                        </td>
-                                        <td className="p-3 text-center whitespace-nowrap text-[11px]">
-                                          <div className="flex items-center justify-center gap-2">
-                                            <span
-                                              className={`font-semibold ${
-                                                item.em_estoque > 0
-                                                  ? 'text-emerald-600'
-                                                  : 'text-slate-400'
-                                              }`}
-                                              title="Em Estoque"
-                                            >
-                                              Est: {formatNumber(item.em_estoque)}
-                                            </span>
-                                            <span className="text-slate-300">|</span>
-                                            <span
-                                              className={`font-semibold ${
-                                                item.em_transito > 0
-                                                  ? 'text-sky-600'
-                                                  : 'text-slate-400'
-                                              }`}
-                                              title="Em Transito"
-                                            >
-                                              Tran: {formatNumber(item.em_transito)}
-                                            </span>
-                                          </div>
-                                          {renderDepositoInfo(item)}
-                                        </td>
-                                        <td className="p-3 whitespace-nowrap">
-                                          {renderStatusCadastroCell(
-                                            resolveClienteInfo(item).status_cadastro,
-                                          )}
-                                        </td>
-                                        <td className="p-3 whitespace-nowrap">
-                                          {renderTipoPnCell(resolveClienteInfo(item).tipo_pn)}
-                                        </td>
-                                        <td className="p-3 min-w-[220px]">
-                                          <div className="font-mono text-xs font-semibold text-slate-800">
-                                            {item.codigo_item || '-'}
-                                          </div>
-                                          <div
-                                            className="text-[11px] text-slate-600 truncate"
-                                            title={item.descricao_item}
-                                          >
-                                            {item.descricao_item || '-'}
-                                          </div>
-                                        </td>
-                                        <td className="p-3 text-center whitespace-nowrap">
-                                          <div className="font-bold text-slate-900">
-                                            {formatNumber(item.qtd_aberto)}
-                                          </div>
-                                          <div className="text-[10px] text-slate-400">
-                                            de {formatNumber(item.qtd_solicitada)} ped.
-                                          </div>
-                                        </td>
-                                        <td className="p-3 text-right text-slate-700 whitespace-nowrap font-medium">
-                                          {formatCurrency(
-                                            Number(item.preco_apos_desconto) ||
-                                              Number(item.preco_unitario) ||
-                                              0,
-                                          )}
-                                        </td>
-                                        <td className="p-3 min-w-[170px]">
-                                          <div
-                                            className="font-medium text-slate-800 truncate"
-                                            title={item.nome_vendedor}
-                                          >
-                                            {item.nome_vendedor || '-'}
-                                          </div>
-                                        </td>
-                                      </tr>
-                                    ))}
-                                </React.Fragment>
-                              )
-                            })
-                          })()}
-                      </React.Fragment>
-                    )
-                  })
-                ) : viewMode === 'deposito' ? (
-                  /* MODO AGRUPADO / COLAPSÁVEL POR DEPÓSITO DA LINHA DO PEDIDO */
-                  depositoGroups.map((group) => {
-                    const isExpanded = expandedDepositos.has(group.key)
-                    const isSemDep = group.key === 'SEM_DEPOSITO'
-                    const nomeDep = NOMES_DEPOSITO_LINHA[group.deposito]
-                    return (
-                      <React.Fragment key={group.key}>
-                        {/* Linha consolidada do depósito */}
-                        <tr
-                          onClick={() => toggleDepositoGroup(group.key)}
-                          className={cn(
-                            'cursor-pointer transition-colors border-y border-slate-200/80 font-semibold select-none',
-                            isExpanded
-                              ? 'bg-teal-50/80 hover:bg-teal-100/70 text-slate-900'
-                              : isSemDep
-                                ? 'bg-slate-50/90 hover:bg-slate-100/80 text-slate-600'
-                                : 'bg-teal-50/40 hover:bg-teal-100/50 text-slate-800',
-                          )}
-                          title={
-                            isExpanded
-                              ? 'Clique para recolher os pedidos deste depósito'
-                              : 'Clique para expandir os pedidos deste depósito'
-                          }
-                        >
-                          <td className="py-2.5 px-2 text-center align-middle">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                toggleDepositoGroup(group.key)
-                              }}
-                              className="p-1 rounded hover:bg-teal-200/60 text-teal-800 focus:outline-hidden transition-colors"
-                            >
-                              {isExpanded ? (
-                                <ChevronDown className="w-4 h-4 text-teal-700" />
-                              ) : (
-                                <ChevronRight className="w-4 h-4 text-slate-500" />
-                              )}
-                            </button>
-                          </td>
-
-                          <td className="p-3 min-w-[200px]">
-                            <div className="font-bold text-slate-800 text-xs">
-                              {group.totalClientes} cliente(s) distinto(s)
-                            </div>
-                            <div className="text-[11px] text-slate-400">
-                              {group.items.length} itens no depósito
-                            </div>
-                          </td>
-
-                          <td className="p-3 text-right whitespace-nowrap font-black text-teal-950 text-sm bg-teal-100/50">
-                            {formatCurrency(group.totalValorEmAberto)}
-                          </td>
-
-                          <td className="p-3 text-center text-slate-300">-</td>
-
-                          <td className="p-3 font-semibold text-slate-900 whitespace-nowrap">
-                            <Badge
-                              variant="outline"
-                              className="text-xs bg-white text-teal-800 border-teal-200 font-bold"
-                            >
-                              {group.totalPedidos} pedido(s) • {group.totalLinhas} lin.
-                            </Badge>
-                          </td>
-
-                          <td className="p-3 text-slate-500 whitespace-nowrap text-[11px]">
-                            {isExpanded ? 'Detalhamento ▼' : 'Consolidado ▲'}
-                          </td>
-
-                          <td className="p-3 whitespace-nowrap min-w-[180px]">
-                            {isSemDep ? (
-                              <span className="text-slate-500 font-bold italic">Sem depósito</span>
-                            ) : (
-                              <div className="space-y-0.5">
-                                <span className="inline-block text-xs font-black text-teal-900">
-                                  {group.deposito}
-                                  {nomeDep ? ` · ${nomeDep}` : ''}
-                                </span>
-                                <div className="text-[10px] text-teal-700/80 font-semibold">
-                                  Depósito da linha
-                                </div>
-                                {group.incluiOutros && (
-                                  <div className="text-[10px] text-teal-700 font-bold">
-                                    inclui itens de outros depósitos
-                                  </div>
-                                )}
-                              </div>
-                            )}
-                          </td>
-
-                          <td className="p-3 text-center whitespace-nowrap">
-                            <Badge
-                              variant="secondary"
-                              className="text-[10px] font-bold bg-teal-100 text-teal-900 border border-teal-200"
-                            >
-                              {isExpanded ? 'Expandido' : 'Colapsado'}
-                            </Badge>
-                          </td>
-
-                          <td className="p-3 text-center text-slate-300">-</td>
-                          <td className="p-3 text-center text-slate-300">-</td>
-                          <td className="p-3 text-center text-slate-300">-</td>
-
-                          <td className="p-3 text-slate-600 text-[11px]">
-                            <span className="font-bold text-slate-800">
-                              {group.totalLinhas} item(ns)
-                            </span>
-                            <span className="text-slate-400 ml-1">pendente(s)</span>
-                          </td>
-
-                          <td className="p-3 text-center whitespace-nowrap">
-                            <div className="font-extrabold text-slate-900">
-                              {formatNumber(group.totalQtdAberto)}
-                            </div>
-                            <div className="text-[10px] text-slate-400">
-                              de {formatNumber(group.totalQtdSolicitada)} solicit.
-                            </div>
-                          </td>
-
-                          <td className="p-3 text-right text-slate-600 whitespace-nowrap font-medium text-[11px]">
-                            {group.totalQtdAberto > 0
-                              ? formatCurrency(group.totalValorEmAberto / group.totalQtdAberto)
-                              : '-'}
-                            <span className="block text-[9px] text-slate-400">preço médio</span>
-                          </td>
-                        </tr>
-
-                        {/* Linhas detalhadas quando expandido */}
-                        {isExpanded &&
-                          group.items.map((item) => (
-                            <tr
-                              key={item.id}
-                              className="bg-white hover:bg-slate-50/80 transition-colors border-b border-slate-100/80"
-                            >
-                              <td className="py-2.5 px-2 text-center text-slate-300">
-                                <span className="inline-block w-1.5 h-1.5 rounded-full bg-slate-300" />
-                              </td>
-
-                              <td className="p-3 min-w-[200px]">
-                                <div
-                                  className="font-medium text-slate-800 truncate"
-                                  title={item.nome_cliente}
-                                >
-                                  {item.nome_cliente || 'Cliente não identificado'}
-                                </div>
-                                {item.codigo_cliente && (
-                                  <div className="text-[11px] text-slate-400 font-mono">
-                                    {item.codigo_cliente}
-                                  </div>
-                                )}
-                              </td>
-
-                              <td className="p-3 text-right whitespace-nowrap font-bold text-amber-700">
-                                {formatCurrency(Number(item.valor_em_aberto) || 0)}
-                              </td>
-
-                              <td className="p-3 whitespace-nowrap">
-                                {item.nome_canal ? (
-                                  <div className="space-y-0.5">
-                                    <span className="inline-block text-[11px] font-bold text-[#0B6E99]">
-                                      {item.nome_canal}
-                                    </span>
-                                    {item.deploy && (
-                                      <div className="text-[10px] text-slate-500 font-medium">
-                                        Deploy: {item.deploy}
-                                      </div>
-                                    )}
-                                  </div>
-                                ) : (
-                                  <span className="text-slate-400 text-[11px] italic">—</span>
-                                )}
-                              </td>
-
-                              <td className="p-3 font-semibold text-slate-900 whitespace-nowrap">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="font-mono text-xs text-[#0B6E99] font-bold">
-                                    {item.numero_pedido}
-                                  </span>
-                                  <span className="text-[11px] text-slate-400">
-                                    / L{item.linha}
-                                  </span>
-                                </div>
-                              </td>
-
-                              <td className="p-3 text-slate-600 whitespace-nowrap">
-                                {item.data_pedido ? formatDate(item.data_pedido) : '-'}
-                              </td>
-
-                              <td className="p-3 whitespace-nowrap">
-                                {renderTipoClienteBadge(resolveClienteInfo(item).tipo_cliente)}
-                              </td>
-
-                              <td className="p-3 text-center whitespace-nowrap">
-                                <Badge
-                                  variant="outline"
-                                  className={
-                                    item.status_linha?.toLowerCase() === 'fechada'
-                                      ? 'bg-slate-100 text-slate-600 border-slate-200'
-                                      : 'bg-amber-50 text-amber-700 border-amber-200 font-semibold'
-                                  }
-                                >
-                                  {item.status_linha || 'Aberta'}
-                                </Badge>
-                              </td>
-
-                              <td className="p-3 text-center whitespace-nowrap text-[11px]">
-                                <div className="flex items-center justify-center gap-2">
-                                  <span
-                                    className={`font-semibold ${item.em_estoque > 0 ? 'text-emerald-600' : 'text-slate-400'}`}
-                                    title="Em Estoque"
-                                  >
-                                    Est: {formatNumber(item.em_estoque)}
-                                  </span>
-                                  <span className="text-slate-300">|</span>
-                                  <span
-                                    className={`font-semibold ${item.em_transito > 0 ? 'text-sky-600' : 'text-slate-400'}`}
-                                    title="Em Trânsito"
-                                  >
-                                    Trân: {formatNumber(item.em_transito)}
-                                  </span>
-                                </div>
-                                {renderDepositoInfo(item)}
-                              </td>
-
-                              <td className="p-3 whitespace-nowrap">
-                                {renderStatusCadastroCell(resolveClienteInfo(item).status_cadastro)}
-                              </td>
-
-                              <td className="p-3 whitespace-nowrap">
-                                {renderTipoPnCell(resolveClienteInfo(item).tipo_pn)}
-                              </td>
-
-                              <td className="p-3 min-w-[220px]">
-                                <div className="font-mono text-xs font-semibold text-slate-800">
-                                  {item.codigo_item || '-'}
-                                </div>
-                                <div
-                                  className="text-[11px] text-slate-600 truncate"
-                                  title={item.descricao_item}
-                                >
-                                  {item.descricao_item || '-'}
-                                </div>
-                              </td>
-
-                              <td className="p-3 text-center whitespace-nowrap">
-                                <div className="font-bold text-slate-900">
-                                  {formatNumber(item.qtd_aberto)}
-                                </div>
-                                <div className="text-[10px] text-slate-400">
-                                  de {formatNumber(item.qtd_solicitada)} ped.
-                                </div>
-                              </td>
-
-                              <td className="p-3 text-right text-slate-700 whitespace-nowrap font-medium">
-                                {formatCurrency(
-                                  Number(item.preco_apos_desconto) ||
-                                    Number(item.preco_unitario) ||
-                                    0,
-                                )}
-                              </td>
-                            </tr>
-                          ))}
-                      </React.Fragment>
-                    )
-                  })
-                ) : viewMode === 'tipo_cliente' ? (
-                  /* MODO AGRUPADO / COLAPSÁVEL POR TIPO DE CLIENTE */
-                  tipoClienteGroups.map((group) => {
-                    const isExpanded = expandedTiposCliente.has(group.key)
-                    const isSemTipo = group.key === 'SEM_TIPO'
-                    return (
-                      <React.Fragment key={group.key}>
-                        {/* Linha Consolidada do Tipo de Cliente (Cabeçalho com soma de todos os valores) */}
-                        <tr
-                          onClick={() => toggleTipoClienteGroup(group.key)}
-                          className={cn(
-                            'cursor-pointer transition-colors border-y border-slate-200/80 font-semibold select-none',
-                            isExpanded
-                              ? 'bg-purple-50/80 hover:bg-purple-100/70 text-slate-900'
-                              : isSemTipo
-                                ? 'bg-slate-50/90 hover:bg-slate-100/80 text-slate-600'
-                                : 'bg-purple-50/40 hover:bg-purple-100/50 text-slate-800',
-                          )}
-                          title={
-                            isExpanded
-                              ? 'Clique para recolher pedidos do tipo de cliente'
-                              : 'Clique para expandir pedidos do tipo de cliente'
-                          }
-                        >
-                          {/* Toggle */}
-                          <td className="py-2.5 px-2 text-center align-middle">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                toggleTipoClienteGroup(group.key)
-                              }}
-                              className="p-1 rounded hover:bg-purple-200/60 text-purple-800 focus:outline-hidden transition-colors"
-                            >
-                              {isExpanded ? (
-                                <ChevronDown className="w-4 h-4 text-purple-700" />
-                              ) : (
-                                <ChevronRight className="w-4 h-4 text-slate-500" />
-                              )}
-                            </button>
-                          </td>
-
-                          {/* Clientes distintos */}
-                          <td className="p-3 min-w-[200px]">
-                            <div className="font-bold text-slate-800 text-xs">
-                              {group.totalClientes} cliente(s) distinto(s)
-                            </div>
-                            <div className="text-[11px] text-slate-400">
-                              {group.items.length} itens no tipo
-                            </div>
-                          </td>
-
-                          {/* Valor em Aberto (total do tipo) */}
-                          <td className="p-3 text-right whitespace-nowrap font-black text-purple-950 text-sm bg-purple-100/50">
-                            {formatCurrency(group.totalValorEmAberto)}
-                          </td>
-
-                          {/* Canal (consolidado) */}
-                          <td className="p-3 text-center text-slate-300">-</td>
-
-                          <td className="p-3 font-semibold text-slate-900 whitespace-nowrap">
-                            <Badge
-                              variant="outline"
-                              className="text-xs bg-white text-purple-800 border-purple-200 font-bold"
-                            >
-                              {group.totalPedidos} pedido(s) • {group.totalLinhas} lin.
-                            </Badge>
-                          </td>
-
-                          <td className="p-3 text-slate-500 whitespace-nowrap text-[11px]">
-                            {isExpanded ? 'Detalhamento ▼' : 'Consolidado ▲'}
-                          </td>
-
-                          <td className="p-3 whitespace-nowrap min-w-[180px]">
-                            {isSemTipo ? (
-                              <span className="text-slate-500 font-bold italic">Sem tipo</span>
-                            ) : (
-                              <div className="space-y-0.5">
-                                <span className="inline-block text-xs font-black text-purple-900">
-                                  {group.tipo_cliente}
-                                </span>
-                                <div className="text-[10px] text-purple-700/80 font-semibold">
-                                  Tipo de Cliente
-                                </div>
-                              </div>
-                            )}
-                          </td>
-
-                          {/* Status consolidado (alinhado com Status Linha) */}
-                          <td className="p-3 text-center whitespace-nowrap">
-                            <Badge
-                              variant="secondary"
-                              className="text-[10px] font-bold bg-purple-100 text-purple-900 border border-purple-200"
-                            >
-                              {isExpanded ? 'Expandido' : 'Colapsado'}
-                            </Badge>
-                          </td>
-
-                          {/* Estoque / Trânsito (não se aplica ao consolidado) */}
-                          <td className="p-3 text-center text-slate-300">-</td>
-
-                          {/* Status do Cadastro (não se aplica) */}
-                          <td className="p-3 text-center text-slate-300">-</td>
-
-                          {/* Tipo de PN (não se aplica) */}
-                          <td className="p-3 text-center text-slate-300">-</td>
-
-                          {/* Item */}
-                          <td className="p-3 text-slate-600 text-[11px]">
-                            <span className="font-bold text-slate-800">
-                              {group.totalLinhas} item(ns)
-                            </span>
-                            <span className="text-slate-400 ml-1">pendente(s)</span>
-                          </td>
-
-                          <td className="p-3 text-center whitespace-nowrap">
-                            <div className="font-extrabold text-slate-900">
-                              {formatNumber(group.totalQtdAberto)}
-                            </div>
-                            <div className="text-[10px] text-slate-400">
-                              de {formatNumber(group.totalQtdSolicitada)} solicit.
-                            </div>
-                          </td>
-
-                          <td className="p-3 text-right text-slate-600 whitespace-nowrap font-medium text-[11px]">
-                            {group.totalQtdAberto > 0
-                              ? formatCurrency(group.totalValorEmAberto / group.totalQtdAberto)
-                              : '-'}
-                            <span className="block text-[9px] text-slate-400">preço médio</span>
-                          </td>
-                        </tr>
-                        {/* Linhas detalhadas quando expandido */}
-                        {isExpanded &&
-                          group.items.map((item) => (
-                            <tr
-                              key={item.id}
-                              className="bg-white hover:bg-slate-50/80 transition-colors border-b border-slate-100/80"
-                            >
-                              <td className="py-2.5 px-2 text-center text-slate-300">
-                                <span className="inline-block w-1.5 h-1.5 rounded-full bg-slate-300" />
-                              </td>
-
-                              {/* Cliente (Código) — PRIMEIRA COLUNA */}
-                              <td className="p-3 min-w-[200px]">
-                                <div
-                                  className="font-medium text-slate-800 truncate"
-                                  title={item.nome_cliente}
-                                >
-                                  {item.nome_cliente || 'Cliente não identificado'}
-                                </div>
-                                {item.codigo_cliente && (
-                                  <div className="text-[11px] text-slate-400 font-mono">
-                                    {item.codigo_cliente}
-                                  </div>
-                                )}
-                              </td>
-
-                              {/* Valor em Aberto — SEGUNDA COLUNA */}
-                              <td className="p-3 text-right whitespace-nowrap font-bold text-amber-700">
-                                {formatCurrency(Number(item.valor_em_aberto) || 0)}
-                              </td>
-
-                              {/* Canal / Deploy */}
-                              <td className="p-3 whitespace-nowrap">
-                                {item.nome_canal ? (
-                                  <div className="space-y-0.5">
-                                    <span className="inline-block text-[11px] font-bold text-[#0B6E99]">
-                                      {item.nome_canal}
-                                    </span>
-                                    {item.deploy && (
-                                      <div className="text-[10px] text-slate-500 font-medium">
-                                        Deploy: {item.deploy}
-                                      </div>
-                                    )}
-                                  </div>
-                                ) : (
-                                  <span className="text-slate-400 text-[11px] italic">—</span>
-                                )}
-                              </td>
-
-                              {/* Pedido / Linha */}
-                              <td className="p-3 font-semibold text-slate-900 whitespace-nowrap">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="font-mono text-xs text-[#0B6E99] font-bold">
-                                    {item.numero_pedido}
-                                  </span>
-                                  <span className="text-[11px] text-slate-400">
-                                    / L{item.linha}
-                                  </span>
-                                </div>
-                              </td>
-
-                              {/* Data */}
-                              <td className="p-3 text-slate-600 whitespace-nowrap">
-                                {item.data_pedido ? formatDate(item.data_pedido) : '-'}
-                              </td>
-
-                              {/* Item / Qtde / Preço: movidos para o fim da linha */}
-
-                              {/* Tipo de Cliente */}
-                              <td className="p-3 whitespace-nowrap">
-                                {renderTipoClienteBadge(resolveClienteInfo(item).tipo_cliente)}
-                              </td>
-
-                              {/* Status Linha */}
-                              <td className="p-3 text-center whitespace-nowrap">
-                                <Badge
-                                  variant="outline"
-                                  className={
-                                    item.status_linha?.toLowerCase() === 'fechada'
-                                      ? 'bg-slate-100 text-slate-600 border-slate-200'
-                                      : 'bg-amber-50 text-amber-700 border-amber-200 font-semibold'
-                                  }
-                                >
-                                  {item.status_linha || 'Aberta'}
-                                </Badge>
-                              </td>
-
-                              {/* Estoque / Trânsito */}
-                              <td className="p-3 text-center whitespace-nowrap text-[11px]">
-                                <div className="flex items-center justify-center gap-2">
-                                  <span
-                                    className={`font-semibold ${
-                                      item.em_estoque > 0 ? 'text-emerald-600' : 'text-slate-400'
-                                    }`}
-                                    title="Em Estoque"
-                                  >
-                                    Est: {formatNumber(item.em_estoque)}
-                                  </span>
-                                  <span className="text-slate-300">|</span>
-                                  <span
-                                    className={`font-semibold ${
-                                      item.em_transito > 0 ? 'text-sky-600' : 'text-slate-400'
-                                    }`}
-                                    title="Em Trânsito"
-                                  >
-                                    Trân: {formatNumber(item.em_transito)}
-                                  </span>
-                                </div>
-                                {renderDepositoInfo(item)}
-                              </td>
-
-                              {/* Status do Cadastro */}
-                              <td className="p-3 whitespace-nowrap">
-                                {renderStatusCadastroCell(resolveClienteInfo(item).status_cadastro)}
-                              </td>
-
-                              {/* Tipo de PN */}
-                              <td className="p-3 whitespace-nowrap">
-                                {renderTipoPnCell(resolveClienteInfo(item).tipo_pn)}
-                              </td>
-
-                              {/* Item */}
-                              <td className="p-3 min-w-[220px]">
-                                <div className="font-mono text-xs font-semibold text-slate-800">
-                                  {item.codigo_item || '-'}
-                                </div>
-                                <div
-                                  className="text-[11px] text-slate-600 truncate"
-                                  title={item.descricao_item}
-                                >
-                                  {item.descricao_item || '-'}
-                                </div>
-                                {item.grupo_item && (
-                                  <span className="inline-block text-[10px] text-slate-400 uppercase tracking-tight mt-0.5">
-                                    Grupo: {item.grupo_item}
-                                  </span>
-                                )}
-                              </td>
-
-                              {/* Qtde */}
-                              <td className="p-3 text-center whitespace-nowrap">
-                                <div className="font-bold text-slate-900">
-                                  {formatNumber(item.qtd_aberto)}
-                                </div>
-                                <div className="text-[10px] text-slate-400">
-                                  de {formatNumber(item.qtd_solicitada)} ped.
-                                </div>
-                              </td>
-
-                              {/* Preço */}
-                              <td className="p-3 text-right text-slate-700 whitespace-nowrap font-medium">
-                                {formatCurrency(
-                                  Number(item.preco_apos_desconto) ||
-                                    Number(item.preco_unitario) ||
-                                    0,
-                                )}
-                                {Number(item.desconto_percentual) > 0 && (
-                                  <span className="block text-[10px] text-rose-500">
-                                    -{Math.round(Number(item.desconto_percentual))}%
-                                  </span>
-                                )}
-                              </td>
-                            </tr>
-                          ))}
-                      </React.Fragment>
-                    )
-                  })
-                ) : viewMode === 'pedido' ? (
-                  /* MODO AGRUPADO / COLAPSÁVEL POR NÚMERO DO PEDIDO */
-                  pedidoGroups.map((group) => {
-                    const isExpanded = expandedPedidos.has(group.key)
-                    return (
-                      <React.Fragment key={group.key}>
-                        {/* Linha Consolidada do Pedido (Cabeçalho com soma de todos os valores) */}
-                        <tr
-                          onClick={() => togglePedidoGroup(group.key)}
-                          className={cn(
-                            'cursor-pointer transition-colors border-y border-slate-200/80 font-semibold select-none',
-                            isExpanded
-                              ? 'bg-indigo-50/70 hover:bg-indigo-100/60 text-slate-900'
-                              : 'bg-slate-50/90 hover:bg-slate-100/80 text-slate-800',
-                          )}
-                          title={
-                            isExpanded
-                              ? 'Clique para recolher as linhas do pedido'
-                              : 'Clique para expandir as linhas do pedido'
-                          }
-                        >
-                          {/* Toggle */}
-                          <td className="py-2.5 px-2 text-center align-middle">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                togglePedidoGroup(group.key)
-                              }}
-                              className="p-1 rounded hover:bg-indigo-200/60 text-indigo-800 focus:outline-hidden transition-colors"
-                            >
-                              {isExpanded ? (
-                                <ChevronDown className="w-4 h-4 text-[#0B6E99]" />
-                              ) : (
-                                <ChevronRight className="w-4 h-4 text-slate-500" />
-                              )}
-                            </button>
-                          </td>
-                          <td className="p-3 min-w-[200px]">
-                            {group.nome_cliente ? (
-                              <div>
-                                <div
-                                  className="font-bold text-slate-800 text-xs truncate"
-                                  title={group.nome_cliente}
-                                >
-                                  {group.nome_cliente}
-                                </div>
-                                {group.codigo_cliente && (
-                                  <div className="text-[11px] text-slate-400 font-mono">
-                                    {group.codigo_cliente}
-                                  </div>
-                                )}
-                              </div>
-                            ) : (
-                              <span className="text-slate-300">-</span>
-                            )}
-                          </td>
-                          <td className="p-3 text-right whitespace-nowrap font-black text-indigo-900 text-sm bg-indigo-100/40">
-                            {formatCurrency(group.totalValorEmAberto)}
-                          </td>
-                          <td className="p-3 whitespace-nowrap">
-                            {group.nome_canal ? (
-                              <div className="space-y-0.5">
-                                <span className="inline-block text-[11px] font-bold text-[#0B6E99]">
-                                  {group.nome_canal}
-                                </span>
-                                {group.deploy && (
-                                  <div className="text-[10px] text-slate-500 font-medium">
-                                    Deploy: {group.deploy}
-                                  </div>
-                                )}
-                              </div>
-                            ) : (
-                              <span className="text-slate-400 text-[11px] italic">—</span>
-                            )}
-                          </td>
-                          <td className="p-3 whitespace-nowrap">
-                            {group.key === 'SEM_PEDIDO' ? (
-                              <span className="text-slate-500 font-bold italic">Sem Pedido</span>
-                            ) : (
-                              <div className="flex items-center gap-1.5">
-                                <span className="font-mono text-xs text-[#0B6E99] font-black">
-                                  {group.numero_pedido}
-                                </span>
-                                <Badge
-                                  variant="outline"
-                                  className="text-[10px] bg-white text-[#0B6E99] border-sky-200 font-bold"
-                                >
-                                  {group.totalLinhas} linha(s)
-                                </Badge>
-                              </div>
-                            )}
-                          </td>
-                          <td className="p-3 text-slate-600 whitespace-nowrap">
-                            {group.data_pedido ? formatDate(group.data_pedido) : '-'}
-                          </td>
-                          <td className="p-3 text-center text-slate-300">-</td>
-                          <td className="p-3 text-center whitespace-nowrap">
-                            <Badge
-                              variant="secondary"
-                              className="text-[10px] font-bold bg-indigo-100 text-indigo-950 border border-indigo-200"
-                            >
-                              {isExpanded ? 'Expandido' : 'Colapsado'}
-                            </Badge>
-                          </td>
-                          <td className="p-3 text-center whitespace-nowrap text-[10px] text-slate-400 font-medium">
-                            {isExpanded ? 'Recolher ▲' : 'Ver linhas ▼'}
-                          </td>
-                          <td className="p-3 text-center text-slate-300">-</td>
-                          <td className="p-3 text-center text-slate-300">-</td>
-                          <td className="p-3 text-slate-600 text-[11px]">
-                            <span className="font-bold text-slate-800">
-                              {group.totalLinhas} linha(s)
-                            </span>
-                            <span className="text-slate-400 ml-1">pendente(s)</span>
-                          </td>
-                          <td className="p-3 text-center whitespace-nowrap">
-                            <div className="font-extrabold text-slate-900">
-                              {formatNumber(group.totalQtdAberto)}
-                            </div>
-                            <div className="text-[10px] text-slate-400">
-                              de {formatNumber(group.totalQtdSolicitada)} solicit.
-                            </div>
-                          </td>
-                          <td className="p-3 text-right text-slate-600 whitespace-nowrap font-medium text-[11px]">
-                            {group.totalQtdAberto > 0
-                              ? formatCurrency(group.totalValorEmAberto / group.totalQtdAberto)
-                              : '-'}
-                            <span className="block text-[9px] text-slate-400">preço médio</span>
-                          </td>
-                          <td className="p-3 text-center text-slate-300">-</td>
-                        </tr>
-
-                        {/* Linhas detalhadas quando o pedido está expandido */}
-                        {isExpanded &&
-                          group.items.map((item) => (
-                            <tr
-                              key={item.id}
-                              className="bg-white hover:bg-slate-50/80 transition-colors border-b border-slate-100/80"
-                            >
-                              <td className="py-2.5 px-2 text-center text-slate-300">
-                                <span className="inline-block w-1.5 h-1.5 rounded-full bg-slate-300" />
-                              </td>
-                              <td className="p-3 min-w-[200px]">
-                                <div
-                                  className="font-medium text-slate-800 truncate"
-                                  title={item.nome_cliente}
-                                >
-                                  {item.nome_cliente || 'Cliente não identificado'}
-                                </div>
-                                {item.codigo_cliente && (
-                                  <div className="text-[11px] text-slate-400 font-mono">
-                                    {item.codigo_cliente}
-                                  </div>
-                                )}
-                              </td>
-                              <td className="p-3 text-right whitespace-nowrap font-bold text-amber-700">
-                                {formatCurrency(Number(item.valor_em_aberto) || 0)}
-                              </td>
-                              <td className="p-3 whitespace-nowrap">
-                                {item.nome_canal ? (
-                                  <div className="space-y-0.5">
-                                    <span className="inline-block text-[11px] font-bold text-[#0B6E99]">
-                                      {item.nome_canal}
-                                    </span>
-                                    {item.deploy && (
-                                      <div className="text-[10px] text-slate-500 font-medium">
-                                        Deploy: {item.deploy}
-                                      </div>
-                                    )}
-                                  </div>
-                                ) : (
-                                  <span className="text-slate-400 text-[11px] italic">—</span>
-                                )}
-                              </td>
-                              <td className="p-3 font-semibold text-slate-900 whitespace-nowrap">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="font-mono text-xs text-[#0B6E99] font-bold">
-                                    {item.numero_pedido}
-                                  </span>
-                                  <span className="text-[11px] text-slate-400">
-                                    / L{item.linha}
-                                  </span>
-                                </div>
-                              </td>
-                              <td className="p-3 text-slate-600 whitespace-nowrap">
-                                {item.data_pedido ? formatDate(item.data_pedido) : '-'}
-                              </td>
-                              <td className="p-3 whitespace-nowrap">
-                                {renderTipoClienteBadge(resolveClienteInfo(item).tipo_cliente)}
-                              </td>
-                              <td className="p-3 text-center whitespace-nowrap">
-                                <Badge
-                                  variant="outline"
-                                  className={
-                                    item.status_linha?.toLowerCase() === 'fechada'
-                                      ? 'bg-slate-100 text-slate-600 border-slate-200'
-                                      : 'bg-amber-50 text-amber-700 border-amber-200 font-semibold'
-                                  }
-                                >
-                                  {item.status_linha || 'Aberta'}
-                                </Badge>
-                              </td>
-                              <td className="p-3 text-center whitespace-nowrap text-[11px]">
-                                <div className="flex items-center justify-center gap-2">
-                                  <span
-                                    className={`font-semibold ${
-                                      item.em_estoque > 0 ? 'text-emerald-600' : 'text-slate-400'
-                                    }`}
-                                    title="Em Estoque"
-                                  >
-                                    Est: {formatNumber(item.em_estoque)}
-                                  </span>
-                                  <span className="text-slate-300">|</span>
-                                  <span
-                                    className={`font-semibold ${
-                                      item.em_transito > 0 ? 'text-sky-600' : 'text-slate-400'
-                                    }`}
-                                    title="Em Trânsito"
-                                  >
-                                    Trân: {formatNumber(item.em_transito)}
-                                  </span>
-                                </div>
-                                {renderDepositoInfo(item)}
-                              </td>
-                              <td className="p-3 whitespace-nowrap">
-                                {renderStatusCadastroCell(resolveClienteInfo(item).status_cadastro)}
-                              </td>
-                              <td className="p-3 whitespace-nowrap">
-                                {renderTipoPnCell(resolveClienteInfo(item).tipo_pn)}
-                              </td>
-                              <td className="p-3 min-w-[220px]">
-                                <div className="font-mono text-xs font-semibold text-slate-800">
-                                  {item.codigo_item || '-'}
-                                </div>
-                                <div
-                                  className="text-[11px] text-slate-600 truncate"
-                                  title={item.descricao_item}
-                                >
-                                  {item.descricao_item || '-'}
-                                </div>
-                                {item.grupo_item && (
-                                  <span className="inline-block text-[10px] text-slate-400 uppercase tracking-tight mt-0.5">
-                                    Grupo: {item.grupo_item}
-                                  </span>
-                                )}
-                              </td>
-                              <td className="p-3 text-center whitespace-nowrap">
-                                <div className="font-bold text-slate-900">
-                                  {formatNumber(item.qtd_aberto)}
-                                </div>
-                                <div className="text-[10px] text-slate-400">
-                                  de {formatNumber(item.qtd_solicitada)} ped.
-                                </div>
-                              </td>
-                              <td className="p-3 text-right text-slate-700 whitespace-nowrap font-medium">
-                                {formatCurrency(
-                                  Number(item.preco_apos_desconto) ||
-                                    Number(item.preco_unitario) ||
-                                    0,
-                                )}
-                                {Number(item.desconto_percentual) > 0 && (
-                                  <span className="block text-[10px] text-rose-500">
-                                    -{Math.round(Number(item.desconto_percentual))}%
-                                  </span>
-                                )}
-                              </td>
-                              <td className="p-3 min-w-[170px]">
-                                <div
-                                  className="font-medium text-slate-800 truncate"
-                                  title={item.nome_vendedor}
-                                >
-                                  {item.nome_vendedor || '-'}
-                                </div>
-                              </td>
-                            </tr>
-                          ))}
-                      </React.Fragment>
-                    )
-                  })
-                ) : (
-                  /* MODO DIRETO SEM AGRUPAMENTO */
-                  paginatedPedidos.map((item) => (
-                    <tr
-                      key={item.id}
-                      className="hover:bg-slate-50/80 transition-colors border-b border-slate-100/80"
-                    >
-                      {/* 1. Canal / Deploy (PRIMEIRA COLUNA) */}
-                      <td className="p-3 min-w-[200px]">
-                        <div
-                          className="font-medium text-slate-800 truncate"
-                          title={item.nome_cliente}
-                        >
-                          {item.nome_cliente || 'Cliente não identificado'}
-                        </div>
-                        {item.codigo_cliente && (
-                          <div className="text-[11px] text-slate-400 font-mono">
-                            {item.codigo_cliente}
-                          </div>
-                        )}
-                      </td>
-                      <td className="p-3 text-right whitespace-nowrap font-bold text-amber-700">
-                        {formatCurrency(Number(item.valor_em_aberto) || 0)}
-                      </td>
-                      <td className="p-3 font-semibold text-slate-900 whitespace-nowrap">
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-mono text-xs text-[#0B6E99] font-bold">
-                            {item.numero_pedido}
-                          </span>
-                          <span className="text-[11px] text-slate-400">/ L{item.linha}</span>
-                        </div>
-                      </td>
-                      <td className="p-3 whitespace-nowrap">
-                        {item.nome_canal ? (
-                          <div className="space-y-0.5">
-                            <span className="inline-block text-[11px] font-bold text-[#0B6E99]">
-                              {item.nome_canal}
-                            </span>
-                            {item.deploy && (
-                              <div className="text-[10px] text-slate-500 font-medium">
-                                Deploy: {item.deploy}
-                              </div>
-                            )}
-                          </div>
-                        ) : (
-                          <span className="text-slate-400 text-[11px] italic">—</span>
-                        )}
-                      </td>
-                      <td className="p-3 text-slate-600 whitespace-nowrap">
-                        {item.data_pedido ? formatDate(item.data_pedido) : '-'}
-                      </td>
-                      <td className="p-3 whitespace-nowrap">
-                        {renderTipoClienteBadge(resolveClienteInfo(item).tipo_cliente)}
-                      </td>
-                      <td className="p-3 text-center whitespace-nowrap">
-                        <Badge
-                          variant="outline"
-                          className={
-                            item.status_linha?.toLowerCase() === 'fechada'
-                              ? 'bg-slate-100 text-slate-600 border-slate-200'
-                              : 'bg-amber-50 text-amber-700 border-amber-200 font-semibold'
-                          }
-                        >
-                          {item.status_linha || 'Aberta'}
-                        </Badge>
-                      </td>
-                      <td className="p-3 text-center whitespace-nowrap text-[11px]">
+                      {renderThHeader('Cliente (Código)', 'nome_cliente', '')}
+                      {renderThHeader('Valor em Aberto', 'valor_em_aberto', 'text-right')}
+                      {renderThHeader('Nº Pedido / Linha', 'numero_pedido', '')}
+                      {renderThHeader('Canal / Deploy', 'nome_canal', '')}
+                      {renderThHeader('Data', 'data_pedido', '')}
+                      {renderThHeader('Tipo de Cliente', 'tipo_cliente', '')}
+                      {renderThHeader('Status Linha', 'status_linha', 'text-center', true)}
+                      {renderThHeader('Estoque / Trânsito', 'em_estoque', 'text-center', true)}
+                      {renderThHeader('Status do Cadastro', 'status_cadastro', '')}
+                      {renderThHeader('Tipo de PN', 'tipo_pn', '')}
+                      {renderThHeader('Item', 'codigo_item', '')}
+                      {renderThHeader('Qtde', 'qtd_aberto', 'text-center', true)}
+                      {renderThHeader('Preço', 'preco_apos_desconto', 'text-right')}
+                      {renderThHeader('Vendedor', 'nome_vendedor', '')}
+                    </tr>
+                  )}
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {loading ? (
+                    <tr>
+                      <td
+                        colSpan={viewMode === 'none' || viewMode === 'detalhado' ? 14 : 15}
+                        className="p-8 text-center text-slate-400"
+                      >
                         <div className="flex items-center justify-center gap-2">
-                          <span
-                            className={`font-semibold ${
-                              item.em_estoque > 0 ? 'text-emerald-600' : 'text-slate-400'
-                            }`}
-                            title="Em Estoque"
-                          >
-                            Est: {formatNumber(item.em_estoque)}
-                          </span>
-                          <span className="text-slate-300">|</span>
-                          <span
-                            className={`font-semibold ${
-                              item.em_transito > 0 ? 'text-sky-600' : 'text-slate-400'
-                            }`}
-                            title="Em Trânsito"
-                          >
-                            Trân: {formatNumber(item.em_transito)}
-                          </span>
-                        </div>
-                        {renderDepositoInfo(item)}
-                      </td>
-                      <td className="p-3 whitespace-nowrap">
-                        {renderStatusCadastroCell(resolveClienteInfo(item).status_cadastro)}
-                      </td>
-                      <td className="p-3 whitespace-nowrap">
-                        {renderTipoPnCell(resolveClienteInfo(item).tipo_pn)}
-                      </td>
-                      <td className="p-3 min-w-[220px]">
-                        <div className="font-mono text-xs font-semibold text-slate-800">
-                          {item.codigo_item || '-'}
-                        </div>
-                        <div
-                          className="text-[11px] text-slate-600 truncate"
-                          title={item.descricao_item}
-                        >
-                          {item.descricao_item || '-'}
-                        </div>
-                        {item.grupo_item && (
-                          <span className="inline-block text-[10px] text-slate-400 uppercase tracking-tight mt-0.5">
-                            Grupo: {item.grupo_item}
-                          </span>
-                        )}
-                      </td>
-                      <td className="p-3 text-center whitespace-nowrap">
-                        <div className="font-bold text-slate-900">
-                          {formatNumber(item.qtd_aberto)}
-                        </div>
-                        <div className="text-[10px] text-slate-400">
-                          de {formatNumber(item.qtd_solicitada)} ped.
-                        </div>
-                      </td>
-                      <td className="p-3 text-right text-slate-700 whitespace-nowrap font-medium">
-                        {formatCurrency(
-                          Number(item.preco_apos_desconto) || Number(item.preco_unitario) || 0,
-                        )}
-                        {Number(item.desconto_percentual) > 0 && (
-                          <span className="block text-[10px] text-rose-500">
-                            -{Math.round(Number(item.desconto_percentual))}%
-                          </span>
-                        )}
-                      </td>
-                      <td className="p-3 min-w-[170px]">
-                        <div
-                          className="font-medium text-slate-800 truncate"
-                          title={item.nome_vendedor}
-                        >
-                          {item.nome_vendedor || '-'}
+                          <div className="w-4 h-4 border-2 border-[#0B6E99] border-t-transparent rounded-full animate-spin" />
+                          <span>Carregando pedidos em aberto...</span>
                         </div>
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+                  ) : (
+                      viewMode === 'faturamento'
+                        ? faturamentoGroups.length === 0
+                        : viewMode === 'canal'
+                          ? canalGroups.length === 0
+                          : viewMode === 'cliente'
+                            ? clientGroups.length === 0
+                            : viewMode === 'tipo_cliente'
+                              ? tipoClienteGroups.length === 0
+                              : viewMode === 'pedido'
+                                ? pedidoGroups.length === 0
+                                : paginatedPedidos.length === 0
+                    ) ? (
+                    <tr>
+                      <td
+                        colSpan={viewMode !== 'none' && viewMode !== 'detalhado' ? 14 : 13}
+                        className="p-12 text-center text-slate-400"
+                      >
+                        <AlertCircle className="w-8 h-8 text-slate-300 mx-auto mb-2" />
+                        <p className="font-semibold text-slate-600">
+                          Nenhum pedido em aberto encontrado
+                        </p>
+                        <p className="text-xs text-slate-400 mt-1">
+                          Verifique os filtros selecionados ou importe a planilha do SAP na tela de
+                          importação.
+                        </p>
+                      </td>
+                    </tr>
+                  ) : viewMode === 'faturamento' ? (
+                    /* MODO AGRUPADO / COLAPSÁVEL POR CANAL DE FATURAMENTO */
+                    faturamentoGroups.map((group) => {
+                      const isExpanded = expandedFaturamentos.has(group.key)
+                      return (
+                        <React.Fragment key={group.key}>
+                          {/* Linha Consolidada do Canal de Faturamento (Cabeçalho com soma de todos os valores) */}
+                          <tr
+                            onClick={() => toggleFaturamentoGroup(group.key)}
+                            className={cn(
+                              'cursor-pointer transition-colors border-y border-slate-200/80 font-semibold select-none',
+                              isExpanded
+                                ? 'bg-blue-50/80 hover:bg-blue-100/70 text-slate-900'
+                                : 'bg-slate-50/90 hover:bg-slate-100/80 text-slate-800',
+                            )}
+                            title={
+                              isExpanded
+                                ? 'Clique para recolher pedidos do canal de faturamento'
+                                : 'Clique para expandir pedidos do canal de faturamento'
+                            }
+                          >
+                            {/* Toggle */}
+                            <td className="py-2.5 px-2 text-center align-middle">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  toggleFaturamentoGroup(group.key)
+                                }}
+                                className="p-1 rounded hover:bg-blue-200/60 text-blue-800 focus:outline-hidden transition-colors"
+                              >
+                                {isExpanded ? (
+                                  <ChevronDown className="w-4 h-4 text-[#0B6E99]" />
+                                ) : (
+                                  <ChevronRight className="w-4 h-4 text-slate-500" />
+                                )}
+                              </button>
+                            </td>
+                            <td className="p-3 min-w-[200px]">
+                              <div className="font-bold text-slate-800 text-xs">
+                                {group.totalClientes} cliente(s) distinto(s)
+                              </div>
+                              <div className="text-[11px] text-slate-400">
+                                {group.items.length} itens no canal
+                              </div>
+                            </td>
+                            <td className="p-3 text-right whitespace-nowrap font-black text-blue-900 text-sm bg-blue-100/40">
+                              {formatCurrency(group.totalValorEmAberto)}
+                            </td>
+                            <td className="p-3 whitespace-nowrap min-w-[180px]">
+                              {group.key === 'SEM_FATURAMENTO' ? (
+                                <span className="text-slate-500 font-bold italic">
+                                  Sem Canal de Faturamento
+                                </span>
+                              ) : (
+                                <div className="space-y-0.5">
+                                  <span className="inline-block text-xs font-black text-[#0B6E99]">
+                                    {group.canal_faturamento}
+                                  </span>
+                                  <div className="text-[10px] text-slate-500 font-semibold">
+                                    Canal de Faturamento
+                                  </div>
+                                </div>
+                              )}
+                            </td>
+                            <td className="p-3 font-semibold text-slate-900 whitespace-nowrap">
+                              <Badge
+                                variant="outline"
+                                className="text-xs bg-white text-[#0B6E99] border-sky-200 font-bold"
+                              >
+                                {group.totalPedidos} pedido(s) • {group.totalLinhas} lin.
+                              </Badge>
+                            </td>
+                            <td className="p-3 text-slate-500 whitespace-nowrap text-[11px]">
+                              {isExpanded ? 'Detalhamento ▼' : 'Consolidado ▲'}
+                            </td>
+                            <td className="p-3 text-center text-slate-300">-</td>
+                            <td className="p-3 text-center text-slate-300">-</td>
+                            <td className="p-3 text-center whitespace-nowrap">
+                              <Badge
+                                variant="secondary"
+                                className="text-[10px] font-bold bg-blue-100 text-blue-950 border border-blue-200"
+                              >
+                                {isExpanded ? 'Expandido' : 'Colapsado'}
+                              </Badge>
+                            </td>
+                            <td className="p-3 text-center whitespace-nowrap text-[10px] text-slate-400 font-medium">
+                              {isExpanded ? 'Recolher ▲' : 'Ver pedidos ▼'}
+                            </td>
+                            <td className="p-3 text-center text-slate-300">-</td>
+                            <td className="p-3 text-center text-slate-300">-</td>
+                            <td className="p-3 text-slate-600 text-[11px]">
+                              <span className="font-bold text-slate-800">
+                                {group.totalLinhas} item(ns)
+                              </span>
+                              <span className="text-slate-400 ml-1">pendente(s)</span>
+                            </td>
+                            <td className="p-3 text-center whitespace-nowrap">
+                              <div className="font-extrabold text-slate-900">
+                                {formatNumber(group.totalQtdAberto)}
+                              </div>
+                              <div className="text-[10px] text-slate-400">
+                                de {formatNumber(group.totalQtdSolicitada)} solicit.
+                              </div>
+                            </td>
+                            <td className="p-3 text-right text-slate-600 whitespace-nowrap font-medium text-[11px]">
+                              {group.totalQtdAberto > 0
+                                ? formatCurrency(group.totalValorEmAberto / group.totalQtdAberto)
+                                : '-'}
+                              <span className="block text-[9px] text-slate-400">preço médio</span>
+                            </td>
+                          </tr>
+
+                          {/* Linhas detalhadas quando canal de faturamento expandido */}
+                          {isExpanded &&
+                            group.items.map((item) => (
+                              <tr
+                                key={item.id}
+                                className="bg-white hover:bg-slate-50/80 transition-colors border-b border-slate-100/80"
+                              >
+                                <td className="py-2.5 px-2 text-center text-slate-300">
+                                  <span className="inline-block w-1.5 h-1.5 rounded-full bg-slate-300" />
+                                </td>
+                                <td className="p-3 min-w-[200px]">
+                                  <div
+                                    className="font-medium text-slate-800 truncate"
+                                    title={item.nome_cliente}
+                                  >
+                                    {item.nome_cliente || 'Cliente não identificado'}
+                                  </div>
+                                  {item.codigo_cliente && (
+                                    <div className="text-[11px] text-slate-400 font-mono">
+                                      {item.codigo_cliente}
+                                    </div>
+                                  )}
+                                </td>
+                                <td className="p-3 text-right whitespace-nowrap font-bold text-amber-700">
+                                  {formatCurrency(Number(item.valor_em_aberto) || 0)}
+                                </td>
+                                <td className="p-3 whitespace-nowrap">
+                                  {item.nome_canal ? (
+                                    <div className="space-y-0.5">
+                                      <span className="inline-block text-[11px] font-bold text-[#0B6E99]">
+                                        {item.nome_canal}
+                                      </span>
+                                      {item.deploy && (
+                                        <div className="text-[10px] text-slate-500 font-medium">
+                                          Deploy: {item.deploy}
+                                        </div>
+                                      )}
+                                    </div>
+                                  ) : (
+                                    <span className="text-slate-400 text-[11px] italic">—</span>
+                                  )}
+                                </td>
+                                <td className="p-3 font-semibold text-slate-900 whitespace-nowrap">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="font-mono text-xs text-[#0B6E99] font-bold">
+                                      {item.numero_pedido}
+                                    </span>
+                                    <span className="text-[11px] text-slate-400">
+                                      / L{item.linha}
+                                    </span>
+                                  </div>
+                                </td>
+                                <td className="p-3 text-slate-600 whitespace-nowrap">
+                                  {item.data_pedido ? formatDate(item.data_pedido) : '-'}
+                                </td>
+                                <td className="p-3 whitespace-nowrap">
+                                  {renderTipoClienteBadge(resolveClienteInfo(item).tipo_cliente)}
+                                </td>
+                                <td className="p-3 text-center whitespace-nowrap">
+                                  <Badge
+                                    variant="outline"
+                                    className={
+                                      item.status_linha?.toLowerCase() === 'fechada'
+                                        ? 'bg-slate-100 text-slate-600 border-slate-200'
+                                        : 'bg-amber-50 text-amber-700 border-amber-200 font-semibold'
+                                    }
+                                  >
+                                    {item.status_linha || 'Aberta'}
+                                  </Badge>
+                                </td>
+                                <td className="p-3 text-center whitespace-nowrap text-[11px]">
+                                  <div className="flex items-center justify-center gap-2">
+                                    <span
+                                      className={`font-semibold ${
+                                        item.em_estoque > 0 ? 'text-emerald-600' : 'text-slate-400'
+                                      }`}
+                                      title="Em Estoque"
+                                    >
+                                      Est: {formatNumber(item.em_estoque)}
+                                    </span>
+                                    <span className="text-slate-300">|</span>
+                                    <span
+                                      className={`font-semibold ${
+                                        item.em_transito > 0 ? 'text-sky-600' : 'text-slate-400'
+                                      }`}
+                                      title="Em Trânsito"
+                                    >
+                                      Trân: {formatNumber(item.em_transito)}
+                                    </span>
+                                  </div>
+                                  {renderDepositoInfo(item)}
+                                </td>
+                                <td className="p-3 whitespace-nowrap">
+                                  {renderStatusCadastroCell(
+                                    resolveClienteInfo(item).status_cadastro,
+                                  )}
+                                </td>
+                                <td className="p-3 whitespace-nowrap">
+                                  {renderTipoPnCell(resolveClienteInfo(item).tipo_pn)}
+                                </td>
+                                <td className="p-3 min-w-[220px]">
+                                  <div className="font-mono text-xs font-semibold text-slate-800">
+                                    {item.codigo_item || '-'}
+                                  </div>
+                                  <div
+                                    className="text-[11px] text-slate-600 truncate"
+                                    title={item.descricao_item}
+                                  >
+                                    {item.descricao_item || '-'}
+                                  </div>
+                                  {item.grupo_item && (
+                                    <span className="inline-block text-[10px] text-slate-400 uppercase tracking-tight mt-0.5">
+                                      Grupo: {item.grupo_item}
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="p-3 text-center whitespace-nowrap">
+                                  <div className="font-bold text-slate-900">
+                                    {formatNumber(item.qtd_aberto)}
+                                  </div>
+                                  <div className="text-[10px] text-slate-400">
+                                    de {formatNumber(item.qtd_solicitada)} ped.
+                                  </div>
+                                </td>
+                                <td className="p-3 text-right text-slate-700 whitespace-nowrap font-medium">
+                                  {formatCurrency(
+                                    Number(item.preco_apos_desconto) ||
+                                      Number(item.preco_unitario) ||
+                                      0,
+                                  )}
+                                  {Number(item.desconto_percentual) > 0 && (
+                                    <span className="block text-[10px] text-rose-500">
+                                      -{Math.round(Number(item.desconto_percentual))}%
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="p-3 min-w-[170px]">
+                                  <div
+                                    className="font-medium text-slate-800 truncate"
+                                    title={item.nome_vendedor}
+                                  >
+                                    {item.nome_vendedor || '-'}
+                                  </div>
+                                </td>
+                              </tr>
+                            ))}
+                        </React.Fragment>
+                      )
+                    })
+                  ) : viewMode === 'canal' ? (
+                    /* MODO AGRUPADO / COLAPSÁVEL POR CANAL */
+                    canalGroups.map((group) => {
+                      const isExpanded = expandedCanais.has(group.key)
+                      return (
+                        <React.Fragment key={group.key}>
+                          {/* Linha Consolidada do Canal (Cabeçalho com soma de todos os valores) */}
+                          <tr
+                            onClick={() => toggleCanalGroup(group.key)}
+                            className={cn(
+                              'cursor-pointer transition-colors border-y border-slate-200/80 font-semibold select-none',
+                              isExpanded
+                                ? 'bg-cyan-50/70 hover:bg-cyan-100/60 text-slate-900'
+                                : 'bg-slate-50/90 hover:bg-slate-100/80 text-slate-800',
+                            )}
+                            title={
+                              isExpanded
+                                ? 'Clique para recolher pedidos do canal'
+                                : 'Clique para expandir pedidos do canal'
+                            }
+                          >
+                            {/* Toggle */}
+                            <td className="py-2.5 px-2 text-center align-middle">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  toggleCanalGroup(group.key)
+                                }}
+                                className="p-1 rounded hover:bg-cyan-200/60 text-cyan-800 focus:outline-hidden transition-colors"
+                              >
+                                {isExpanded ? (
+                                  <ChevronDown className="w-4 h-4 text-[#0B6E99]" />
+                                ) : (
+                                  <ChevronRight className="w-4 h-4 text-slate-500" />
+                                )}
+                              </button>
+                            </td>
+                            <td className="p-3 min-w-[200px]">
+                              <div className="font-bold text-slate-800 text-xs">
+                                {group.totalClientes} cliente(s) distinto(s)
+                              </div>
+                              <div className="text-[11px] text-slate-400">
+                                {group.items.length} itens no canal
+                              </div>
+                            </td>
+                            <td className="p-3 text-right whitespace-nowrap font-black text-cyan-900 text-sm bg-cyan-100/40">
+                              {formatCurrency(group.totalValorEmAberto)}
+                            </td>
+                            <td className="p-3 whitespace-nowrap min-w-[180px]">
+                              {group.key === 'SEM_CANAL' ? (
+                                <span className="text-slate-500 font-bold italic">Sem Canal</span>
+                              ) : (
+                                <div className="space-y-0.5">
+                                  <span className="inline-block text-xs font-black text-[#0B6E99]">
+                                    {group.nome_canal}
+                                  </span>
+                                  {group.deploy && (
+                                    <div className="text-[10px] text-slate-500 font-semibold">
+                                      Deploy: {group.deploy}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                            </td>
+                            <td className="p-3 font-semibold text-slate-900 whitespace-nowrap">
+                              <Badge
+                                variant="outline"
+                                className="text-xs bg-white text-[#0B6E99] border-sky-200 font-bold"
+                              >
+                                {group.totalPedidos} pedido(s) • {group.totalLinhas} lin.
+                              </Badge>
+                            </td>
+                            <td className="p-3 text-slate-500 whitespace-nowrap text-[11px]">
+                              {isExpanded ? 'Detalhamento ▼' : 'Consolidado ▲'}
+                            </td>
+                            <td className="p-3 text-center text-slate-300">-</td>
+                            <td className="p-3 text-center text-slate-300">-</td>
+                            <td className="p-3 text-center whitespace-nowrap">
+                              <Badge
+                                variant="secondary"
+                                className="text-[10px] font-bold bg-cyan-100 text-cyan-950 border border-cyan-200"
+                              >
+                                {isExpanded ? 'Expandido' : 'Colapsado'}
+                              </Badge>
+                            </td>
+                            <td className="p-3 text-center whitespace-nowrap text-[10px] text-slate-400 font-medium">
+                              {isExpanded ? 'Recolher ▲' : 'Ver pedidos ▼'}
+                            </td>
+                            <td className="p-3 text-center text-slate-300">-</td>
+                            <td className="p-3 text-center text-slate-300">-</td>
+                            <td className="p-3 text-slate-600 text-[11px]">
+                              <span className="font-bold text-slate-800">
+                                {group.totalLinhas} item(ns)
+                              </span>
+                              <span className="text-slate-400 ml-1">pendente(s)</span>
+                            </td>
+                            <td className="p-3 text-center whitespace-nowrap">
+                              <div className="font-extrabold text-slate-900">
+                                {formatNumber(group.totalQtdAberto)}
+                              </div>
+                              <div className="text-[10px] text-slate-400">
+                                de {formatNumber(group.totalQtdSolicitada)} solicit.
+                              </div>
+                            </td>
+                            <td className="p-3 text-right text-slate-600 whitespace-nowrap font-medium text-[11px]">
+                              {group.totalQtdAberto > 0
+                                ? formatCurrency(group.totalValorEmAberto / group.totalQtdAberto)
+                                : '-'}
+                              <span className="block text-[9px] text-slate-400">preço médio</span>
+                            </td>
+                          </tr>
+
+                          {/* Linhas detalhadas quando canal expandido */}
+                          {isExpanded &&
+                            group.items.map((item) => (
+                              <tr
+                                key={item.id}
+                                className="bg-white hover:bg-slate-50/80 transition-colors border-b border-slate-100/80"
+                              >
+                                <td className="py-2.5 px-2 text-center text-slate-300">
+                                  <span className="inline-block w-1.5 h-1.5 rounded-full bg-slate-300" />
+                                </td>
+                                <td className="p-3 min-w-[200px]">
+                                  <div
+                                    className="font-medium text-slate-800 truncate"
+                                    title={item.nome_cliente}
+                                  >
+                                    {item.nome_cliente || 'Cliente não identificado'}
+                                  </div>
+                                  {item.codigo_cliente && (
+                                    <div className="text-[11px] text-slate-400 font-mono">
+                                      {item.codigo_cliente}
+                                    </div>
+                                  )}
+                                </td>
+                                <td className="p-3 text-right whitespace-nowrap font-bold text-amber-700">
+                                  {formatCurrency(Number(item.valor_em_aberto) || 0)}
+                                </td>
+                                <td className="p-3 whitespace-nowrap">
+                                  {item.nome_canal ? (
+                                    <div className="space-y-0.5">
+                                      <span className="inline-block text-[11px] font-bold text-[#0B6E99]">
+                                        {item.nome_canal}
+                                      </span>
+                                      {item.deploy && (
+                                        <div className="text-[10px] text-slate-500 font-medium">
+                                          Deploy: {item.deploy}
+                                        </div>
+                                      )}
+                                    </div>
+                                  ) : (
+                                    <span className="text-slate-400 text-[11px] italic">—</span>
+                                  )}
+                                </td>
+                                <td className="p-3 font-semibold text-slate-900 whitespace-nowrap">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="font-mono text-xs text-[#0B6E99] font-bold">
+                                      {item.numero_pedido}
+                                    </span>
+                                    <span className="text-[11px] text-slate-400">
+                                      / L{item.linha}
+                                    </span>
+                                  </div>
+                                </td>
+                                <td className="p-3 text-slate-600 whitespace-nowrap">
+                                  {item.data_pedido ? formatDate(item.data_pedido) : '-'}
+                                </td>
+                                <td className="p-3 whitespace-nowrap">
+                                  {renderTipoClienteBadge(resolveClienteInfo(item).tipo_cliente)}
+                                </td>
+                                <td className="p-3 text-center whitespace-nowrap">
+                                  <Badge
+                                    variant="outline"
+                                    className={
+                                      item.status_linha?.toLowerCase() === 'fechada'
+                                        ? 'bg-slate-100 text-slate-600 border-slate-200'
+                                        : 'bg-amber-50 text-amber-700 border-amber-200 font-semibold'
+                                    }
+                                  >
+                                    {item.status_linha || 'Aberta'}
+                                  </Badge>
+                                </td>
+                                <td className="p-3 text-center whitespace-nowrap text-[11px]">
+                                  <div className="flex items-center justify-center gap-2">
+                                    <span
+                                      className={`font-semibold ${
+                                        item.em_estoque > 0 ? 'text-emerald-600' : 'text-slate-400'
+                                      }`}
+                                      title="Em Estoque"
+                                    >
+                                      Est: {formatNumber(item.em_estoque)}
+                                    </span>
+                                    <span className="text-slate-300">|</span>
+                                    <span
+                                      className={`font-semibold ${
+                                        item.em_transito > 0 ? 'text-sky-600' : 'text-slate-400'
+                                      }`}
+                                      title="Em Trânsito"
+                                    >
+                                      Trân: {formatNumber(item.em_transito)}
+                                    </span>
+                                  </div>
+                                  {renderDepositoInfo(item)}
+                                </td>
+                                <td className="p-3 whitespace-nowrap">
+                                  {renderStatusCadastroCell(
+                                    resolveClienteInfo(item).status_cadastro,
+                                  )}
+                                </td>
+                                <td className="p-3 whitespace-nowrap">
+                                  {renderTipoPnCell(resolveClienteInfo(item).tipo_pn)}
+                                </td>
+                                <td className="p-3 min-w-[220px]">
+                                  <div className="font-mono text-xs font-semibold text-slate-800">
+                                    {item.codigo_item || '-'}
+                                  </div>
+                                  <div
+                                    className="text-[11px] text-slate-600 truncate"
+                                    title={item.descricao_item}
+                                  >
+                                    {item.descricao_item || '-'}
+                                  </div>
+                                  {item.grupo_item && (
+                                    <span className="inline-block text-[10px] text-slate-400 uppercase tracking-tight mt-0.5">
+                                      Grupo: {item.grupo_item}
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="p-3 text-center whitespace-nowrap">
+                                  <div className="font-bold text-slate-900">
+                                    {formatNumber(item.qtd_aberto)}
+                                  </div>
+                                  <div className="text-[10px] text-slate-400">
+                                    de {formatNumber(item.qtd_solicitada)} ped.
+                                  </div>
+                                </td>
+                                <td className="p-3 text-right text-slate-700 whitespace-nowrap font-medium">
+                                  {formatCurrency(
+                                    Number(item.preco_apos_desconto) ||
+                                      Number(item.preco_unitario) ||
+                                      0,
+                                  )}
+                                  {Number(item.desconto_percentual) > 0 && (
+                                    <span className="block text-[10px] text-rose-500">
+                                      -{Math.round(Number(item.desconto_percentual))}%
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="p-3 min-w-[170px]">
+                                  <div
+                                    className="font-medium text-slate-800 truncate"
+                                    title={item.nome_vendedor}
+                                  >
+                                    {item.nome_vendedor || '-'}
+                                  </div>
+                                </td>
+                              </tr>
+                            ))}
+                        </React.Fragment>
+                      )
+                    })
+                  ) : viewMode === 'cliente' ? (
+                    /* MODO AGRUPADO / COLAPSÁVEL POR CLIENTE */
+                    clientGroups.map((group) => {
+                      const isExpanded = expandedClients.has(group.key)
+                      return (
+                        <React.Fragment key={group.key}>
+                          {/* Linha Consolidada do Cliente (Cabeçalho com soma de todos os valores) */}
+                          <tr
+                            onClick={() => toggleClientGroup(group.key)}
+                            className={cn(
+                              'cursor-pointer transition-colors border-y border-slate-200/80 font-semibold select-none',
+                              isExpanded
+                                ? 'bg-amber-50/70 hover:bg-amber-100/60 text-slate-900'
+                                : 'bg-slate-50/90 hover:bg-slate-100/80 text-slate-800',
+                            )}
+                            title={
+                              isExpanded
+                                ? 'Clique para recolher pedidos do cliente'
+                                : 'Clique para expandir pedidos do cliente'
+                            }
+                          >
+                            {/* Toggle */}
+                            <td className="py-2.5 px-2 text-center align-middle">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  toggleClientGroup(group.key)
+                                }}
+                                className="p-1 rounded hover:bg-amber-200/60 text-amber-800 focus:outline-hidden transition-colors"
+                              >
+                                {isExpanded ? (
+                                  <ChevronDown className="w-4 h-4 text-amber-700" />
+                                ) : (
+                                  <ChevronRight className="w-4 h-4 text-slate-500" />
+                                )}
+                              </button>
+                            </td>
+                            <td className="p-3 min-w-[200px]">
+                              <div
+                                className="font-extrabold text-slate-900 truncate"
+                                title={group.nome_cliente}
+                              >
+                                {group.nome_cliente}
+                              </div>
+                              {group.codigo_cliente && (
+                                <div className="text-[11px] text-slate-500 font-mono font-bold">
+                                  Cód: {group.codigo_cliente}
+                                </div>
+                              )}
+                            </td>
+                            <td className="p-3 text-right whitespace-nowrap font-black text-amber-800 text-sm bg-amber-100/40">
+                              {formatCurrency(group.totalValorEmAberto)}
+                            </td>
+                            <td className="p-3 whitespace-nowrap min-w-[180px]">
+                              {group.nome_canal ? (
+                                <div className="space-y-0.5">
+                                  <span className="inline-block text-[11px] font-bold text-[#0B6E99]">
+                                    {group.nome_canal}
+                                  </span>
+                                  {group.deploy && (
+                                    <div className="text-[10px] text-slate-500 font-medium">
+                                      Deploy: {group.deploy}
+                                    </div>
+                                  )}
+                                </div>
+                              ) : (
+                                <span className="text-slate-400 text-[11px] italic">—</span>
+                              )}
+                            </td>
+                            <td className="p-3 font-semibold text-slate-900 whitespace-nowrap">
+                              <Badge
+                                variant="outline"
+                                className="text-xs bg-white text-[#0B6E99] border-sky-200 font-bold"
+                              >
+                                {group.totalPedidos} pedido(s) • {group.totalLinhas} lin.
+                              </Badge>
+                            </td>
+                            <td className="p-3 text-slate-500 whitespace-nowrap text-[11px]">
+                              {isExpanded ? 'Detalhamento ▼' : 'Consolidado ▲'}
+                            </td>
+                            <td className="p-3 whitespace-nowrap">
+                              {(() => {
+                                const clientCod = (group.codigo_cliente || '').trim().toUpperCase()
+                                const clientInfo = clientCod
+                                  ? tiposClienteMap[clientCod]
+                                  : undefined
+                                return renderTipoClienteBadge(clientInfo?.tipo_cliente)
+                              })()}
+                            </td>
+                            <td className="p-3 text-center whitespace-nowrap">
+                              <Badge
+                                variant="secondary"
+                                className="text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-200"
+                              >
+                                {isExpanded ? 'Expandido' : 'Colapsado'}
+                              </Badge>
+                            </td>
+                            <td className="p-3 text-center whitespace-nowrap text-[10px] text-slate-400 font-medium">
+                              {isExpanded ? 'Recolher ▲' : 'Ver itens ▼'}
+                            </td>
+                            <td className="p-3 whitespace-nowrap">
+                              {(() => {
+                                const clientCod = (group.codigo_cliente || '').trim().toUpperCase()
+                                const clientInfo = clientCod
+                                  ? tiposClienteMap[clientCod]
+                                  : undefined
+                                return renderStatusCadastroCell(clientInfo?.status_cadastro)
+                              })()}
+                            </td>
+                            <td className="p-3 whitespace-nowrap">
+                              {(() => {
+                                const clientCod = (group.codigo_cliente || '').trim().toUpperCase()
+                                const clientInfo = clientCod
+                                  ? tiposClienteMap[clientCod]
+                                  : undefined
+                                return renderTipoPnCell(clientInfo?.tipo_pn)
+                              })()}
+                            </td>
+                            <td className="p-3 text-slate-600 text-[11px]">
+                              <span className="font-bold text-slate-800">
+                                {group.totalLinhas} item(ns)
+                              </span>
+                              <span className="text-slate-400 ml-1">pendente(s)</span>
+                            </td>
+                            <td className="p-3 text-center whitespace-nowrap">
+                              <div className="font-extrabold text-slate-900">
+                                {formatNumber(group.totalQtdAberto)}
+                              </div>
+                              <div className="text-[10px] text-slate-400">
+                                de {formatNumber(group.totalQtdSolicitada)} solicit.
+                              </div>
+                            </td>
+                            <td className="p-3 text-right text-slate-600 whitespace-nowrap font-medium text-[11px]">
+                              {group.totalQtdAberto > 0
+                                ? formatCurrency(group.totalValorEmAberto / group.totalQtdAberto)
+                                : '-'}
+                              <span className="block text-[9px] text-slate-400">preço médio</span>
+                            </td>
+                            <td className="p-3 min-w-[170px]">
+                              {(() => {
+                                const primeiroItem = group.items[0]
+                                const nomV = primeiroItem?.nome_vendedor
+                                if (!nomV) return <span className="text-slate-300">-</span>
+                                return (
+                                  <div className="font-medium text-slate-800 truncate" title={nomV}>
+                                    {nomV || '-'}
+                                  </div>
+                                )
+                              })()}
+                            </td>
+                          </tr>
+
+                          {/* Linhas detalhadas: cascata Cliente > Status Linha no filtro 'Parcial' */}
+                          {isExpanded &&
+                            (() => {
+                              // A cascata por disponibilidade vale no 'Parcial' e no 'Aberta'.
+                              // (No 'Aberta' nao ha linha fechada, entao esse sub-grupo simplesmente
+                              // nao aparece; sobram Estoque Fisico, Transito e Zero.)
+                              if (
+                                statusLinhaFilter !== 'Parcial' &&
+                                statusLinhaFilter !== 'Aberta' &&
+                                statusLinhaFilter !== 'ComEstoque'
+                              ) {
+                                return group.items.map((item) => (
+                                  <tr
+                                    key={item.id}
+                                    className="bg-white hover:bg-slate-50/80 transition-colors border-b border-slate-100/80"
+                                  >
+                                    <td className="py-2.5 px-2 text-center text-slate-300">
+                                      <span className="inline-block w-1.5 h-1.5 rounded-full bg-slate-300" />
+                                    </td>
+                                    <td className="p-3 min-w-[200px]">
+                                      <div
+                                        className="font-medium text-slate-800 truncate"
+                                        title={item.nome_cliente}
+                                      >
+                                        {item.nome_cliente || 'Cliente não identificado'}
+                                      </div>
+                                      {item.codigo_cliente && (
+                                        <div className="text-[11px] text-slate-400 font-mono">
+                                          {item.codigo_cliente}
+                                        </div>
+                                      )}
+                                    </td>
+                                    <td className="p-3 text-right whitespace-nowrap font-bold text-amber-700">
+                                      {formatCurrency(Number(item.valor_em_aberto) || 0)}
+                                    </td>
+                                    <td className="p-3 whitespace-nowrap">
+                                      {item.nome_canal ? (
+                                        <div className="space-y-0.5">
+                                          <span className="inline-block text-[11px] font-bold text-[#0B6E99]">
+                                            {item.nome_canal}
+                                          </span>
+                                          {item.deploy && (
+                                            <div className="text-[10px] text-slate-500 font-medium">
+                                              Deploy: {item.deploy}
+                                            </div>
+                                          )}
+                                        </div>
+                                      ) : (
+                                        <span className="text-slate-400 text-[11px] italic">—</span>
+                                      )}
+                                    </td>
+                                    <td className="p-3 font-semibold text-slate-900 whitespace-nowrap">
+                                      <div className="flex items-center gap-1.5">
+                                        <span className="font-mono text-xs text-[#0B6E99] font-bold">
+                                          {item.numero_pedido}
+                                        </span>
+                                        <span className="text-[11px] text-slate-400">
+                                          / L{item.linha}
+                                        </span>
+                                      </div>
+                                    </td>
+                                    <td className="p-3 text-slate-600 whitespace-nowrap">
+                                      {item.data_pedido ? formatDate(item.data_pedido) : '-'}
+                                    </td>
+                                    <td className="p-3 whitespace-nowrap">
+                                      {renderTipoClienteBadge(
+                                        resolveClienteInfo(item).tipo_cliente,
+                                      )}
+                                    </td>
+                                    <td className="p-3 text-center whitespace-nowrap">
+                                      <Badge
+                                        variant="outline"
+                                        className={
+                                          item.status_linha?.toLowerCase() === 'fechada'
+                                            ? 'bg-slate-100 text-slate-600 border-slate-200'
+                                            : 'bg-amber-50 text-amber-700 border-amber-200 font-semibold'
+                                        }
+                                      >
+                                        {item.status_linha || 'Aberta'}
+                                      </Badge>
+                                    </td>
+                                    <td className="p-3 text-center whitespace-nowrap text-[11px]">
+                                      <div className="flex items-center justify-center gap-2">
+                                        <span
+                                          className={`font-semibold ${
+                                            item.em_estoque > 0
+                                              ? 'text-emerald-600'
+                                              : 'text-slate-400'
+                                          }`}
+                                          title="Em Estoque"
+                                        >
+                                          Est: {formatNumber(item.em_estoque)}
+                                        </span>
+                                        <span className="text-slate-300">|</span>
+                                        <span
+                                          className={`font-semibold ${
+                                            item.em_transito > 0 ? 'text-sky-600' : 'text-slate-400'
+                                          }`}
+                                          title="Em Trânsito"
+                                        >
+                                          Trân: {formatNumber(item.em_transito)}
+                                        </span>
+                                      </div>
+                                      {renderDepositoInfo(item)}
+                                    </td>
+                                    <td className="p-3 whitespace-nowrap">
+                                      {renderStatusCadastroCell(
+                                        resolveClienteInfo(item).status_cadastro,
+                                      )}
+                                    </td>
+                                    <td className="p-3 whitespace-nowrap">
+                                      {renderTipoPnCell(resolveClienteInfo(item).tipo_pn)}
+                                    </td>
+                                    <td className="p-3 min-w-[220px]">
+                                      <div className="font-mono text-xs font-semibold text-slate-800">
+                                        {item.codigo_item || '-'}
+                                      </div>
+                                      <div
+                                        className="text-[11px] text-slate-600 truncate"
+                                        title={item.descricao_item}
+                                      >
+                                        {item.descricao_item || '-'}
+                                      </div>
+                                      {item.grupo_item && (
+                                        <span className="inline-block text-[10px] text-slate-400 uppercase tracking-tight mt-0.5">
+                                          Grupo: {item.grupo_item}
+                                        </span>
+                                      )}
+                                    </td>
+                                    <td className="p-3 text-center whitespace-nowrap">
+                                      <div className="font-bold text-slate-900">
+                                        {formatNumber(item.qtd_aberto)}
+                                      </div>
+                                      <div className="text-[10px] text-slate-400">
+                                        de {formatNumber(item.qtd_solicitada)} ped.
+                                      </div>
+                                    </td>
+                                    <td className="p-3 text-right text-slate-700 whitespace-nowrap font-medium">
+                                      {formatCurrency(
+                                        Number(item.preco_apos_desconto) ||
+                                          Number(item.preco_unitario) ||
+                                          0,
+                                      )}
+                                      {Number(item.desconto_percentual) > 0 && (
+                                        <span className="block text-[10px] text-rose-500">
+                                          -{Math.round(Number(item.desconto_percentual))}%
+                                        </span>
+                                      )}
+                                    </td>
+                                    <td className="p-3 min-w-[170px]">
+                                      <div
+                                        className="font-medium text-slate-800 truncate"
+                                        title={item.nome_vendedor}
+                                      >
+                                        {item.nome_vendedor || '-'}
+                                      </div>
+                                    </td>
+                                  </tr>
+                                ))
+                              }
+                              // CASCATA: agrupa as linhas do cliente por status — aberta (aguardando
+                              // faturar / em transito) e fechada (item ja entregue ao cliente).
+                              const porStatus: Record<string, typeof group.items> = {
+                                aberta: [],
+                                fechada: [],
+                              }
+                              for (const item of group.items) {
+                                if (normalizaStatusLinha(item) === 'fechada')
+                                  porStatus.fechada.push(item)
+                                else porStatus.aberta.push(item)
+                              }
+                              // Terceiro nivel: 'Aberta' se divide pela disponibilidade do item.
+                              //
+                              // REGRA DO SILVIO (08/12/2026):
+                              //   estoque  = tem saldo físico NO DEPÓSITO 01 (o oficial de vendas)
+                              //   transito = sem físico em 01, mas com trânsito
+                              //   outros   = sem físico e sem trânsito, MAS existe estoque
+                              //              num depósito VENDÁVEL que não é o da linha
+                              //              (20 Itajaí ou 30 Terceiros) — é o caso em que o
+                              //              Comercial pede transferência do 30 para o 01
+                              //   zero     = não existe em lugar nenhum vendável
+                              //
+                              // POR QUE 4 ESTADOS E NÃO 3: o nó antigo "Aberta (Zero)" juntava
+                              // "não tem no meu depósito" com "não tem em lugar nenhum", e era
+                              // por isso que o gerente não achava o item do depósito 30.
+                              // Agora o nó de 'outros' EXIGE que exista estoque em outro
+                              // depósito vendável e diz QUAL (badge "30 · Terceiros: 12 un").
+                              // DEPÓSITO 30 (Silvio, 09/12/2026): a ordem importa e cada linha
+                              // cai em UM nó só, para os totais fecharem.
+                              //   1º tem no 01  -> 'estoque'
+                              //   2º tem trânsito -> 'transito'
+                              //   3º tem no 30 (Terceiros) -> 'dep30'   <-- nó novo
+                              //   4º tem em outro vendável (20) -> 'outros'
+                              //   5º não tem em lugar nenhum -> 'zero'
+                              // O nó do 30 vem antes de 'outros' porque é o caso que ele pediu
+                              // e a fonte é confiável (estoque_sap/OITW); 'outros' continua
+                              // existindo para o depósito 20, cuja contagem vem do payload do SAP.
+                              const disp = (
+                                it: PedidoAberto,
+                              ): 'estoque' | 'transito' | 'dep30' | 'outros' | 'zero' => {
+                                const est = Number(it.em_estoque) || 0
+                                const tra = Number(it.em_transito) || 0
+                                if (est > 0) return 'estoque'
+                                if (tra > 0) return 'transito'
+                                const q30 = Number(it.deposito_30_qtd) || 0
+                                if (q30 > 0) return 'dep30'
+                                const outros = Number(it.em_estoque_outros) || 0
+                                if (outros > 0) return 'outros'
+                                return 'zero'
+                              }
+                              const nos: {
+                                chave: string
+                                titulo: string
+                                descricao: string
+                                linhas: typeof group.items
+                                tom:
+                                  | 'fechada'
+                                  | 'estoque'
+                                  | 'transito'
+                                  | 'dep30'
+                                  | 'outros'
+                                  | 'zero'
+                              }[] = [
+                                {
+                                  chave: 'fechada',
+                                  titulo: 'Fechada',
+                                  descricao: 'item já entregue ao cliente',
+                                  linhas: porStatus.fechada,
+                                  tom: 'fechada',
+                                },
+                                {
+                                  chave: 'aberta-estoque',
+                                  titulo: 'Em Estoque (Depósito 01)',
+                                  descricao: 'disponível no depósito oficial de vendas',
+                                  linhas: porStatus.aberta.filter((i) => disp(i) === 'estoque'),
+                                  tom: 'estoque',
+                                },
+                                {
+                                  chave: 'aberta-transito',
+                                  titulo: 'Aberta (Trânsito)',
+                                  descricao: 'sem estoque físico, produto em trânsito',
+                                  linhas: porStatus.aberta.filter((i) => disp(i) === 'transito'),
+                                  tom: 'transito',
+                                },
+                                {
+                                  chave: 'aberta-dep30',
+                                  titulo: 'Em estoque (Depósito 30)',
+                                  descricao:
+                                    'item dos pedidos deste cliente que existe no Depósito 30 (Terceiros) — dá para transferir para o 01',
+                                  linhas: porStatus.aberta.filter((i) => disp(i) === 'dep30'),
+                                  tom: 'dep30',
+                                },
+                                {
+                                  chave: 'aberta-outros',
+                                  titulo: 'Aberta (zero e outros depósitos)',
+                                  descricao:
+                                    'sem estoque no Depósito 01, disponível em outro depósito vendável',
+                                  linhas: porStatus.aberta.filter((i) => disp(i) === 'outros'),
+                                  tom: 'outros',
+                                },
+                                {
+                                  chave: 'aberta-zero',
+                                  titulo: 'Aberta (Sem estoque em nenhum depósito)',
+                                  descricao:
+                                    'não existe em nenhum depósito vendável (01, 20 ou 30)',
+                                  linhas: porStatus.aberta.filter((i) => disp(i) === 'zero'),
+                                  tom: 'zero',
+                                },
+                              ]
+                              const tomCls = {
+                                fechada: {
+                                  linha: 'bg-slate-100/80 hover:bg-slate-200/70',
+                                  ponto: 'bg-slate-500',
+                                  botao: 'hover:bg-slate-300/60 text-slate-700',
+                                  badge: 'text-slate-600 border-slate-300',
+                                  titulo: 'text-slate-700',
+                                },
+                                estoque: {
+                                  linha: 'bg-emerald-50/80 hover:bg-emerald-100/70',
+                                  ponto: 'bg-emerald-500',
+                                  botao: 'hover:bg-emerald-200/60 text-emerald-800',
+                                  badge: 'text-emerald-800 border-emerald-300',
+                                  titulo: 'text-emerald-900',
+                                },
+                                transito: {
+                                  linha: 'bg-sky-50/80 hover:bg-sky-100/70',
+                                  ponto: 'bg-sky-500',
+                                  botao: 'hover:bg-sky-200/60 text-sky-800',
+                                  badge: 'text-sky-800 border-sky-300',
+                                  titulo: 'text-sky-900',
+                                },
+                                // Âmbar: nem verde (tem no 01), nem azul (vem em
+                                // trânsito), nem vermelho (não existe). É o caso de
+                                // TRANSFERÊNCIA — existe, mas em outro depósito.
+                                // Teal = existe no depósito 30 (Terceiros). É o caso de
+                                // TRANSFERÊNCIA que ele pediu: some no 01, mas está lá.
+                                dep30: {
+                                  linha: 'bg-teal-50/80 hover:bg-teal-100/70',
+                                  ponto: 'bg-teal-500',
+                                  botao: 'hover:bg-teal-200/60 text-teal-900',
+                                  badge: 'text-teal-900 border-teal-400',
+                                  titulo: 'text-teal-900',
+                                },
+                                outros: {
+                                  linha: 'bg-amber-50/80 hover:bg-amber-100/70',
+                                  ponto: 'bg-amber-500',
+                                  botao: 'hover:bg-amber-200/60 text-amber-900',
+                                  badge: 'text-amber-900 border-amber-400',
+                                  titulo: 'text-amber-900',
+                                },
+                                zero: {
+                                  linha: 'bg-rose-50/80 hover:bg-rose-100/70',
+                                  ponto: 'bg-rose-500',
+                                  botao: 'hover:bg-rose-200/60 text-rose-800',
+                                  badge: 'text-rose-800 border-rose-300',
+                                  titulo: 'text-rose-900',
+                                },
+                              }
+                              // Os sub-grupos seguem a ordenacao ativa quando ela e de valor/quantidade;
+                              // caso contrario mantem a ordem natural (fechada, fisico, transito, zero).
+                              const somaDe = (arr: typeof group.items) =>
+                                arr.reduce((s, it) => s + (Number(it.valor_em_aberto) || 0), 0)
+                              const qtdDe = (arr: typeof group.items) =>
+                                arr.reduce((s, it) => s + (Number(it.qtd_aberto) || 0), 0)
+                              const metrica: 'valor' | 'qtd' | null =
+                                sort.field === 'valor_em_aberto'
+                                  ? 'valor'
+                                  : sort.field === 'qtd_aberto'
+                                    ? 'qtd'
+                                    : null
+                              if (metrica) {
+                                const dir = sort.dir === 'desc' ? -1 : 1
+                                nos.sort((a, b) => {
+                                  const va =
+                                    metrica === 'valor' ? somaDe(a.linhas) : qtdDe(a.linhas)
+                                  const vb =
+                                    metrica === 'valor' ? somaDe(b.linhas) : qtdDe(b.linhas)
+                                  return (va - vb) * dir
+                                })
+                              }
+                              return nos.map((no) => {
+                                const linhas = no.linhas
+                                if (linhas.length === 0) return null
+                                const subKey = group.key + '::' + no.chave
+                                const subAberto = expandedStatusLinha.has(subKey)
+                                const cls = tomCls[no.tom]
+                                const totalValor = linhas.reduce(
+                                  (s, it) => s + (Number(it.valor_em_aberto) || 0),
+                                  0,
+                                )
+                                const totalQtdAberto = linhas.reduce(
+                                  (s, it) => s + (Number(it.qtd_aberto) || 0),
+                                  0,
+                                )
+                                return (
+                                  <React.Fragment key={subKey}>
+                                    {/* Sub-cabecalho do status dentro do cliente */}
+                                    <tr
+                                      onClick={() => toggleStatusLinhaGroup(subKey)}
+                                      className={cn(
+                                        'cursor-pointer select-none border-b border-slate-100',
+                                        cls.linha,
+                                      )}
+                                      title={
+                                        no.titulo + ' — ' + no.descricao + '. Clique para recolher.'
+                                      }
+                                    >
+                                      <td className="py-2 px-2 text-center align-middle">
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation()
+                                            toggleStatusLinhaGroup(subKey)
+                                          }}
+                                          className={cn('p-1 rounded transition-colors', cls.botao)}
+                                        >
+                                          {subAberto ? (
+                                            <ChevronDown className="w-3.5 h-3.5" />
+                                          ) : (
+                                            <ChevronRight className="w-3.5 h-3.5" />
+                                          )}
+                                        </button>
+                                      </td>
+                                      <td className="py-2 px-3">
+                                        <div className="flex items-center gap-2">
+                                          <span
+                                            className={cn(
+                                              'inline-block w-2 h-2 rounded-full shrink-0',
+                                              cls.ponto,
+                                            )}
+                                          />
+                                          <span
+                                            className={cn(
+                                              'text-[11px] font-black uppercase tracking-wide',
+                                              cls.titulo,
+                                            )}
+                                          >
+                                            {no.titulo}
+                                          </span>
+                                        </div>
+                                        <div className="text-[10px] text-slate-500 font-medium">
+                                          {no.descricao}
+                                        </div>
+                                      </td>
+                                      <td className="py-2 px-3 text-right whitespace-nowrap font-bold text-slate-700">
+                                        {formatCurrency(totalValor)}
+                                      </td>
+                                      <td className="py-2 px-3" colSpan={12}>
+                                        <div className="flex items-center gap-2 flex-wrap">
+                                          <Badge
+                                            variant="outline"
+                                            className={cn(
+                                              'text-[10px] font-bold bg-white',
+                                              cls.badge,
+                                            )}
+                                          >
+                                            {linhas.length} linha(s)
+                                            {totalQtdAberto > 0
+                                              ? ` • ${formatNumber(totalQtdAberto)} un. a faturar`
+                                              : ''}
+                                          </Badge>
+                                          {/* Onde está o estoque, quando o nó é o de
+                                            transferência: é o que o Comercial precisa
+                                            ver para pedir a transferência do 30 para o 01.
+                                            Ex.: "Disponível no 30 · Terceiros: 12 un". */}
+                                          {no.tom === 'outros' &&
+                                            (() => {
+                                              const porDep: Record<string, number> = {}
+                                              for (let li = 0; li < linhas.length; li++) {
+                                                const d = String(linhas[li].deposito_outros || '')
+                                                const q =
+                                                  Number(linhas[li].deposito_outros_qtd) || 0
+                                                if (d && q > 0) porDep[d] = (porDep[d] || 0) + q
+                                              }
+                                              const chaves = Object.keys(porDep).sort(
+                                                (a, b) => porDep[b] - porDep[a],
+                                              )
+                                              if (chaves.length === 0) return null
+                                              return (
+                                                <Badge
+                                                  variant="outline"
+                                                  className="text-[10px] font-bold bg-amber-100/70 text-amber-900 border-amber-400"
+                                                >
+                                                  {chaves
+                                                    .slice(0, 3)
+                                                    .map(
+                                                      (d) =>
+                                                        `${d} · ${nomeDepositoCurto(d)}: ${formatNumber(porDep[d])} un`,
+                                                    )
+                                                    .join('  |  ')}
+                                                </Badge>
+                                              )
+                                            })()}
+                                          <span className="text-[10px] text-slate-400">
+                                            {subAberto ? 'Recolher ▲' : 'Ver itens ▼'}
+                                          </span>
+                                        </div>
+                                      </td>
+                                    </tr>
+                                    {subAberto &&
+                                      linhas.map((item) => (
+                                        <tr
+                                          key={item.id}
+                                          className="bg-white hover:bg-slate-50/80 transition-colors border-b border-slate-100/80"
+                                        >
+                                          <td className="py-2.5 px-2 text-center text-slate-300">
+                                            <span className="inline-block w-1.5 h-1.5 rounded-full bg-slate-300" />
+                                          </td>
+                                          <td className="p-3 min-w-[200px]">
+                                            <div
+                                              className="font-medium text-slate-800 truncate"
+                                              title={item.nome_cliente}
+                                            >
+                                              {item.nome_cliente || 'Cliente nao identificado'}
+                                            </div>
+                                            {item.codigo_cliente && (
+                                              <div className="text-[11px] text-slate-400 font-mono">
+                                                {item.codigo_cliente}
+                                              </div>
+                                            )}
+                                          </td>
+                                          <td className="p-3 text-right whitespace-nowrap font-bold text-amber-700">
+                                            {formatCurrency(Number(item.valor_em_aberto) || 0)}
+                                          </td>
+                                          <td className="p-3 whitespace-nowrap">
+                                            {item.nome_canal ? (
+                                              <div className="space-y-0.5">
+                                                <span className="inline-block text-[11px] font-bold text-[#0B6E99]">
+                                                  {item.nome_canal}
+                                                </span>
+                                                {item.deploy && (
+                                                  <div className="text-[10px] text-slate-500 font-medium">
+                                                    Deploy: {item.deploy}
+                                                  </div>
+                                                )}
+                                              </div>
+                                            ) : (
+                                              <span className="text-slate-400 text-[11px] italic">
+                                                —
+                                              </span>
+                                            )}
+                                          </td>
+                                          <td className="p-3 font-semibold text-slate-900 whitespace-nowrap">
+                                            <div className="flex items-center gap-1.5">
+                                              <span className="font-mono text-xs text-[#0B6E99] font-bold">
+                                                {item.numero_pedido}
+                                              </span>
+                                              <span className="text-[11px] text-slate-400">
+                                                / L{item.linha}
+                                              </span>
+                                            </div>
+                                          </td>
+                                          <td className="p-3 text-slate-600 whitespace-nowrap">
+                                            {item.data_pedido ? formatDate(item.data_pedido) : '-'}
+                                          </td>
+                                          <td className="p-3 whitespace-nowrap">
+                                            {renderTipoClienteBadge(
+                                              resolveClienteInfo(item).tipo_cliente,
+                                            )}
+                                          </td>
+                                          <td className="p-3 text-center whitespace-nowrap">
+                                            <Badge
+                                              variant="outline"
+                                              className={
+                                                item.status_linha?.toLowerCase() === 'fechada'
+                                                  ? 'bg-slate-100 text-slate-600 border-slate-200'
+                                                  : 'bg-amber-50 text-amber-700 border-amber-200 font-semibold'
+                                              }
+                                            >
+                                              {item.status_linha || 'Aberta'}
+                                            </Badge>
+                                          </td>
+                                          <td className="p-3 text-center whitespace-nowrap text-[11px]">
+                                            <div className="flex items-center justify-center gap-2">
+                                              <span
+                                                className={`font-semibold ${
+                                                  item.em_estoque > 0
+                                                    ? 'text-emerald-600'
+                                                    : 'text-slate-400'
+                                                }`}
+                                                title="Em Estoque"
+                                              >
+                                                Est: {formatNumber(item.em_estoque)}
+                                              </span>
+                                              <span className="text-slate-300">|</span>
+                                              <span
+                                                className={`font-semibold ${
+                                                  item.em_transito > 0
+                                                    ? 'text-sky-600'
+                                                    : 'text-slate-400'
+                                                }`}
+                                                title="Em Transito"
+                                              >
+                                                Tran: {formatNumber(item.em_transito)}
+                                              </span>
+                                            </div>
+                                            {renderDepositoInfo(item)}
+                                          </td>
+                                          <td className="p-3 whitespace-nowrap">
+                                            {renderStatusCadastroCell(
+                                              resolveClienteInfo(item).status_cadastro,
+                                            )}
+                                          </td>
+                                          <td className="p-3 whitespace-nowrap">
+                                            {renderTipoPnCell(resolveClienteInfo(item).tipo_pn)}
+                                          </td>
+                                          <td className="p-3 min-w-[220px]">
+                                            <div className="font-mono text-xs font-semibold text-slate-800">
+                                              {item.codigo_item || '-'}
+                                            </div>
+                                            <div
+                                              className="text-[11px] text-slate-600 truncate"
+                                              title={item.descricao_item}
+                                            >
+                                              {item.descricao_item || '-'}
+                                            </div>
+                                          </td>
+                                          <td className="p-3 text-center whitespace-nowrap">
+                                            <div className="font-bold text-slate-900">
+                                              {formatNumber(item.qtd_aberto)}
+                                            </div>
+                                            <div className="text-[10px] text-slate-400">
+                                              de {formatNumber(item.qtd_solicitada)} ped.
+                                            </div>
+                                          </td>
+                                          <td className="p-3 text-right text-slate-700 whitespace-nowrap font-medium">
+                                            {formatCurrency(
+                                              Number(item.preco_apos_desconto) ||
+                                                Number(item.preco_unitario) ||
+                                                0,
+                                            )}
+                                          </td>
+                                          <td className="p-3 min-w-[170px]">
+                                            <div
+                                              className="font-medium text-slate-800 truncate"
+                                              title={item.nome_vendedor}
+                                            >
+                                              {item.nome_vendedor || '-'}
+                                            </div>
+                                          </td>
+                                        </tr>
+                                      ))}
+                                  </React.Fragment>
+                                )
+                              })
+                            })()}
+                        </React.Fragment>
+                      )
+                    })
+                  ) : viewMode === 'deposito' ? (
+                    /* MODO AGRUPADO / COLAPSÁVEL POR DEPÓSITO DA LINHA DO PEDIDO */
+                    depositoGroups.map((group) => {
+                      const isExpanded = expandedDepositos.has(group.key)
+                      const isSemDep = group.key === 'SEM_DEPOSITO'
+                      const nomeDep = NOMES_DEPOSITO_LINHA[group.deposito]
+                      return (
+                        <React.Fragment key={group.key}>
+                          {/* Linha consolidada do depósito */}
+                          <tr
+                            onClick={() => toggleDepositoGroup(group.key)}
+                            className={cn(
+                              'cursor-pointer transition-colors border-y border-slate-200/80 font-semibold select-none',
+                              isExpanded
+                                ? 'bg-teal-50/80 hover:bg-teal-100/70 text-slate-900'
+                                : isSemDep
+                                  ? 'bg-slate-50/90 hover:bg-slate-100/80 text-slate-600'
+                                  : 'bg-teal-50/40 hover:bg-teal-100/50 text-slate-800',
+                            )}
+                            title={
+                              isExpanded
+                                ? 'Clique para recolher os pedidos deste depósito'
+                                : 'Clique para expandir os pedidos deste depósito'
+                            }
+                          >
+                            <td className="py-2.5 px-2 text-center align-middle">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  toggleDepositoGroup(group.key)
+                                }}
+                                className="p-1 rounded hover:bg-teal-200/60 text-teal-800 focus:outline-hidden transition-colors"
+                              >
+                                {isExpanded ? (
+                                  <ChevronDown className="w-4 h-4 text-teal-700" />
+                                ) : (
+                                  <ChevronRight className="w-4 h-4 text-slate-500" />
+                                )}
+                              </button>
+                            </td>
+
+                            <td className="p-3 min-w-[200px]">
+                              <div className="font-bold text-slate-800 text-xs">
+                                {group.totalClientes} cliente(s) distinto(s)
+                              </div>
+                              <div className="text-[11px] text-slate-400">
+                                {group.items.length} itens no depósito
+                              </div>
+                            </td>
+
+                            <td className="p-3 text-right whitespace-nowrap font-black text-teal-950 text-sm bg-teal-100/50">
+                              {formatCurrency(group.totalValorEmAberto)}
+                            </td>
+
+                            <td className="p-3 text-center text-slate-300">-</td>
+
+                            <td className="p-3 font-semibold text-slate-900 whitespace-nowrap">
+                              <Badge
+                                variant="outline"
+                                className="text-xs bg-white text-teal-800 border-teal-200 font-bold"
+                              >
+                                {group.totalPedidos} pedido(s) • {group.totalLinhas} lin.
+                              </Badge>
+                            </td>
+
+                            <td className="p-3 text-slate-500 whitespace-nowrap text-[11px]">
+                              {isExpanded ? 'Detalhamento ▼' : 'Consolidado ▲'}
+                            </td>
+
+                            <td className="p-3 whitespace-nowrap min-w-[180px]">
+                              {isSemDep ? (
+                                <span className="text-slate-500 font-bold italic">
+                                  Sem depósito
+                                </span>
+                              ) : (
+                                <div className="space-y-0.5">
+                                  <span className="inline-block text-xs font-black text-teal-900">
+                                    {group.deposito}
+                                    {nomeDep ? ` · ${nomeDep}` : ''}
+                                  </span>
+                                  <div className="text-[10px] text-teal-700/80 font-semibold">
+                                    Depósito da linha
+                                  </div>
+                                  {group.incluiOutros && (
+                                    <div className="text-[10px] text-teal-700 font-bold">
+                                      inclui itens de outros depósitos
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                            </td>
+
+                            <td className="p-3 text-center whitespace-nowrap">
+                              <Badge
+                                variant="secondary"
+                                className="text-[10px] font-bold bg-teal-100 text-teal-900 border border-teal-200"
+                              >
+                                {isExpanded ? 'Expandido' : 'Colapsado'}
+                              </Badge>
+                            </td>
+
+                            <td className="p-3 text-center text-slate-300">-</td>
+                            <td className="p-3 text-center text-slate-300">-</td>
+                            <td className="p-3 text-center text-slate-300">-</td>
+
+                            <td className="p-3 text-slate-600 text-[11px]">
+                              <span className="font-bold text-slate-800">
+                                {group.totalLinhas} item(ns)
+                              </span>
+                              <span className="text-slate-400 ml-1">pendente(s)</span>
+                            </td>
+
+                            <td className="p-3 text-center whitespace-nowrap">
+                              <div className="font-extrabold text-slate-900">
+                                {formatNumber(group.totalQtdAberto)}
+                              </div>
+                              <div className="text-[10px] text-slate-400">
+                                de {formatNumber(group.totalQtdSolicitada)} solicit.
+                              </div>
+                            </td>
+
+                            <td className="p-3 text-right text-slate-600 whitespace-nowrap font-medium text-[11px]">
+                              {group.totalQtdAberto > 0
+                                ? formatCurrency(group.totalValorEmAberto / group.totalQtdAberto)
+                                : '-'}
+                              <span className="block text-[9px] text-slate-400">preço médio</span>
+                            </td>
+                          </tr>
+
+                          {/* Linhas detalhadas quando expandido */}
+                          {isExpanded &&
+                            group.items.map((item) => (
+                              <tr
+                                key={item.id}
+                                className="bg-white hover:bg-slate-50/80 transition-colors border-b border-slate-100/80"
+                              >
+                                <td className="py-2.5 px-2 text-center text-slate-300">
+                                  <span className="inline-block w-1.5 h-1.5 rounded-full bg-slate-300" />
+                                </td>
+
+                                <td className="p-3 min-w-[200px]">
+                                  <div
+                                    className="font-medium text-slate-800 truncate"
+                                    title={item.nome_cliente}
+                                  >
+                                    {item.nome_cliente || 'Cliente não identificado'}
+                                  </div>
+                                  {item.codigo_cliente && (
+                                    <div className="text-[11px] text-slate-400 font-mono">
+                                      {item.codigo_cliente}
+                                    </div>
+                                  )}
+                                </td>
+
+                                <td className="p-3 text-right whitespace-nowrap font-bold text-amber-700">
+                                  {formatCurrency(Number(item.valor_em_aberto) || 0)}
+                                </td>
+
+                                <td className="p-3 whitespace-nowrap">
+                                  {item.nome_canal ? (
+                                    <div className="space-y-0.5">
+                                      <span className="inline-block text-[11px] font-bold text-[#0B6E99]">
+                                        {item.nome_canal}
+                                      </span>
+                                      {item.deploy && (
+                                        <div className="text-[10px] text-slate-500 font-medium">
+                                          Deploy: {item.deploy}
+                                        </div>
+                                      )}
+                                    </div>
+                                  ) : (
+                                    <span className="text-slate-400 text-[11px] italic">—</span>
+                                  )}
+                                </td>
+
+                                <td className="p-3 font-semibold text-slate-900 whitespace-nowrap">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="font-mono text-xs text-[#0B6E99] font-bold">
+                                      {item.numero_pedido}
+                                    </span>
+                                    <span className="text-[11px] text-slate-400">
+                                      / L{item.linha}
+                                    </span>
+                                  </div>
+                                </td>
+
+                                <td className="p-3 text-slate-600 whitespace-nowrap">
+                                  {item.data_pedido ? formatDate(item.data_pedido) : '-'}
+                                </td>
+
+                                <td className="p-3 whitespace-nowrap">
+                                  {renderTipoClienteBadge(resolveClienteInfo(item).tipo_cliente)}
+                                </td>
+
+                                <td className="p-3 text-center whitespace-nowrap">
+                                  <Badge
+                                    variant="outline"
+                                    className={
+                                      item.status_linha?.toLowerCase() === 'fechada'
+                                        ? 'bg-slate-100 text-slate-600 border-slate-200'
+                                        : 'bg-amber-50 text-amber-700 border-amber-200 font-semibold'
+                                    }
+                                  >
+                                    {item.status_linha || 'Aberta'}
+                                  </Badge>
+                                </td>
+
+                                <td className="p-3 text-center whitespace-nowrap text-[11px]">
+                                  <div className="flex items-center justify-center gap-2">
+                                    <span
+                                      className={`font-semibold ${item.em_estoque > 0 ? 'text-emerald-600' : 'text-slate-400'}`}
+                                      title="Em Estoque"
+                                    >
+                                      Est: {formatNumber(item.em_estoque)}
+                                    </span>
+                                    <span className="text-slate-300">|</span>
+                                    <span
+                                      className={`font-semibold ${item.em_transito > 0 ? 'text-sky-600' : 'text-slate-400'}`}
+                                      title="Em Trânsito"
+                                    >
+                                      Trân: {formatNumber(item.em_transito)}
+                                    </span>
+                                  </div>
+                                  {renderDepositoInfo(item)}
+                                </td>
+
+                                <td className="p-3 whitespace-nowrap">
+                                  {renderStatusCadastroCell(
+                                    resolveClienteInfo(item).status_cadastro,
+                                  )}
+                                </td>
+
+                                <td className="p-3 whitespace-nowrap">
+                                  {renderTipoPnCell(resolveClienteInfo(item).tipo_pn)}
+                                </td>
+
+                                <td className="p-3 min-w-[220px]">
+                                  <div className="font-mono text-xs font-semibold text-slate-800">
+                                    {item.codigo_item || '-'}
+                                  </div>
+                                  <div
+                                    className="text-[11px] text-slate-600 truncate"
+                                    title={item.descricao_item}
+                                  >
+                                    {item.descricao_item || '-'}
+                                  </div>
+                                </td>
+
+                                <td className="p-3 text-center whitespace-nowrap">
+                                  <div className="font-bold text-slate-900">
+                                    {formatNumber(item.qtd_aberto)}
+                                  </div>
+                                  <div className="text-[10px] text-slate-400">
+                                    de {formatNumber(item.qtd_solicitada)} ped.
+                                  </div>
+                                </td>
+
+                                <td className="p-3 text-right text-slate-700 whitespace-nowrap font-medium">
+                                  {formatCurrency(
+                                    Number(item.preco_apos_desconto) ||
+                                      Number(item.preco_unitario) ||
+                                      0,
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
+                        </React.Fragment>
+                      )
+                    })
+                  ) : viewMode === 'tipo_cliente' ? (
+                    /* MODO AGRUPADO / COLAPSÁVEL POR TIPO DE CLIENTE */
+                    tipoClienteGroups.map((group) => {
+                      const isExpanded = expandedTiposCliente.has(group.key)
+                      const isSemTipo = group.key === 'SEM_TIPO'
+                      return (
+                        <React.Fragment key={group.key}>
+                          {/* Linha Consolidada do Tipo de Cliente (Cabeçalho com soma de todos os valores) */}
+                          <tr
+                            onClick={() => toggleTipoClienteGroup(group.key)}
+                            className={cn(
+                              'cursor-pointer transition-colors border-y border-slate-200/80 font-semibold select-none',
+                              isExpanded
+                                ? 'bg-purple-50/80 hover:bg-purple-100/70 text-slate-900'
+                                : isSemTipo
+                                  ? 'bg-slate-50/90 hover:bg-slate-100/80 text-slate-600'
+                                  : 'bg-purple-50/40 hover:bg-purple-100/50 text-slate-800',
+                            )}
+                            title={
+                              isExpanded
+                                ? 'Clique para recolher pedidos do tipo de cliente'
+                                : 'Clique para expandir pedidos do tipo de cliente'
+                            }
+                          >
+                            {/* Toggle */}
+                            <td className="py-2.5 px-2 text-center align-middle">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  toggleTipoClienteGroup(group.key)
+                                }}
+                                className="p-1 rounded hover:bg-purple-200/60 text-purple-800 focus:outline-hidden transition-colors"
+                              >
+                                {isExpanded ? (
+                                  <ChevronDown className="w-4 h-4 text-purple-700" />
+                                ) : (
+                                  <ChevronRight className="w-4 h-4 text-slate-500" />
+                                )}
+                              </button>
+                            </td>
+
+                            {/* Clientes distintos */}
+                            <td className="p-3 min-w-[200px]">
+                              <div className="font-bold text-slate-800 text-xs">
+                                {group.totalClientes} cliente(s) distinto(s)
+                              </div>
+                              <div className="text-[11px] text-slate-400">
+                                {group.items.length} itens no tipo
+                              </div>
+                            </td>
+
+                            {/* Valor em Aberto (total do tipo) */}
+                            <td className="p-3 text-right whitespace-nowrap font-black text-purple-950 text-sm bg-purple-100/50">
+                              {formatCurrency(group.totalValorEmAberto)}
+                            </td>
+
+                            {/* Canal (consolidado) */}
+                            <td className="p-3 text-center text-slate-300">-</td>
+
+                            <td className="p-3 font-semibold text-slate-900 whitespace-nowrap">
+                              <Badge
+                                variant="outline"
+                                className="text-xs bg-white text-purple-800 border-purple-200 font-bold"
+                              >
+                                {group.totalPedidos} pedido(s) • {group.totalLinhas} lin.
+                              </Badge>
+                            </td>
+
+                            <td className="p-3 text-slate-500 whitespace-nowrap text-[11px]">
+                              {isExpanded ? 'Detalhamento ▼' : 'Consolidado ▲'}
+                            </td>
+
+                            <td className="p-3 whitespace-nowrap min-w-[180px]">
+                              {isSemTipo ? (
+                                <span className="text-slate-500 font-bold italic">Sem tipo</span>
+                              ) : (
+                                <div className="space-y-0.5">
+                                  <span className="inline-block text-xs font-black text-purple-900">
+                                    {group.tipo_cliente}
+                                  </span>
+                                  <div className="text-[10px] text-purple-700/80 font-semibold">
+                                    Tipo de Cliente
+                                  </div>
+                                </div>
+                              )}
+                            </td>
+
+                            {/* Status consolidado (alinhado com Status Linha) */}
+                            <td className="p-3 text-center whitespace-nowrap">
+                              <Badge
+                                variant="secondary"
+                                className="text-[10px] font-bold bg-purple-100 text-purple-900 border border-purple-200"
+                              >
+                                {isExpanded ? 'Expandido' : 'Colapsado'}
+                              </Badge>
+                            </td>
+
+                            {/* Estoque / Trânsito (não se aplica ao consolidado) */}
+                            <td className="p-3 text-center text-slate-300">-</td>
+
+                            {/* Status do Cadastro (não se aplica) */}
+                            <td className="p-3 text-center text-slate-300">-</td>
+
+                            {/* Tipo de PN (não se aplica) */}
+                            <td className="p-3 text-center text-slate-300">-</td>
+
+                            {/* Item */}
+                            <td className="p-3 text-slate-600 text-[11px]">
+                              <span className="font-bold text-slate-800">
+                                {group.totalLinhas} item(ns)
+                              </span>
+                              <span className="text-slate-400 ml-1">pendente(s)</span>
+                            </td>
+
+                            <td className="p-3 text-center whitespace-nowrap">
+                              <div className="font-extrabold text-slate-900">
+                                {formatNumber(group.totalQtdAberto)}
+                              </div>
+                              <div className="text-[10px] text-slate-400">
+                                de {formatNumber(group.totalQtdSolicitada)} solicit.
+                              </div>
+                            </td>
+
+                            <td className="p-3 text-right text-slate-600 whitespace-nowrap font-medium text-[11px]">
+                              {group.totalQtdAberto > 0
+                                ? formatCurrency(group.totalValorEmAberto / group.totalQtdAberto)
+                                : '-'}
+                              <span className="block text-[9px] text-slate-400">preço médio</span>
+                            </td>
+                          </tr>
+                          {/* Linhas detalhadas quando expandido */}
+                          {isExpanded &&
+                            group.items.map((item) => (
+                              <tr
+                                key={item.id}
+                                className="bg-white hover:bg-slate-50/80 transition-colors border-b border-slate-100/80"
+                              >
+                                <td className="py-2.5 px-2 text-center text-slate-300">
+                                  <span className="inline-block w-1.5 h-1.5 rounded-full bg-slate-300" />
+                                </td>
+
+                                {/* Cliente (Código) — PRIMEIRA COLUNA */}
+                                <td className="p-3 min-w-[200px]">
+                                  <div
+                                    className="font-medium text-slate-800 truncate"
+                                    title={item.nome_cliente}
+                                  >
+                                    {item.nome_cliente || 'Cliente não identificado'}
+                                  </div>
+                                  {item.codigo_cliente && (
+                                    <div className="text-[11px] text-slate-400 font-mono">
+                                      {item.codigo_cliente}
+                                    </div>
+                                  )}
+                                </td>
+
+                                {/* Valor em Aberto — SEGUNDA COLUNA */}
+                                <td className="p-3 text-right whitespace-nowrap font-bold text-amber-700">
+                                  {formatCurrency(Number(item.valor_em_aberto) || 0)}
+                                </td>
+
+                                {/* Canal / Deploy */}
+                                <td className="p-3 whitespace-nowrap">
+                                  {item.nome_canal ? (
+                                    <div className="space-y-0.5">
+                                      <span className="inline-block text-[11px] font-bold text-[#0B6E99]">
+                                        {item.nome_canal}
+                                      </span>
+                                      {item.deploy && (
+                                        <div className="text-[10px] text-slate-500 font-medium">
+                                          Deploy: {item.deploy}
+                                        </div>
+                                      )}
+                                    </div>
+                                  ) : (
+                                    <span className="text-slate-400 text-[11px] italic">—</span>
+                                  )}
+                                </td>
+
+                                {/* Pedido / Linha */}
+                                <td className="p-3 font-semibold text-slate-900 whitespace-nowrap">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="font-mono text-xs text-[#0B6E99] font-bold">
+                                      {item.numero_pedido}
+                                    </span>
+                                    <span className="text-[11px] text-slate-400">
+                                      / L{item.linha}
+                                    </span>
+                                  </div>
+                                </td>
+
+                                {/* Data */}
+                                <td className="p-3 text-slate-600 whitespace-nowrap">
+                                  {item.data_pedido ? formatDate(item.data_pedido) : '-'}
+                                </td>
+
+                                {/* Item / Qtde / Preço: movidos para o fim da linha */}
+
+                                {/* Tipo de Cliente */}
+                                <td className="p-3 whitespace-nowrap">
+                                  {renderTipoClienteBadge(resolveClienteInfo(item).tipo_cliente)}
+                                </td>
+
+                                {/* Status Linha */}
+                                <td className="p-3 text-center whitespace-nowrap">
+                                  <Badge
+                                    variant="outline"
+                                    className={
+                                      item.status_linha?.toLowerCase() === 'fechada'
+                                        ? 'bg-slate-100 text-slate-600 border-slate-200'
+                                        : 'bg-amber-50 text-amber-700 border-amber-200 font-semibold'
+                                    }
+                                  >
+                                    {item.status_linha || 'Aberta'}
+                                  </Badge>
+                                </td>
+
+                                {/* Estoque / Trânsito */}
+                                <td className="p-3 text-center whitespace-nowrap text-[11px]">
+                                  <div className="flex items-center justify-center gap-2">
+                                    <span
+                                      className={`font-semibold ${
+                                        item.em_estoque > 0 ? 'text-emerald-600' : 'text-slate-400'
+                                      }`}
+                                      title="Em Estoque"
+                                    >
+                                      Est: {formatNumber(item.em_estoque)}
+                                    </span>
+                                    <span className="text-slate-300">|</span>
+                                    <span
+                                      className={`font-semibold ${
+                                        item.em_transito > 0 ? 'text-sky-600' : 'text-slate-400'
+                                      }`}
+                                      title="Em Trânsito"
+                                    >
+                                      Trân: {formatNumber(item.em_transito)}
+                                    </span>
+                                  </div>
+                                  {renderDepositoInfo(item)}
+                                </td>
+
+                                {/* Status do Cadastro */}
+                                <td className="p-3 whitespace-nowrap">
+                                  {renderStatusCadastroCell(
+                                    resolveClienteInfo(item).status_cadastro,
+                                  )}
+                                </td>
+
+                                {/* Tipo de PN */}
+                                <td className="p-3 whitespace-nowrap">
+                                  {renderTipoPnCell(resolveClienteInfo(item).tipo_pn)}
+                                </td>
+
+                                {/* Item */}
+                                <td className="p-3 min-w-[220px]">
+                                  <div className="font-mono text-xs font-semibold text-slate-800">
+                                    {item.codigo_item || '-'}
+                                  </div>
+                                  <div
+                                    className="text-[11px] text-slate-600 truncate"
+                                    title={item.descricao_item}
+                                  >
+                                    {item.descricao_item || '-'}
+                                  </div>
+                                  {item.grupo_item && (
+                                    <span className="inline-block text-[10px] text-slate-400 uppercase tracking-tight mt-0.5">
+                                      Grupo: {item.grupo_item}
+                                    </span>
+                                  )}
+                                </td>
+
+                                {/* Qtde */}
+                                <td className="p-3 text-center whitespace-nowrap">
+                                  <div className="font-bold text-slate-900">
+                                    {formatNumber(item.qtd_aberto)}
+                                  </div>
+                                  <div className="text-[10px] text-slate-400">
+                                    de {formatNumber(item.qtd_solicitada)} ped.
+                                  </div>
+                                </td>
+
+                                {/* Preço */}
+                                <td className="p-3 text-right text-slate-700 whitespace-nowrap font-medium">
+                                  {formatCurrency(
+                                    Number(item.preco_apos_desconto) ||
+                                      Number(item.preco_unitario) ||
+                                      0,
+                                  )}
+                                  {Number(item.desconto_percentual) > 0 && (
+                                    <span className="block text-[10px] text-rose-500">
+                                      -{Math.round(Number(item.desconto_percentual))}%
+                                    </span>
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
+                        </React.Fragment>
+                      )
+                    })
+                  ) : viewMode === 'pedido' ? (
+                    /* MODO AGRUPADO / COLAPSÁVEL POR NÚMERO DO PEDIDO */
+                    pedidoGroups.map((group) => {
+                      const isExpanded = expandedPedidos.has(group.key)
+                      return (
+                        <React.Fragment key={group.key}>
+                          {/* Linha Consolidada do Pedido (Cabeçalho com soma de todos os valores) */}
+                          <tr
+                            onClick={() => togglePedidoGroup(group.key)}
+                            className={cn(
+                              'cursor-pointer transition-colors border-y border-slate-200/80 font-semibold select-none',
+                              isExpanded
+                                ? 'bg-indigo-50/70 hover:bg-indigo-100/60 text-slate-900'
+                                : 'bg-slate-50/90 hover:bg-slate-100/80 text-slate-800',
+                            )}
+                            title={
+                              isExpanded
+                                ? 'Clique para recolher as linhas do pedido'
+                                : 'Clique para expandir as linhas do pedido'
+                            }
+                          >
+                            {/* Toggle */}
+                            <td className="py-2.5 px-2 text-center align-middle">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  togglePedidoGroup(group.key)
+                                }}
+                                className="p-1 rounded hover:bg-indigo-200/60 text-indigo-800 focus:outline-hidden transition-colors"
+                              >
+                                {isExpanded ? (
+                                  <ChevronDown className="w-4 h-4 text-[#0B6E99]" />
+                                ) : (
+                                  <ChevronRight className="w-4 h-4 text-slate-500" />
+                                )}
+                              </button>
+                            </td>
+                            <td className="p-3 min-w-[200px]">
+                              {group.nome_cliente ? (
+                                <div>
+                                  <div
+                                    className="font-bold text-slate-800 text-xs truncate"
+                                    title={group.nome_cliente}
+                                  >
+                                    {group.nome_cliente}
+                                  </div>
+                                  {group.codigo_cliente && (
+                                    <div className="text-[11px] text-slate-400 font-mono">
+                                      {group.codigo_cliente}
+                                    </div>
+                                  )}
+                                </div>
+                              ) : (
+                                <span className="text-slate-300">-</span>
+                              )}
+                            </td>
+                            <td className="p-3 text-right whitespace-nowrap font-black text-indigo-900 text-sm bg-indigo-100/40">
+                              {formatCurrency(group.totalValorEmAberto)}
+                            </td>
+                            <td className="p-3 whitespace-nowrap">
+                              {group.nome_canal ? (
+                                <div className="space-y-0.5">
+                                  <span className="inline-block text-[11px] font-bold text-[#0B6E99]">
+                                    {group.nome_canal}
+                                  </span>
+                                  {group.deploy && (
+                                    <div className="text-[10px] text-slate-500 font-medium">
+                                      Deploy: {group.deploy}
+                                    </div>
+                                  )}
+                                </div>
+                              ) : (
+                                <span className="text-slate-400 text-[11px] italic">—</span>
+                              )}
+                            </td>
+                            <td className="p-3 whitespace-nowrap">
+                              {group.key === 'SEM_PEDIDO' ? (
+                                <span className="text-slate-500 font-bold italic">Sem Pedido</span>
+                              ) : (
+                                <div className="flex items-center gap-1.5">
+                                  <span className="font-mono text-xs text-[#0B6E99] font-black">
+                                    {group.numero_pedido}
+                                  </span>
+                                  <Badge
+                                    variant="outline"
+                                    className="text-[10px] bg-white text-[#0B6E99] border-sky-200 font-bold"
+                                  >
+                                    {group.totalLinhas} linha(s)
+                                  </Badge>
+                                </div>
+                              )}
+                            </td>
+                            <td className="p-3 text-slate-600 whitespace-nowrap">
+                              {group.data_pedido ? formatDate(group.data_pedido) : '-'}
+                            </td>
+                            <td className="p-3 text-center text-slate-300">-</td>
+                            <td className="p-3 text-center whitespace-nowrap">
+                              <Badge
+                                variant="secondary"
+                                className="text-[10px] font-bold bg-indigo-100 text-indigo-950 border border-indigo-200"
+                              >
+                                {isExpanded ? 'Expandido' : 'Colapsado'}
+                              </Badge>
+                            </td>
+                            <td className="p-3 text-center whitespace-nowrap text-[10px] text-slate-400 font-medium">
+                              {isExpanded ? 'Recolher ▲' : 'Ver linhas ▼'}
+                            </td>
+                            <td className="p-3 text-center text-slate-300">-</td>
+                            <td className="p-3 text-center text-slate-300">-</td>
+                            <td className="p-3 text-slate-600 text-[11px]">
+                              <span className="font-bold text-slate-800">
+                                {group.totalLinhas} linha(s)
+                              </span>
+                              <span className="text-slate-400 ml-1">pendente(s)</span>
+                            </td>
+                            <td className="p-3 text-center whitespace-nowrap">
+                              <div className="font-extrabold text-slate-900">
+                                {formatNumber(group.totalQtdAberto)}
+                              </div>
+                              <div className="text-[10px] text-slate-400">
+                                de {formatNumber(group.totalQtdSolicitada)} solicit.
+                              </div>
+                            </td>
+                            <td className="p-3 text-right text-slate-600 whitespace-nowrap font-medium text-[11px]">
+                              {group.totalQtdAberto > 0
+                                ? formatCurrency(group.totalValorEmAberto / group.totalQtdAberto)
+                                : '-'}
+                              <span className="block text-[9px] text-slate-400">preço médio</span>
+                            </td>
+                            <td className="p-3 text-center text-slate-300">-</td>
+                          </tr>
+
+                          {/* Linhas detalhadas quando o pedido está expandido */}
+                          {isExpanded &&
+                            group.items.map((item) => (
+                              <tr
+                                key={item.id}
+                                className="bg-white hover:bg-slate-50/80 transition-colors border-b border-slate-100/80"
+                              >
+                                <td className="py-2.5 px-2 text-center text-slate-300">
+                                  <span className="inline-block w-1.5 h-1.5 rounded-full bg-slate-300" />
+                                </td>
+                                <td className="p-3 min-w-[200px]">
+                                  <div
+                                    className="font-medium text-slate-800 truncate"
+                                    title={item.nome_cliente}
+                                  >
+                                    {item.nome_cliente || 'Cliente não identificado'}
+                                  </div>
+                                  {item.codigo_cliente && (
+                                    <div className="text-[11px] text-slate-400 font-mono">
+                                      {item.codigo_cliente}
+                                    </div>
+                                  )}
+                                </td>
+                                <td className="p-3 text-right whitespace-nowrap font-bold text-amber-700">
+                                  {formatCurrency(Number(item.valor_em_aberto) || 0)}
+                                </td>
+                                <td className="p-3 whitespace-nowrap">
+                                  {item.nome_canal ? (
+                                    <div className="space-y-0.5">
+                                      <span className="inline-block text-[11px] font-bold text-[#0B6E99]">
+                                        {item.nome_canal}
+                                      </span>
+                                      {item.deploy && (
+                                        <div className="text-[10px] text-slate-500 font-medium">
+                                          Deploy: {item.deploy}
+                                        </div>
+                                      )}
+                                    </div>
+                                  ) : (
+                                    <span className="text-slate-400 text-[11px] italic">—</span>
+                                  )}
+                                </td>
+                                <td className="p-3 font-semibold text-slate-900 whitespace-nowrap">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="font-mono text-xs text-[#0B6E99] font-bold">
+                                      {item.numero_pedido}
+                                    </span>
+                                    <span className="text-[11px] text-slate-400">
+                                      / L{item.linha}
+                                    </span>
+                                  </div>
+                                </td>
+                                <td className="p-3 text-slate-600 whitespace-nowrap">
+                                  {item.data_pedido ? formatDate(item.data_pedido) : '-'}
+                                </td>
+                                <td className="p-3 whitespace-nowrap">
+                                  {renderTipoClienteBadge(resolveClienteInfo(item).tipo_cliente)}
+                                </td>
+                                <td className="p-3 text-center whitespace-nowrap">
+                                  <Badge
+                                    variant="outline"
+                                    className={
+                                      item.status_linha?.toLowerCase() === 'fechada'
+                                        ? 'bg-slate-100 text-slate-600 border-slate-200'
+                                        : 'bg-amber-50 text-amber-700 border-amber-200 font-semibold'
+                                    }
+                                  >
+                                    {item.status_linha || 'Aberta'}
+                                  </Badge>
+                                </td>
+                                <td className="p-3 text-center whitespace-nowrap text-[11px]">
+                                  <div className="flex items-center justify-center gap-2">
+                                    <span
+                                      className={`font-semibold ${
+                                        item.em_estoque > 0 ? 'text-emerald-600' : 'text-slate-400'
+                                      }`}
+                                      title="Em Estoque"
+                                    >
+                                      Est: {formatNumber(item.em_estoque)}
+                                    </span>
+                                    <span className="text-slate-300">|</span>
+                                    <span
+                                      className={`font-semibold ${
+                                        item.em_transito > 0 ? 'text-sky-600' : 'text-slate-400'
+                                      }`}
+                                      title="Em Trânsito"
+                                    >
+                                      Trân: {formatNumber(item.em_transito)}
+                                    </span>
+                                  </div>
+                                  {renderDepositoInfo(item)}
+                                </td>
+                                <td className="p-3 whitespace-nowrap">
+                                  {renderStatusCadastroCell(
+                                    resolveClienteInfo(item).status_cadastro,
+                                  )}
+                                </td>
+                                <td className="p-3 whitespace-nowrap">
+                                  {renderTipoPnCell(resolveClienteInfo(item).tipo_pn)}
+                                </td>
+                                <td className="p-3 min-w-[220px]">
+                                  <div className="font-mono text-xs font-semibold text-slate-800">
+                                    {item.codigo_item || '-'}
+                                  </div>
+                                  <div
+                                    className="text-[11px] text-slate-600 truncate"
+                                    title={item.descricao_item}
+                                  >
+                                    {item.descricao_item || '-'}
+                                  </div>
+                                  {item.grupo_item && (
+                                    <span className="inline-block text-[10px] text-slate-400 uppercase tracking-tight mt-0.5">
+                                      Grupo: {item.grupo_item}
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="p-3 text-center whitespace-nowrap">
+                                  <div className="font-bold text-slate-900">
+                                    {formatNumber(item.qtd_aberto)}
+                                  </div>
+                                  <div className="text-[10px] text-slate-400">
+                                    de {formatNumber(item.qtd_solicitada)} ped.
+                                  </div>
+                                </td>
+                                <td className="p-3 text-right text-slate-700 whitespace-nowrap font-medium">
+                                  {formatCurrency(
+                                    Number(item.preco_apos_desconto) ||
+                                      Number(item.preco_unitario) ||
+                                      0,
+                                  )}
+                                  {Number(item.desconto_percentual) > 0 && (
+                                    <span className="block text-[10px] text-rose-500">
+                                      -{Math.round(Number(item.desconto_percentual))}%
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="p-3 min-w-[170px]">
+                                  <div
+                                    className="font-medium text-slate-800 truncate"
+                                    title={item.nome_vendedor}
+                                  >
+                                    {item.nome_vendedor || '-'}
+                                  </div>
+                                </td>
+                              </tr>
+                            ))}
+                        </React.Fragment>
+                      )
+                    })
+                  ) : (
+                    /* MODO DIRETO SEM AGRUPAMENTO */
+                    paginatedPedidos.map((item) => (
+                      <tr
+                        key={item.id}
+                        className="hover:bg-slate-50/80 transition-colors border-b border-slate-100/80"
+                      >
+                        {/* 1. Canal / Deploy (PRIMEIRA COLUNA) */}
+                        <td className="p-3 min-w-[200px]">
+                          <div
+                            className="font-medium text-slate-800 truncate"
+                            title={item.nome_cliente}
+                          >
+                            {item.nome_cliente || 'Cliente não identificado'}
+                          </div>
+                          {item.codigo_cliente && (
+                            <div className="text-[11px] text-slate-400 font-mono">
+                              {item.codigo_cliente}
+                            </div>
+                          )}
+                        </td>
+                        <td className="p-3 text-right whitespace-nowrap font-bold text-amber-700">
+                          {formatCurrency(Number(item.valor_em_aberto) || 0)}
+                        </td>
+                        <td className="p-3 font-semibold text-slate-900 whitespace-nowrap">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-mono text-xs text-[#0B6E99] font-bold">
+                              {item.numero_pedido}
+                            </span>
+                            <span className="text-[11px] text-slate-400">/ L{item.linha}</span>
+                          </div>
+                        </td>
+                        <td className="p-3 whitespace-nowrap">
+                          {item.nome_canal ? (
+                            <div className="space-y-0.5">
+                              <span className="inline-block text-[11px] font-bold text-[#0B6E99]">
+                                {item.nome_canal}
+                              </span>
+                              {item.deploy && (
+                                <div className="text-[10px] text-slate-500 font-medium">
+                                  Deploy: {item.deploy}
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-slate-400 text-[11px] italic">—</span>
+                          )}
+                        </td>
+                        <td className="p-3 text-slate-600 whitespace-nowrap">
+                          {item.data_pedido ? formatDate(item.data_pedido) : '-'}
+                        </td>
+                        <td className="p-3 whitespace-nowrap">
+                          {renderTipoClienteBadge(resolveClienteInfo(item).tipo_cliente)}
+                        </td>
+                        <td className="p-3 text-center whitespace-nowrap">
+                          <Badge
+                            variant="outline"
+                            className={
+                              item.status_linha?.toLowerCase() === 'fechada'
+                                ? 'bg-slate-100 text-slate-600 border-slate-200'
+                                : 'bg-amber-50 text-amber-700 border-amber-200 font-semibold'
+                            }
+                          >
+                            {item.status_linha || 'Aberta'}
+                          </Badge>
+                        </td>
+                        <td className="p-3 text-center whitespace-nowrap text-[11px]">
+                          <div className="flex items-center justify-center gap-2">
+                            <span
+                              className={`font-semibold ${
+                                item.em_estoque > 0 ? 'text-emerald-600' : 'text-slate-400'
+                              }`}
+                              title="Em Estoque"
+                            >
+                              Est: {formatNumber(item.em_estoque)}
+                            </span>
+                            <span className="text-slate-300">|</span>
+                            <span
+                              className={`font-semibold ${
+                                item.em_transito > 0 ? 'text-sky-600' : 'text-slate-400'
+                              }`}
+                              title="Em Trânsito"
+                            >
+                              Trân: {formatNumber(item.em_transito)}
+                            </span>
+                          </div>
+                          {renderDepositoInfo(item)}
+                        </td>
+                        <td className="p-3 whitespace-nowrap">
+                          {renderStatusCadastroCell(resolveClienteInfo(item).status_cadastro)}
+                        </td>
+                        <td className="p-3 whitespace-nowrap">
+                          {renderTipoPnCell(resolveClienteInfo(item).tipo_pn)}
+                        </td>
+                        <td className="p-3 min-w-[220px]">
+                          <div className="font-mono text-xs font-semibold text-slate-800">
+                            {item.codigo_item || '-'}
+                          </div>
+                          <div
+                            className="text-[11px] text-slate-600 truncate"
+                            title={item.descricao_item}
+                          >
+                            {item.descricao_item || '-'}
+                          </div>
+                          {item.grupo_item && (
+                            <span className="inline-block text-[10px] text-slate-400 uppercase tracking-tight mt-0.5">
+                              Grupo: {item.grupo_item}
+                            </span>
+                          )}
+                        </td>
+                        <td className="p-3 text-center whitespace-nowrap">
+                          <div className="font-bold text-slate-900">
+                            {formatNumber(item.qtd_aberto)}
+                          </div>
+                          <div className="text-[10px] text-slate-400">
+                            de {formatNumber(item.qtd_solicitada)} ped.
+                          </div>
+                        </td>
+                        <td className="p-3 text-right text-slate-700 whitespace-nowrap font-medium">
+                          {formatCurrency(
+                            Number(item.preco_apos_desconto) || Number(item.preco_unitario) || 0,
+                          )}
+                          {Number(item.desconto_percentual) > 0 && (
+                            <span className="block text-[10px] text-rose-500">
+                              -{Math.round(Number(item.desconto_percentual))}%
+                            </span>
+                          )}
+                        </td>
+                        <td className="p-3 min-w-[170px]">
+                          <div
+                            className="font-medium text-slate-800 truncate"
+                            title={item.nome_vendedor}
+                          >
+                            {item.nome_vendedor || '-'}
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
 
           {/* Paginação */}
