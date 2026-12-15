@@ -225,10 +225,12 @@ const matchesStatusLinha = (
     // que TÊM saldo junto (ex.: pedido 34164 com 22 e 15 em estoque aparecia no
     // Sem Estoque por causa de outra linha zerada).
     //
-    // O "Com Estoque" continua sendo POR PEDIDO (é o que ele definiu em
-    // 11/12/2026: pedido cujas linhas abertas têm saldo). O "Sem Estoque",
-    // para ser útil, tem de mostrar SÓ as linhas sem saldo no 01 e no 30.
-    if (!pedidosComEstoque) return false
+    // O "Com Estoque" continua sendo POR PEDIDO (o que ele definiu em
+    // 11/12/2026). O "Sem Estoque" tem de mostrar SÓ as linhas sem saldo.
+    //
+    // NÃO exigir `pedidosComEstoque` aqui: a chamada agora passa `undefined`
+    // para este filtro (ele não usa mapa de pedido). Exigir o mapa deixava a
+    // tabela VAZIA — foi o que aconteceu na 0.0.843.
     if (normalizaStatusLinha(item) === 'fechada') return false
     return !item.tem_estoque_1_30
   }
