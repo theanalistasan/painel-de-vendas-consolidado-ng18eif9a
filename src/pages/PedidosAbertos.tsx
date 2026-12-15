@@ -115,7 +115,13 @@ type ViewMode =
   | 'vendedor'
   | 'detalhado'
 
-export type StatusLinhaFilter = 'todos' | 'Aberta' | 'Fechada' | 'Parcial' | 'ComEstoque'
+export type StatusLinhaFilter =
+  | 'todos'
+  | 'Aberta'
+  | 'Fechada'
+  | 'Parcial'
+  | 'ComEstoque'
+  | 'SemEstoque'
 
 // Normaliza o status da linha para 'aberta' | 'fechada' ('' quando a linha não tem status).
 const normalizaStatusLinha = (item: PedidoAberto): 'aberta' | 'fechada' | '' => {
@@ -212,6 +218,10 @@ const matchesStatusLinha = (
     if (!pedidosComEstoque) return false
     return pedidosComEstoque.has(String(item.numero_pedido || '').trim())
   }
+  if (filter === 'SemEstoque') {
+    if (!pedidosComEstoque) return false
+    return !pedidosComEstoque.has(String(item.numero_pedido || '').trim())
+  }
   return true
 }
 
@@ -243,6 +253,32 @@ const montaMapaPedidosComEstoque = (items: PedidoAberto[]): Set<string> => {
     if (flags.length > 0 && flags.every(Boolean)) comEstoque.add(ped)
   })
   return comEstoque
+}
+
+/**
+ * O botão "Sem Estoque" (pedido do Silvio, 15/12/2026) é o COMPLEMENTO EXATO
+ * do "Com Estoque": o pedido precisa ter ao menos UMA linha aberta sem saldo
+ * nos depósitos 01 e 30. Usa o MESMO mapa, invertendo o teste do pedido —
+ * assim nenhum pedido fica nos dois botões e nenhum some dos dois.
+ */
+const montaMapaPedidosSemEstoque = (items: PedidoAberto[]): Set<string> => {
+  const abertasPorPedido = new Map<string, boolean[]>()
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]
+    const ped = String(item.numero_pedido || '').trim()
+    if (!ped) continue
+    if (normalizaStatusLinha(item) !== 'aberta') continue
+    const tem = Boolean(item.tem_estoque_1_30)
+    const atual = abertasPorPedido.get(ped)
+    if (atual) atual.push(tem)
+    else abertasPorPedido.set(ped, [tem])
+  }
+  const semEstoque = new Set<string>()
+  abertasPorPedido.forEach((flags, ped) => {
+    // Tem que existir linha aberta E pelo menos uma delas sem saldo no 01/30.
+    if (flags.length > 0 && flags.some((f) => !f)) semEstoque.add(ped)
+  })
+  return semEstoque
 }
 
 interface TipoClienteGroup {
@@ -1115,7 +1151,9 @@ export default function PedidosAbertos() {
         const comEstoque =
           activeStatusLinha === 'ComEstoque'
             ? montaMapaPedidosComEstoque(baseParaParciais)
-            : undefined
+            : activeStatusLinha === 'SemEstoque'
+              ? montaMapaPedidosSemEstoque(baseParaParciais)
+              : undefined
         items = items.filter((item) =>
           matchesStatusLinha(item, activeStatusLinha, parciais, comEstoque),
         )
@@ -1422,7 +1460,8 @@ export default function PedidosAbertos() {
       if (
         statusLinhaFilter === 'Parcial' ||
         statusLinhaFilter === 'Aberta' ||
-        statusLinhaFilter === 'ComEstoque'
+        statusLinhaFilter === 'ComEstoque' ||
+        statusLinhaFilter === 'SemEstoque'
       ) {
         const bucket = (x: PedidoAberto) => {
           if (normalizaStatusLinha(x) === 'fechada') return 0
@@ -2166,7 +2205,11 @@ export default function PedidosAbertos() {
             ? montaMapaPedidosParciais(rows, tiposClienteMap)
             : undefined
         const comEstoqueCsv =
-          statusLinhaFilter === 'ComEstoque' ? montaMapaPedidosComEstoque(rows) : undefined
+          statusLinhaFilter === 'ComEstoque'
+            ? montaMapaPedidosComEstoque(rows)
+            : statusLinhaFilter === 'SemEstoque'
+              ? montaMapaPedidosSemEstoque(rows)
+              : undefined
         rows = rows.filter((item) =>
           matchesStatusLinha(item, statusLinhaFilter, parciais, comEstoqueCsv),
         )
@@ -2981,6 +3024,27 @@ export default function PedidosAbertos() {
                   />
                   Com Estoque
                 </button>
+                {/* SEM ESTOQUE — pedido do Silvio (15/12/2026): complemento do Com
+                    Estoque. Fundo vermelho quando ativo, como ele pediu. */}
+                <button
+                  type="button"
+                  onClick={() => handleStatusLinhaChange('SemEstoque')}
+                  className={cn(
+                    'px-2.5 py-1 text-[11px] font-bold rounded-md transition-all cursor-pointer flex items-center gap-1.5',
+                    statusLinhaFilter === 'SemEstoque'
+                      ? 'bg-rose-600 text-white shadow-xs font-black'
+                      : 'text-rose-700 hover:bg-rose-50',
+                  )}
+                  title="Pedidos em aberto que têm ao menos uma linha aberta SEM saldo nos depósitos 01 e 30"
+                >
+                  <span
+                    className={cn(
+                      'inline-block w-1.5 h-1.5 rounded-full',
+                      statusLinhaFilter === 'SemEstoque' ? 'bg-rose-200' : 'bg-rose-500',
+                    )}
+                  />
+                  Sem Estoque
+                </button>
                 <button
                   type="button"
                   onClick={() => handleStatusLinhaChange('Parcial')}
@@ -3015,6 +3079,12 @@ export default function PedidosAbertos() {
               {statusLinhaFilter === 'ComEstoque' && (
                 <span className="text-[11px] text-emerald-800 bg-emerald-50 font-semibold px-2 py-0.5 rounded border border-emerald-200/80">
                   Filtro ativo: pedidos cujas linhas abertas têm saldo nos depósitos 01 ou 30
+                </span>
+              )}
+              {statusLinhaFilter === 'SemEstoque' && (
+                <span className="text-[11px] text-rose-900 bg-rose-50 font-semibold px-2 py-0.5 rounded border border-rose-200/80">
+                  Filtro ativo: pedidos com ao menos uma linha aberta SEM saldo nos depósitos 01 e
+                  30
                 </span>
               )}
             </div>
