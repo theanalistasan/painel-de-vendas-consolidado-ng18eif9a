@@ -219,8 +219,18 @@ const matchesStatusLinha = (
     return pedidosComEstoque.has(String(item.numero_pedido || '').trim())
   }
   if (filter === 'SemEstoque') {
+    // REGRA POR LINHA (correção de 15/12/2026): o Silvio apontou que este filtro
+    // trazia pedido com item em estoque. A versão anterior olhava o PEDIDO:
+    // "o pedido tem alguma linha sem saldo?" -> entrava inteiro, com as linhas
+    // que TÊM saldo junto (ex.: pedido 34164 com 22 e 15 em estoque aparecia no
+    // Sem Estoque por causa de outra linha zerada).
+    //
+    // O "Com Estoque" continua sendo POR PEDIDO (é o que ele definiu em
+    // 11/12/2026: pedido cujas linhas abertas têm saldo). O "Sem Estoque",
+    // para ser útil, tem de mostrar SÓ as linhas sem saldo no 01 e no 30.
     if (!pedidosComEstoque) return false
-    return !pedidosComEstoque.has(String(item.numero_pedido || '').trim())
+    if (normalizaStatusLinha(item) === 'fechada') return false
+    return !item.tem_estoque_1_30
   }
   return true
 }
@@ -253,32 +263,6 @@ const montaMapaPedidosComEstoque = (items: PedidoAberto[]): Set<string> => {
     if (flags.length > 0 && flags.every(Boolean)) comEstoque.add(ped)
   })
   return comEstoque
-}
-
-/**
- * O botão "Sem Estoque" (pedido do Silvio, 15/12/2026) é o COMPLEMENTO EXATO
- * do "Com Estoque": o pedido precisa ter ao menos UMA linha aberta sem saldo
- * nos depósitos 01 e 30. Usa o MESMO mapa, invertendo o teste do pedido —
- * assim nenhum pedido fica nos dois botões e nenhum some dos dois.
- */
-const montaMapaPedidosSemEstoque = (items: PedidoAberto[]): Set<string> => {
-  const abertasPorPedido = new Map<string, boolean[]>()
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i]
-    const ped = String(item.numero_pedido || '').trim()
-    if (!ped) continue
-    if (normalizaStatusLinha(item) !== 'aberta') continue
-    const tem = Boolean(item.tem_estoque_1_30)
-    const atual = abertasPorPedido.get(ped)
-    if (atual) atual.push(tem)
-    else abertasPorPedido.set(ped, [tem])
-  }
-  const semEstoque = new Set<string>()
-  abertasPorPedido.forEach((flags, ped) => {
-    // Tem que existir linha aberta E pelo menos uma delas sem saldo no 01/30.
-    if (flags.length > 0 && flags.some((f) => !f)) semEstoque.add(ped)
-  })
-  return semEstoque
 }
 
 interface TipoClienteGroup {
@@ -1151,9 +1135,7 @@ export default function PedidosAbertos() {
         const comEstoque =
           activeStatusLinha === 'ComEstoque'
             ? montaMapaPedidosComEstoque(baseParaParciais)
-            : activeStatusLinha === 'SemEstoque'
-              ? montaMapaPedidosSemEstoque(baseParaParciais)
-              : undefined
+            : undefined
         items = items.filter((item) =>
           matchesStatusLinha(item, activeStatusLinha, parciais, comEstoque),
         )
@@ -2205,11 +2187,7 @@ export default function PedidosAbertos() {
             ? montaMapaPedidosParciais(rows, tiposClienteMap)
             : undefined
         const comEstoqueCsv =
-          statusLinhaFilter === 'ComEstoque'
-            ? montaMapaPedidosComEstoque(rows)
-            : statusLinhaFilter === 'SemEstoque'
-              ? montaMapaPedidosSemEstoque(rows)
-              : undefined
+          statusLinhaFilter === 'ComEstoque' ? montaMapaPedidosComEstoque(rows) : undefined
         rows = rows.filter((item) =>
           matchesStatusLinha(item, statusLinhaFilter, parciais, comEstoqueCsv),
         )
@@ -3035,7 +3013,7 @@ export default function PedidosAbertos() {
                       ? 'bg-rose-600 text-white shadow-xs font-black'
                       : 'text-rose-700 hover:bg-rose-50',
                   )}
-                  title="Pedidos em aberto que têm ao menos uma linha aberta SEM saldo nos depósitos 01 e 30"
+                  title="Mostra SOMENTE as linhas abertas sem saldo nos depósitos 01 e 30 (o item a comprar)"
                 >
                   <span
                     className={cn(
@@ -3083,8 +3061,8 @@ export default function PedidosAbertos() {
               )}
               {statusLinhaFilter === 'SemEstoque' && (
                 <span className="text-[11px] text-rose-900 bg-rose-50 font-semibold px-2 py-0.5 rounded border border-rose-200/80">
-                  Filtro ativo: pedidos com ao menos uma linha aberta SEM saldo nos depósitos 01 e
-                  30
+                  Filtro ativo: linhas abertas sem saldo nos depósitos 01 e 30 — é o que falta
+                  comprar
                 </span>
               )}
             </div>
