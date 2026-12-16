@@ -322,6 +322,12 @@ export interface VendasRelatorioTableProps {
   defaultGroupByMode?: RelatorioGroupByMode
   allowedGroupByModes?: RelatorioGroupByMode[]
   hidePagination?: boolean
+  /** Rolagem contínua (pedido do Silvio, 16/12/2026): "permita rolar os dados na
+   *  tela ao invés de criar páginas". Com isto, o rodapé de páginas some e o
+   *  próximo lote é anexado quando a rolagem chega perto do fim. */
+  onLoadMore?: () => void
+  /** true enquanto o próximo lote está vindo (segura disparo duplicado). */
+  loadingMore?: boolean
 }
 
 export function VendasRelatorioTable({
@@ -352,6 +358,8 @@ export function VendasRelatorioTable({
   defaultGroupByMode = 'comissao',
   allowedGroupByModes = ['none', 'jp_class', 'comissao', 'cliente'],
   hidePagination = false,
+  onLoadMore,
+  loadingMore = false,
 }: VendasRelatorioTableProps) {
   const { toast } = useToast()
 
@@ -1321,7 +1329,17 @@ export function VendasRelatorioTable({
             </p>
           </div>
         ) : (
-          <div className="w-full min-w-0 max-w-full overflow-auto max-h-[75vh] relative custom-scrollbar scrollbar-always-visible">
+          <div
+            className="w-full min-w-0 max-w-full overflow-auto max-h-[75vh] relative custom-scrollbar scrollbar-always-visible"
+            onScroll={(e) => {
+              // ROLAGEM CONTÍNUA (Silvio, 16/12/2026): carrega o próximo lote
+              // quando faltam 240px para o fim, para o dado chegar antes de o
+              // usuário bater na última linha.
+              if (!onLoadMore || loadingMore || loading) return
+              const el = e.currentTarget
+              if (el.scrollTop + el.clientHeight >= el.scrollHeight - 240) onLoadMore()
+            }}
+          >
             <table
               className="text-left text-xs border-collapse"
               style={{ minWidth: 'max-content', width: '100%' }}
@@ -1685,11 +1703,50 @@ export function VendasRelatorioTable({
         )}
       </div>
 
+      {/* ROLAGEM CONTÍNUA (pedido do Silvio, 16/12/2026): com onLoadMore o
+          rodapé de páginas sai de cena e este assume — um contador do que já
+          veio e o botão "Carregar mais", além do gatilho por rolagem acima. */}
+      {!hidePagination && onLoadMore && (
+        <div className="p-3 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
+          <div>
+            Mostrando <span className="font-semibold text-slate-800">{items.length}</span> de{' '}
+            <span className="font-semibold text-slate-800">{totalItems}</span>{' '}
+            {isGroupedByNfe ? 'notas fiscais' : 'registros'} — role a tabela para carregar mais
+          </div>
+          {items.length < totalItems ? (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={onLoadMore}
+              disabled={loadingMore || loading}
+              className="h-8 text-xs font-semibold gap-1.5"
+            >
+              {loadingMore ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  Carregando…
+                </>
+              ) : (
+                <>
+                  <ChevronDown className="w-3.5 h-3.5" />
+                  Carregar mais
+                </>
+              )}
+            </Button>
+          ) : (
+            <span className="text-[11px] font-semibold text-emerald-700">
+              Todos os {totalItems} registros carregados
+            </span>
+          )}
+        </div>
+      )}
+
       {/* Paginação da Tabela (nos modos Comissão e JP-Class opera em página única consolidada sem quebra de paginação) */}
       {!hidePagination &&
         groupByMode !== 'comissao' &&
         groupByMode !== 'jp_class' &&
-        !isBackendGrouped && (
+        !isBackendGrouped &&
+        !onLoadMore && (
           <div className="p-4 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
             <div>
               Mostrando{' '}

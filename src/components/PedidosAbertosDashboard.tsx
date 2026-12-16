@@ -181,7 +181,18 @@ export default function PedidosAbertosDashboard({
       if (!orderNum) continue
 
       const valor = Number(item.valor_em_aberto) || 0
-      const estoque = Number(item.em_estoque) || 0
+      // REGRA DO SILVIO (16/12/2026): "Pedidos sem Itens no Estoque" tem de
+      // olhar os DEPÓSITOS 01 e 30, não o depósito da linha do pedido.
+      //
+      // ANTES: `em_estoque` = saldo do depósito DA LINHA (a coleta casa o
+      // WarehouseCode da linha do pedido). Item que existe no 01 mas cuja
+      // linha é envio direto (90) contava como ZERO e inflava este card.
+      //
+      // AGORA: `tem_estoque_1_30`, derivado no backend a partir da estoque_sap
+      // (OITW): verdadeiro com saldo no depósito 01 OU no 30. É a MESMA fonte
+      // dos botões "Com Estoque"/"Sem Estoque" da tabela, então card e filtro
+      // passam a contar igual.
+      const estoque = Boolean(item.tem_estoque_1_30)
 
       let existing = ordersMap.get(orderNum)
       if (!existing) {
@@ -195,7 +206,7 @@ export default function PedidosAbertosDashboard({
 
       existing.valorTotal += valor
       existing.itemsCount += 1
-      if (estoque > 0) {
+      if (estoque) {
         existing.hasEstoque = true
       }
     }
@@ -437,13 +448,19 @@ export default function PedidosAbertosDashboard({
       const status = (item.status_linha || '').trim().toLowerCase()
       const isAberta = status === 'aberta'
 
-      // Estoque físico direto (campo em_estoque). Se não existir, deduz estoque_atual - em_transito
-      const estoqueFisico =
-        item.em_estoque !== undefined && item.em_estoque !== null
-          ? Number(item.em_estoque)
-          : Number(item.estoque_atual || 0) - Number(item.em_transito || 0)
+      // Estoque físico na linha: depósitos 01 e 30, não o depósito da linha
+      // do pedido (regra do Silvio, 16/12/2026).
+      //
+      // ANTES: `em_estoque` (saldo do depósito DA LINHA) com fallback
+      // "estoque_atual - em_transito"; `estoque_atual` não existe em
+      // PedidoAberto, então o fallback dava 0/NaN e o card dependia só do
+      // depósito da linha — o mesmo defeito do card "Sem Itens no Estoque".
+      //
+      // AGORA: `tem_estoque_1_30` (saldo no 01 OU no 30, da estoque_sap/OITW),
+      // a mesma fonte dos botões "Com Estoque" e "Sem Estoque" da tabela.
+      const estoqueFisico = Boolean(item.tem_estoque_1_30)
 
-      const hasFisico = isAberta && estoqueFisico > 0
+      const hasFisico = isAberta && estoqueFisico
       const valor = Number(item.valor_em_aberto) || 0
 
       let existing = ordersMap.get(orderNum)
@@ -635,8 +652,8 @@ export default function PedidosAbertosDashboard({
                       </Badge>
                     </CardTitle>
                     <CardDescription className="text-xs text-slate-500">
-                      Status Linha 'Aberta' com estoque físico atual &gt; 0 (desconsidera em
-                      trânsito)
+                      Status Linha 'Aberta' com saldo nos depósitos 01 ou 30 (estoque físico,
+                      desconsidera trânsito)
                     </CardDescription>
                   </div>
                 </div>
@@ -714,7 +731,7 @@ export default function PedidosAbertosDashboard({
                     Pedidos sem Itens no Estoque
                   </CardTitle>
                   <CardDescription className="text-xs text-slate-500">
-                    Nenhuma linha disponível em estoque (aguardando produção/importação)
+                    Nenhuma linha com saldo nos depósitos 01 ou 30 (aguardando produção/importação)
                   </CardDescription>
                 </div>
               </div>

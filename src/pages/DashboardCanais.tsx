@@ -405,6 +405,10 @@ export default function DashboardCanais() {
   const [relatorioSortDir, setRelatorioSortDir] = useState<SortDirection>('desc')
   const [relatorioLoading, setRelatorioLoading] = useState(false)
   const [relatorioError, setRelatorioError] = useState<string | null>(null)
+  // Rolagem contínua (pedido do Silvio, 16/12/2026): "permita rolar os dados na
+  // tela ao invés de criar páginas". O rodapé deixa de trocar de página e
+  // passa a anexar o lote seguinte quando a rolagem chega perto do fim.
+  const [relatorioLoadingMore, setRelatorioLoadingMore] = useState(false)
   const [relatorioGroupByMode, setRelatorioGroupByMode] = useState<RelatorioGroupByMode>('none')
   const [relatorioExporting, setRelatorioExporting] = useState(false)
   // Progresso do export ano a ano ("Exportando 2024 (2 de 3)…"). Null quando
@@ -478,6 +482,56 @@ export default function DashboardCanais() {
       if (seq === relatorioRequestSeqRef.current) {
         setRelatorioLoading(false)
       }
+    }
+  }
+
+  // ROLAGEM CONTÍNUA (pedido do Silvio, 16/12/2026): "permita rolar os dados na
+  // tela ao invés de criar páginas".
+  //
+  // POR QUE NÃO USO `loadRelatorioVendas` AQUI: ela SUBSTITUI a lista e é
+  // disparada pelo efeito que observa `relatorioPage`. Se eu incrementasse a
+  // página, o efeito recarregaria e jogaria fora o que já estava na tela.
+  // Então o lote seguinte é buscado direto e ANEXADO, sem mexer em
+  // `relatorioPage` — assim a rolagem acumula e o efeito não interfere.
+  const relatorioModoAgrupado =
+    relatorioGroupByMode === 'comissao' ||
+    relatorioGroupByMode === 'jp_class' ||
+    relatorioGroupByMode === 'nfe' ||
+    relatorioGroupByMode === 'pedido' ||
+    relatorioGroupByMode === 'codigo_item' ||
+    relatorioGroupByMode === 'tipo_cliente'
+
+  const handleRelatorioLoadMore = async () => {
+    if (relatorioLoadingMore || relatorioLoading) return
+    if (relatorioVendas.length >= relatorioTotal) return
+    // Nos modos agrupados o backend já devolve o conjunto inteiro: não há
+    // próximo lote para buscar.
+    if (relatorioModoAgrupado) return
+
+    setRelatorioLoadingMore(true)
+    try {
+      const proximaPagina = Math.floor(relatorioVendas.length / relatorioLimit) + 1
+      const res: VendasListResult = await fetchVendasList({
+        page: proximaPagina,
+        perPage: relatorioLimit,
+        sort: `${relatorioSortDir === 'desc' ? '-' : ''}${relatorioSortField}`,
+        filters: filtrosEfetivos as unknown as Record<string, unknown>,
+      })
+
+      // Dedupe por id: se a base mudar entre um lote e outro (coleta de hora
+      // em hora), a mesma linha pode reaparecer na página seguinte e seria
+      // mostrada duas vezes.
+      setRelatorioVendas((prev) => {
+        const vistos = new Set(prev.map((x) => x.id))
+        const novos = (res.items || []).filter((x) => !vistos.has(x.id))
+        return [...prev, ...novos]
+      })
+      if (typeof res.totalItems === 'number') setRelatorioTotal(res.totalItems)
+    } catch (err: unknown) {
+      console.error('[DashboardCanais:loadMoreRelatorio] Erro:', err)
+      setRelatorioError(err instanceof Error ? err.message : 'Falha ao carregar mais registros.')
+    } finally {
+      setRelatorioLoadingMore(false)
     }
   }
 
@@ -1537,6 +1591,8 @@ export default function DashboardCanais() {
                   pageSize={relatorioLimit}
                   totalPages={Math.max(1, Math.ceil(relatorioTotal / relatorioLimit))}
                   onPageChange={setRelatorioPage}
+                  onLoadMore={relatorioModoAgrupado ? undefined : handleRelatorioLoadMore}
+                  loadingMore={relatorioLoadingMore}
                   sortField={relatorioSortField}
                   sortDir={relatorioSortDir}
                   onSort={handleRelatorioSort}
