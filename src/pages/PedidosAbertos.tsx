@@ -215,7 +215,15 @@ const matchesStatusLinha = (
     return pedidosParciais.has(String(item.numero_pedido || '').trim())
   }
   if (filter === 'ComEstoque') {
+    // REGRA DO SILVIO (16/12/2026): "Com Estoque", "Sem Estoque" e "Aberta"
+    // mostram APENAS linhas com status Aberta. Antes, o Com Estoque filtrava
+    // só o PEDIDO: aprovado no mapa, todas as linhas dele apareciam, inclusive
+    // as Fechadas (o print dele mostrou MESMA linha "Fechada" com o filtro
+    // ativo, em pedidos já faturados como o 35426 / ADENILL).
+    // O mapa continua sendo POR PEDIDO (todas as abertas com saldo) — é a
+    // definição dele de 11/12 —, mas a EXIBIÇÃO fica restrita à linha aberta.
     if (!pedidosComEstoque) return false
+    if (st !== 'aberta') return false
     return pedidosComEstoque.has(String(item.numero_pedido || '').trim())
   }
   if (filter === 'SemEstoque') {
