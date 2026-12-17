@@ -129,7 +129,14 @@ export interface MrpItem {
   cobertura_meses: number | null
   status_reposicao: 'repor' | 'atencao' | 'normal' | 'sem_posicao'
   data_carga_estoque: string | null
+  /** CONTAGEM de pedidos em aberto com linha pendente deste item
+   *  (COUNT DISTINCT numero_pedido). Antes guardava a SOMA de unidades,
+   *  então a coluna "Pedidos em Aberto" mostrava quantidade, não pedidos
+   *  (corrigido em 16/12/2026). */
   pedidos_abertos_qtd?: number
+  /** SOMA de unidades em aberto nos pedidos (o que antes vazava para
+   *  `pedidos_abertos_qtd`). */
+  qtd_aberta_pedidos?: number
 }
 
 export interface MrpResult {

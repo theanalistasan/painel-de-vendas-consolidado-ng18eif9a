@@ -1232,7 +1232,12 @@ export default function EstoqueFaltante() {
                       }}
                       labelFormatter={(label: any, payload: any) => {
                         const row = payload?.[0]?.payload
-                        return `${label} - ${row?.descricao_item || ''} (${row?.tem_transito ? 'Com Trânsito' : 'Sem Trânsito'})`
+                        // Pedidos em Aberto (16/12/2026): o backend devolve
+                        // `pedidos_qtd` (COUNT DISTINCT numero_pedido). Antes
+                        // lia-se `pedidos_abertos_qtd`, que NÃO existe neste
+                        // payload — por isso o tooltip dizia sempre 0.
+                        const pa = row?.pedidos_qtd ?? 0
+                        return `${label} - ${row?.descricao_item || ''} (${row?.tem_transito ? 'Com Trânsito' : 'Sem Trânsito'}) · Pedidos em Aberto: ${formatNumber(pa)}`
                       }}
                       contentStyle={{
                         backgroundColor: '#0F172A',
@@ -1309,7 +1314,9 @@ export default function EstoqueFaltante() {
                         // Item 12 do plano: mostra a quantidade de Pedidos em Aberto
                         // de cada item também no Top 20 (o backend já a calcula).
                         const row = payload?.[0]?.payload
-                        const pa = row?.pedidos_abertos_qtd ?? 0
+                        // O campo é `pedidos_qtd` (16/12/2026): `pedidos_abertos_qtd`
+                        // não existe neste payload e o tooltip mostrava 0 sempre.
+                        const pa = row?.pedidos_qtd ?? 0
                         return `${label} - ${row?.descricao_item || ''} (${row?.tem_transito ? 'Com Trânsito' : 'Sem Trânsito'}) · Pedidos em Aberto: ${formatNumber(pa)}`
                       }}
                       contentStyle={{

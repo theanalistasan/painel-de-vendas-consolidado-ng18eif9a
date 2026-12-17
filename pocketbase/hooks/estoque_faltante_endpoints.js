@@ -1274,7 +1274,10 @@ routerAdd(
       const n = parseFloat(v)
       return isNaN(n) ? 0 : n
     }
-
+    const toInt = (v) => {
+      const n = parseInt(v, 10)
+      return isNaN(n) ? 0 : n
+    }
     const body = e.requestInfo().body || {}
     const f = body.filters || {}
     const sqlEsc = (s) => String(s).replace(/'/g, "''")
@@ -1474,9 +1477,20 @@ routerAdd(
         const codsPa = top20Vendidos.map(
           (t) => "'" + String(t.codigo_item).replace(/'/g, "''") + "'",
         )
+        // CONTAGEM DE PEDIDOS, não soma de quantidade (16/12/2026).
+        //
+        // ANTES: `SUM(qtd_aberto) AS tot_pa` gravado em `pedidos_abertos_qtd`.
+        // A coluna da tabela MRP se chama "Pedidos em Aberto", mas o número
+        // exibido era a quantidade de unidades: TE2-5YE mostrava 3 (unidades)
+        // com 1 pedido só, e 1000004546 mostrava 20 com 1 pedido de 20 un.
+        // Confirmado na base: cada um desses códigos tem 1 pedido e 1 linha.
+        //
+        // AGORA: `COUNT(DISTINCT numero_pedido)` em `pedidos_qtd` (o nome diz o
+        // que é) e a soma de unidades segue disponível em `qtd_aberta_pa`.
         const paSql =
           'SELECT codigo_item, ' +
-          'CAST(COALESCE(SUM(qtd_aberto), 0.0) AS REAL) AS tot_pa ' +
+          'COUNT(DISTINCT numero_pedido) AS pedidos_qtd, ' +
+          'CAST(COALESCE(SUM(qtd_aberto), 0.0) AS REAL) AS qtd_aberta_pa ' +
           'FROM pedidos_abertos ' +
           'WHERE codigo_item IN (' +
           codsPa.join(',') +
@@ -1486,20 +1500,24 @@ routerAdd(
         const paRows = arrayOf(
           new DynamicModel({
             codigo_item: '',
-            tot_pa: '',
+            pedidos_qtd: '',
+            qtd_aberta_pa: '',
           }),
         )
         $app.db().newQuery(paSql).all(paRows)
 
-        const paMap = {}
+        const paPedidosMap = {}
+        const paQtdMap = {}
         for (let p = 0; p < paRows.length; p++) {
           const c = (paRows[p].codigo_item || '').trim()
-          paMap[c] = toNum(paRows[p].tot_pa)
+          paPedidosMap[c] = toInt(paRows[p].pedidos_qtd)
+          paQtdMap[c] = toNum(paRows[p].qtd_aberta_pa)
         }
 
         for (let i = 0; i < top20Vendidos.length; i++) {
           const item = top20Vendidos[i]
-          item.pedidos_abertos_qtd = paMap[item.codigo_item] || 0
+          item.pedidos_abertos_qtd = paPedidosMap[item.codigo_item] || 0
+          item.qtd_aberta_pedidos = paQtdMap[item.codigo_item] || 0
         }
       } catch (paErr) {
         console.warn('estoque_faltante mrp pedidos_abertos err:', paErr)
