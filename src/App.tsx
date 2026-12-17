@@ -18,6 +18,7 @@ import RelatorioTecnicoGarantia from './pages/RelatorioTecnicoGarantia'
 import MarketingGarantia from './pages/MarketingGarantia'
 import Canais from './pages/Canais'
 import MeuCadastroVisaoGeral from './pages/MeuCadastroVisaoGeral'
+import FilaValidacao from './pages/FilaValidacao'
 import PaginaReservada, { type MeuCadastroPagina } from './pages/MeuCadastroReservada'
 import Importar from './pages/Importar'
 import Admin from './pages/Admin'
@@ -106,6 +107,9 @@ const App = () => (
                 element={<Navigate to="/meu-cadastro/visao-geral" replace />}
               />
               <Route path="/meu-cadastro/visao-geral" element={<MeuCadastroVisaoGeral />} />
+              {/* Meu Cadastro Roland — Ciclo 2: Fila de validação (rota explícita
+                 ANTES do catch-all :pagina, que cobre as páginas ainda reservadas). */}
+              <Route path="/meu-cadastro/fila-validacao" element={<FilaValidacao />} />
               <Route path="/meu-cadastro/:pagina" element={<PaginaReservadaWrapper />} />
               {/* Rotas protegidas por senha de administrador (AdminGuard) */}
               <Route

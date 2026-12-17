@@ -6,14 +6,16 @@ import { Badge } from '@/components/ui/badge'
 /**
  * Meu Cadastro Roland — Páginas reservadas (Ciclo 1).
  *
- * Fila de validação, Clientes, Cobrança do vendedor e Campanha entram como
+ * Clientes, Cobrança do vendedor e Campanha entram como
  * rotas já navegáveis, mas em ESTADO VAZIO EXPLÍCITO ("em breve neste ciclo").
+ * (A Fila de validação saiu deste grupo no Ciclo 2: tem tela própria em
+ * src/pages/FilaValidacao.tsx, rota /meu-cadastro/fila-validacao.)
  * Nenhum dado fictício, nenhum número inventado — a fonte de dados de cada uma
  * (coleções proposta_cliente, portal_acesso, cobranca_vendedor) já existe no
  * backend e será ligada nos próximos ciclos.
  */
 
-export type MeuCadastroPagina = 'fila-validacao' | 'clientes' | 'cobranca' | 'campanha'
+export type MeuCadastroPagina = 'clientes' | 'cobranca' | 'campanha'
 
 interface PaginaReservadaProps {
   pagina: MeuCadastroPagina
@@ -29,18 +31,6 @@ const CONFIG: Record<
     oQueVem: string[]
   }
 > = {
-  'fila-validacao': {
-    titulo: 'Fila de validação',
-    descricao:
-      'Fila de propostas de correção cadastral (SAP × Cliente) aguardando aprovação do cliente.',
-    etapa: 'Reconciliação / Propostas',
-    colecao: 'proposta_cliente',
-    oQueVem: [
-      'Importação das divergências SAP × Cliente por card_code',
-      'Aprovação/recusa campo a campo (campo, valor_sap, valor_cliente)',
-      'Rastreio de aprovador e enviado_em por proposta',
-    ],
-  },
   clientes: {
     titulo: 'Clientes',
     descricao: 'Cadastro dos clientes por canal, com acesso via link mágico ao portal.',
