@@ -1,6 +1,6 @@
 /* Main App Component - Handles routing (using react-router-dom), query client and other providers - use this file to add all routes */
 import React from 'react'
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
+import { BrowserRouter, Routes, Route, Navigate, useParams } from 'react-router-dom'
 import { Toaster } from '@/components/ui/toaster'
 import { Toaster as Sonner } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
@@ -17,6 +17,8 @@ import EstoqueReal from './pages/EstoqueReal'
 import RelatorioTecnicoGarantia from './pages/RelatorioTecnicoGarantia'
 import MarketingGarantia from './pages/MarketingGarantia'
 import Canais from './pages/Canais'
+import MeuCadastroVisaoGeral from './pages/MeuCadastroVisaoGeral'
+import PaginaReservada, { type MeuCadastroPagina } from './pages/MeuCadastroReservada'
 import Importar from './pages/Importar'
 import Admin from './pages/Admin'
 import Usuarios from './pages/Usuarios'
@@ -44,6 +46,17 @@ import MaintenanceScreen, { useManutencao } from '@/components/MaintenanceScreen
  * A verificação é pública e roda também sem sessão: o aviso precisa aparecer
  * para quem está no login quando a atualização começa.
  */
+const PAGINAS_VALIDAS = new Set<string>(['fila-validacao', 'clientes', 'cobranca', 'campanha'])
+
+const PaginaReservadaWrapper: React.FC = () => {
+  // useParams precisa estar dentro de um componente (App é só composição de rotas).
+  const { pagina } = useParams<{ pagina: string }>()
+  if (!pagina || !PAGINAS_VALIDAS.has(pagina)) {
+    return <Navigate to="/meu-cadastro/visao-geral" replace />
+  }
+  return <PaginaReservada pagina={pagina as MeuCadastroPagina} />
+}
+
 const MaintenanceGate = ({ children }: { children: React.ReactNode }) => {
   const { estado, ativo } = useManutencao()
   return (
@@ -85,6 +98,15 @@ const App = () => (
               <Route path="/registro-garantia/marketing" element={<MarketingGarantia />} />
               {/* Módulo de Manutenção de Canais aberto a todos os perfis autenticados */}
               <Route path="/canais" element={<Canais />} />
+              {/* Meu Cadastro Roland — Ciclo 1: submenu de Manutenção de Canais.
+                 Apenas Visão geral tem conteúdo real; as demais 4 páginas entram
+                 com estado vazio ("em breve neste ciclo"), sem dados inventados. */}
+              <Route
+                path="/meu-cadastro"
+                element={<Navigate to="/meu-cadastro/visao-geral" replace />}
+              />
+              <Route path="/meu-cadastro/visao-geral" element={<MeuCadastroVisaoGeral />} />
+              <Route path="/meu-cadastro/:pagina" element={<PaginaReservadaWrapper />} />
               {/* Rotas protegidas por senha de administrador (AdminGuard) */}
               <Route
                 path="/importar"

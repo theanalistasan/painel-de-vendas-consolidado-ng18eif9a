@@ -568,6 +568,7 @@ export default function EstoqueFaltante() {
         totalDep01: number
         totalDep30: number
         totalPedidosAbertos: number
+        totalItensAbertos: number
         itensComPosicao: number
       }
     >()
@@ -586,6 +587,7 @@ export default function EstoqueFaltante() {
           totalDep01: 0,
           totalDep30: 0,
           totalPedidosAbertos: 0,
+          totalItensAbertos: 0,
           itensComPosicao: 0,
         }
         map.set(gName, grp)
@@ -601,6 +603,7 @@ export default function EstoqueFaltante() {
         grp.totalDep30 += item.deposito_30_qtd || 0
       }
       grp.totalPedidosAbertos += item.pedidos_abertos_qtd || 0
+      grp.totalItensAbertos += item.qtd_aberta_pedidos || 0
     }
 
     // Ordenação interna dos itens de cada grupo conforme mrpSortField e mrpSortDirection
@@ -859,6 +862,7 @@ export default function EstoqueFaltante() {
             : 'Sem posição',
           'Em Trânsito': item.tem_posicao_estoque ? (item.em_transito ?? 0) : 'Sem posição',
           'Pedidos em Aberto': item.pedidos_abertos_qtd ?? 0,
+          'Itens em Aberto (un)': item.qtd_aberta_pedidos ?? 0,
           'Cobertura (meses)':
             item.tem_posicao_estoque && item.cobertura_meses !== null
               ? item.cobertura_meses > 99
@@ -2344,7 +2348,7 @@ export default function EstoqueFaltante() {
                         onClick={() => handleMrpSort('pedidos_abertos_qtd')}
                       >
                         <div className="flex items-center justify-center gap-1.5">
-                          <span>Pedidos em Aberto</span>
+                          <span>Pedidos Abertos / Itens</span>
                           {mrpSortField === 'pedidos_abertos_qtd' ? (
                             mrpSortDirection === 'asc' ? (
                               <ArrowUp className="w-3.5 h-3.5 text-[#0B6E99]" />
@@ -2491,9 +2495,15 @@ export default function EstoqueFaltante() {
                               </td>
                               <td className="p-3 text-center font-bold">
                                 {group.totalPedidosAbertos > 0 ? (
-                                  <Badge className="bg-amber-100 text-amber-900 border-amber-300 font-bold text-[10px]">
-                                    {formatNumber(group.totalPedidosAbertos)}
-                                  </Badge>
+                                  <div className="flex flex-col items-center gap-0.5">
+                                    <Badge className="bg-amber-100 text-amber-900 border-amber-300 font-bold text-[10px]">
+                                      {formatNumber(group.totalPedidosAbertos)}{' '}
+                                      {group.totalPedidosAbertos === 1 ? 'pedido' : 'pedidos'}
+                                    </Badge>
+                                    <span className="text-[10px] font-semibold text-slate-600">
+                                      {formatNumber(group.totalItensAbertos)} un
+                                    </span>
+                                  </div>
                                 ) : (
                                   <span className="text-slate-400 font-normal">0</span>
                                 )}
@@ -2506,6 +2516,12 @@ export default function EstoqueFaltante() {
                             {isExpanded &&
                               group.items.map((row, idx) => {
                                 const paQtd = row.pedidos_abertos_qtd ?? 0
+                                // PEDIDOS + ITENS (pedido do Silvio, 17/12/2026): a coluna
+                                // "Pedidos em Aberto" mostrava só a contagem de pedidos
+                                // (D-UAP-7WH = 4), sem dizer quantas unidades estao
+                                // pendentes. `qtd_aberta_pedidos` traz a soma de
+                                // qtd_aberto desses mesmos pedidos (4 pedidos, 10 un).
+                                const paItens = row.qtd_aberta_pedidos ?? 0
                                 return (
                                   <tr
                                     key={row.codigo_item}
@@ -2583,9 +2599,15 @@ export default function EstoqueFaltante() {
                                     </td>
                                     <td className="p-3 text-center">
                                       {paQtd > 0 ? (
-                                        <Badge className="bg-amber-100 hover:bg-amber-200 text-amber-900 border-amber-300 font-bold text-[10px]">
-                                          {formatNumber(paQtd)}
-                                        </Badge>
+                                        <div className="flex flex-col items-center gap-0.5">
+                                          <Badge className="bg-amber-100 hover:bg-amber-200 text-amber-900 border-amber-300 font-bold text-[10px]">
+                                            {formatNumber(paQtd)}{' '}
+                                            {paQtd === 1 ? 'pedido' : 'pedidos'}
+                                          </Badge>
+                                          <span className="text-[10px] font-semibold text-slate-600">
+                                            {formatNumber(paItens)} un
+                                          </span>
+                                        </div>
                                       ) : (
                                         <span className="text-slate-400">0</span>
                                       )}

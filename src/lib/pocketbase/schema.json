@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-14T19:17:24.646Z",
+  "generatedAt": "2026-12-17T19:57:44.050Z",
   "collections": [
     {
       "name": "users",
@@ -2266,6 +2266,327 @@
         "CREATE INDEX `idx_vh_netsales_data` ON `vendas_historico` (tem_netsales, data_lancamento DESC)",
         "CREATE INDEX `idx_vh_data_carga` ON `vendas_historico` (data_carga)",
         "CREATE INDEX `idx_historico_serial_equipamento` ON `vendas_historico` (serial_equipamento)"
+      ]
+    },
+    {
+      "name": "portal_acesso",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": null,
+        "update": null,
+        "delete": null
+      },
+      "fields": [
+        {
+          "name": "card_code",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "token",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "canal",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "enviado_em",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "expira_em",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "usado_em",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": [
+        "CREATE UNIQUE INDEX idx_pa_token ON portal_acesso (token)",
+        "CREATE INDEX idx_pa_card_code ON portal_acesso (card_code)",
+        "CREATE INDEX idx_pa_expira_em ON portal_acesso (expira_em)"
+      ]
+    },
+    {
+      "name": "portal_sessao",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": null,
+        "update": null,
+        "delete": null
+      },
+      "fields": [
+        {
+          "name": "token",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "card_code",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "iniciada_em",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "ultimo_acesso",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": [
+        "CREATE INDEX idx_ps_token ON portal_sessao (token)",
+        "CREATE INDEX idx_ps_card_code ON portal_sessao (card_code)",
+        "CREATE INDEX idx_ps_ultimo_acesso ON portal_sessao (ultimo_acesso)"
+      ]
+    },
+    {
+      "name": "proposta_cliente",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": null,
+        "update": null,
+        "delete": null
+      },
+      "fields": [
+        {
+          "name": "card_code",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "campo",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "valor_sap",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "valor_cliente",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "enviado_em",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "status",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "aprovador",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": [
+        "CREATE INDEX idx_pc_card_campo ON proposta_cliente (card_code, campo)",
+        "CREATE INDEX idx_pc_status ON proposta_cliente (status)",
+        "CREATE INDEX idx_pc_enviado_em ON proposta_cliente (enviado_em)"
+      ]
+    },
+    {
+      "name": "cobranca_vendedor",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": null,
+        "update": null,
+        "delete": null
+      },
+      "fields": [
+        {
+          "name": "vendedor",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "periodo",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "pendentes",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "contatados",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "atualizados",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": [
+        "CREATE INDEX idx_cv_vendedor_periodo ON cobranca_vendedor (vendedor, periodo)",
+        "CREATE INDEX idx_cv_periodo ON cobranca_vendedor (periodo)"
+      ]
+    },
+    {
+      "name": "indicador_etapa",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": null,
+        "update": null,
+        "delete": null
+      },
+      "fields": [
+        {
+          "name": "etapa",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "indicador",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "valor",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "meta",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "medido_em",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": [
+        "CREATE UNIQUE INDEX idx_ie_etapa_indicador_medido ON indicador_etapa (etapa, indicador, medido_em)",
+        "CREATE INDEX idx_ie_etapa ON indicador_etapa (etapa)",
+        "CREATE INDEX idx_ie_medido_em ON indicador_etapa (medido_em)"
       ]
     }
   ]

@@ -51,6 +51,7 @@ export default function Layout() {
   const [dashboardOpen, setDashboardOpen] = useState(true)
   const [gestaoOpen, setGestaoOpen] = useState(false)
   const [garantiaOpen, setGarantiaOpen] = useState(true)
+  const [meuCadastroOpen, setMeuCadastroOpen] = useState(false)
   const location = useLocation()
   const navigate = useNavigate()
 
@@ -59,6 +60,14 @@ export default function Layout() {
   const isEstoqueRealActive = location.pathname === '/estoque-real'
   const isCanaisPageActive = location.pathname === '/canais'
   const isFiltrosGlobaisActive = location.pathname === '/dashboard/filtros'
+
+  // Meu Cadastro Roland — submenu de Manutenção de Canais (Ciclo 1).
+  const isMeuCadastroActive = location.pathname.startsWith('/meu-cadastro')
+  const isMeuCadastroVisaoGeralActive = location.pathname === '/meu-cadastro/visao-geral'
+  const isMeuCadastroFilaValidacaoActive = location.pathname === '/meu-cadastro/fila-validacao'
+  const isMeuCadastroClientesActive = location.pathname === '/meu-cadastro/clientes'
+  const isMeuCadastroCobrancaActive = location.pathname === '/meu-cadastro/cobranca'
+  const isMeuCadastroCampanhaActive = location.pathname === '/meu-cadastro/campanha'
 
   const isDashboardActive =
     location.pathname === '/' ||
@@ -99,6 +108,13 @@ export default function Layout() {
       setDashboardOpen(true)
     }
   }, [isDashboardActive])
+
+  // Manutenção de Canais: manter o submenu Meu Cadastro Roland aberto quando estiver dentro dele
+  useEffect(() => {
+    if (isMeuCadastroActive) {
+      setMeuCadastroOpen(true)
+    }
+  }, [isMeuCadastroActive])
 
   // Garantir que se a rota atual for do módulo Gestão, o submenu fica expandido
   useEffect(() => {
@@ -416,7 +432,7 @@ export default function Layout() {
                       to="/canais"
                       className={cn(
                         'flex items-center gap-2.5 px-3 py-2 rounded-full text-xs font-medium transition-all duration-150',
-                        isCanaisPageActive
+                        isCanaisPageActive || isMeuCadastroActive
                           ? 'bg-[#0B6E99] text-white font-bold shadow-xs'
                           : 'text-slate-400 hover:text-white hover:bg-slate-800/60',
                       )}
@@ -424,6 +440,57 @@ export default function Layout() {
                       <Network className="w-3.5 h-3.5 shrink-0" />
                       <span className="truncate">Manutenção de Canais</span>
                     </NavLink>
+
+                    {/* Meu Cadastro Roland — submenu dentro de Manutenção de Canais (Ciclo 1).
+                        Somente "Visão geral" tem conteúdo real; as demais 4 entradas abrem
+                        estado vazio ("em breve neste ciclo"), sem dados inventados. */}
+                    <button
+                      type="button"
+                      onClick={() => setMeuCadastroOpen((prev) => !prev)}
+                      aria-expanded={meuCadastroOpen}
+                      className={cn(
+                        'w-full flex items-center justify-between rounded-full text-xs font-medium transition-all duration-150 pl-8 pr-3 py-2',
+                        isMeuCadastroActive
+                          ? 'bg-slate-800/90 text-white font-bold'
+                          : 'text-slate-400 hover:text-white hover:bg-slate-800/60',
+                      )}
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <ClipboardCheck className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">Meu Cadastro Roland</span>
+                      </span>
+                      <ChevronDown
+                        className={cn(
+                          'w-3.5 h-3.5 transition-transform duration-200 text-slate-400',
+                          meuCadastroOpen ? 'rotate-180' : '',
+                        )}
+                      />
+                    </button>
+
+                    {meuCadastroOpen && (
+                      <div className="ml-8 pl-3 border-l border-slate-800 space-y-1">
+                        {[
+                          { to: '/meu-cadastro/visao-geral', label: 'Visão geral', active: isMeuCadastroVisaoGeralActive },
+                          { to: '/meu-cadastro/fila-validacao', label: 'Fila de validação', active: isMeuCadastroFilaValidacaoActive },
+                          { to: '/meu-cadastro/clientes', label: 'Clientes', active: isMeuCadastroClientesActive },
+                          { to: '/meu-cadastro/cobranca', label: 'Cobrança do vendedor', active: isMeuCadastroCobrancaActive },
+                          { to: '/meu-cadastro/campanha', label: 'Campanha', active: isMeuCadastroCampanhaActive },
+                        ].map((item) => (
+                          <NavLink
+                            key={item.to}
+                            to={item.to}
+                            className={cn(
+                              'flex items-center px-3 py-1.5 rounded-full text-[11px] font-medium transition-all duration-150',
+                              item.active
+                                ? 'bg-[#0B6E99] text-white font-bold shadow-xs'
+                                : 'text-slate-400 hover:text-white hover:bg-slate-800/60',
+                            )}
+                          >
+                            <span className="truncate">{item.label}</span>
+                          </NavLink>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
