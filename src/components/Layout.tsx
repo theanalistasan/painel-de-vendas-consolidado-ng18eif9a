@@ -22,6 +22,7 @@ import {
   AlertTriangle,
   SlidersHorizontal,
   Boxes,
+  ClipboardCheck,
   ShieldCheck,
   Wrench,
   Megaphone,
