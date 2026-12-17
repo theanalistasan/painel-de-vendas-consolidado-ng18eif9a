@@ -1545,6 +1545,15 @@ routerAdd(
         // Agora: soma por item, e só dos depósitos VENDÁVEIS (1, 20, 30). O
         // restante (110 A-Baixar, 100 Uso e Consumo, 12 Garantia Descarte) não
         // é estoque disponível para venda e inflaria a cobertura em meses.
+        // DEPÓSITO 1 E DEPÓSITO 30 SEPARADOS (pedido do Silvio, 17/12/2026).
+        //
+        // A tela precisa mostrar quanto de cada item está no 01 e quanto está
+        // no 30, tanto em colunas da tabela MRP quanto como barras separadas
+        // do gráfico. O total continua sendo a soma dos VENDÁVEIS (1, 20, 30)
+        // para a coluna "Estoque Atual" e para a cobertura em meses — incluir
+        // 110 (A-Baixar), 100 (Uso e Consumo) ou 12 (Garantia Descarte) inflaria
+        // a cobertura com estoque que não vai para venda.
+        //
         // O depósito vem normalizado na coleta ('01' -> '1'), então comparar
         // com '1','20','30' é o certo aqui.
         const cods = top20Vendidos.map((t) => "'" + String(t.codigo_item).replace(/'/g, "''") + "'")
@@ -1552,6 +1561,8 @@ routerAdd(
           'SELECT codigo_item, ' +
           'CAST(SUM(COALESCE(quantidade_estoque, 0.0)) AS REAL) AS qtd_est, ' +
           'CAST(SUM(COALESCE(em_transito, 0.0)) AS REAL) AS em_tr, ' +
+          "CAST(SUM(CASE WHEN TRIM(COALESCE(deposito,'')) = '1' THEN COALESCE(quantidade_estoque, 0.0) ELSE 0 END) AS REAL) AS qtd_dep1, " +
+          "CAST(SUM(CASE WHEN TRIM(COALESCE(deposito,'')) = '30' THEN COALESCE(quantidade_estoque, 0.0) ELSE 0 END) AS REAL) AS qtd_dep30, " +
           'MAX(data_carga) AS data_carga ' +
           'FROM estoque_sap WHERE codigo_item IN (' +
           cods.join(',') +
@@ -1563,6 +1574,8 @@ routerAdd(
             codigo_item: '',
             qtd_est: '',
             em_tr: '',
+            qtd_dep1: '',
+            qtd_dep30: '',
             data_carga: '',
           }),
         )
@@ -1574,6 +1587,8 @@ routerAdd(
           estMap[c] = {
             estoque: toNum(eRows[j].qtd_est),
             transito: toNum(eRows[j].em_tr),
+            dep1: toNum(eRows[j].qtd_dep1),
+            dep30: toNum(eRows[j].qtd_dep30),
             data_carga: eRows[j].data_carga || '',
           }
           if (!ultimaCargaEstoque && eRows[j].data_carga) {
@@ -1588,9 +1603,10 @@ routerAdd(
             const pos = estMap[c]
             item.estoque_atual = pos.estoque
             item.em_transito = pos.transito
+            item.deposito_01_qtd = pos.dep1
+            item.deposito_30_qtd = pos.dep30
             item.tem_posicao_estoque = true
             item.data_carga_estoque = pos.data_carga
-
             if (item.media_mensal > 0) {
               const cob = pos.estoque / item.media_mensal
               item.cobertura_meses = parseFloat(cob.toFixed(2))

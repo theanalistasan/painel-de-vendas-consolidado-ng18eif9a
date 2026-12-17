@@ -565,6 +565,8 @@ export default function EstoqueFaltante() {
         totalValorVendido6m: number
         totalEstoqueAtual: number
         totalEmTransito: number
+        totalDep01: number
+        totalDep30: number
         totalPedidosAbertos: number
         itensComPosicao: number
       }
@@ -581,6 +583,8 @@ export default function EstoqueFaltante() {
           totalValorVendido6m: 0,
           totalEstoqueAtual: 0,
           totalEmTransito: 0,
+          totalDep01: 0,
+          totalDep30: 0,
           totalPedidosAbertos: 0,
           itensComPosicao: 0,
         }
@@ -593,6 +597,8 @@ export default function EstoqueFaltante() {
         grp.itensComPosicao += 1
         grp.totalEstoqueAtual += item.estoque_atual || 0
         grp.totalEmTransito += item.em_transito || 0
+        grp.totalDep01 += item.deposito_01_qtd || 0
+        grp.totalDep30 += item.deposito_30_qtd || 0
       }
       grp.totalPedidosAbertos += item.pedidos_abertos_qtd || 0
     }
@@ -631,6 +637,14 @@ export default function EstoqueFaltante() {
           case 'estoque_atual':
             valA = a.tem_posicao_estoque ? (a.estoque_atual ?? 0) : -1
             valB = b.tem_posicao_estoque ? (b.estoque_atual ?? 0) : -1
+            break
+          case 'deposito_01_qtd':
+            valA = a.tem_posicao_estoque ? (a.deposito_01_qtd ?? 0) : -1
+            valB = b.tem_posicao_estoque ? (b.deposito_01_qtd ?? 0) : -1
+            break
+          case 'deposito_30_qtd':
+            valA = a.tem_posicao_estoque ? (a.deposito_30_qtd ?? 0) : -1
+            valB = b.tem_posicao_estoque ? (b.deposito_30_qtd ?? 0) : -1
             break
           case 'em_transito':
             valA = a.tem_posicao_estoque ? (a.em_transito ?? 0) : -1
@@ -698,6 +712,14 @@ export default function EstoqueFaltante() {
         case 'estoque_atual':
           gValA = gA.totalEstoqueAtual
           gValB = gB.totalEstoqueAtual
+          break
+        case 'deposito_01_qtd':
+          gValA = gA.totalDep01
+          gValB = gB.totalDep01
+          break
+        case 'deposito_30_qtd':
+          gValA = gA.totalDep30
+          gValB = gB.totalDep30
           break
         case 'em_transito':
           gValA = gA.totalEmTransito
@@ -829,6 +851,12 @@ export default function EstoqueFaltante() {
           'Média Mensal': item.media_mensal,
           'Valor Vendido (6m) (R$)': item.valor_total_6m,
           'Estoque Atual': item.tem_posicao_estoque ? (item.estoque_atual ?? 0) : 'Sem posição',
+          'Dep. 01 (Cotia-SP)': item.tem_posicao_estoque
+            ? (item.deposito_01_qtd ?? 0)
+            : 'Sem posição',
+          'Dep. 30 (Itajaí-SC)': item.tem_posicao_estoque
+            ? (item.deposito_30_qtd ?? 0)
+            : 'Sem posição',
           'Em Trânsito': item.tem_posicao_estoque ? (item.em_transito ?? 0) : 'Sem posição',
           'Pedidos em Aberto': item.pedidos_abertos_qtd ?? 0,
           'Cobertura (meses)':
@@ -2018,11 +2046,10 @@ export default function EstoqueFaltante() {
                       const n = typeof val === 'number' ? val : Number(val) || 0
                       if (name === 'qtd_total_6m')
                         return [`${formatNumber(n)} un`, 'Qtd Vendida (6m)']
-                      if (name === 'estoque_atual')
-                        return [
-                          val === null ? 'Sem posição' : `${formatNumber(n)} un`,
-                          'Estoque Atual',
-                        ]
+                      if (name === 'deposito_01_qtd')
+                        return [`${formatNumber(n)} un`, 'Depósito 01 (Cotia-SP)']
+                      if (name === 'deposito_30_qtd')
+                        return [`${formatNumber(n)} un`, 'Depósito 30 (Itajaí-SC)']
                       return [n, name]
                     }}
                     labelFormatter={(label: any, payload: any) => {
@@ -2043,7 +2070,11 @@ export default function EstoqueFaltante() {
                     height={32}
                     formatter={(value) => (
                       <span className="text-xs font-bold text-slate-700">
-                        {value === 'qtd_total_6m' ? 'Qtd Vendida (6m)' : 'Estoque Físico Atual'}
+                        {value === 'qtd_total_6m'
+                          ? 'Qtd Vendida (6m)'
+                          : value === 'deposito_01_qtd'
+                            ? 'Dep. 01 (Cotia-SP)'
+                            : 'Dep. 30 (Itajaí-SC)'}
                       </span>
                     )}
                   />
@@ -2055,9 +2086,18 @@ export default function EstoqueFaltante() {
                     maxBarSize={28}
                   />
                   <Bar
-                    dataKey="estoque_atual"
-                    name="estoque_atual"
+                    dataKey="deposito_01_qtd"
+                    name="deposito_01_qtd"
+                    stackId="estoque"
                     fill="#10B981"
+                    radius={[0, 0, 0, 0]}
+                    maxBarSize={20}
+                  />
+                  <Bar
+                    dataKey="deposito_30_qtd"
+                    name="deposito_30_qtd"
+                    stackId="estoque"
+                    fill="#0D9488"
                     radius={[4, 4, 0, 0]}
                     maxBarSize={20}
                   />
@@ -2250,6 +2290,40 @@ export default function EstoqueFaltante() {
                       </th>
                       <th
                         className="p-3 text-center sticky top-0 bg-slate-100 cursor-pointer hover:bg-slate-200/70 transition-colors"
+                        onClick={() => handleMrpSort('deposito_01_qtd')}
+                      >
+                        <div className="flex items-center justify-center gap-1.5">
+                          <span>Dep. 01</span>
+                          {mrpSortField === 'deposito_01_qtd' ? (
+                            mrpSortDirection === 'asc' ? (
+                              <ArrowUp className="w-3.5 h-3.5 text-[#0B6E99]" />
+                            ) : (
+                              <ArrowDown className="w-3.5 h-3.5 text-[#0B6E99]" />
+                            )
+                          ) : (
+                            <ArrowUpDown className="w-3 h-3 text-slate-400 opacity-60" />
+                          )}
+                        </div>
+                      </th>
+                      <th
+                        className="p-3 text-center sticky top-0 bg-slate-100 cursor-pointer hover:bg-slate-200/70 transition-colors"
+                        onClick={() => handleMrpSort('deposito_30_qtd')}
+                      >
+                        <div className="flex items-center justify-center gap-1.5">
+                          <span>Dep. 30</span>
+                          {mrpSortField === 'deposito_30_qtd' ? (
+                            mrpSortDirection === 'asc' ? (
+                              <ArrowUp className="w-3.5 h-3.5 text-[#0B6E99]" />
+                            ) : (
+                              <ArrowDown className="w-3.5 h-3.5 text-[#0B6E99]" />
+                            )
+                          ) : (
+                            <ArrowUpDown className="w-3 h-3 text-slate-400 opacity-60" />
+                          )}
+                        </div>
+                      </th>
+                      <th
+                        className="p-3 text-center sticky top-0 bg-slate-100 cursor-pointer hover:bg-slate-200/70 transition-colors"
                         onClick={() => handleMrpSort('em_transito')}
                       >
                         <div className="flex items-center justify-center gap-1.5">
@@ -2392,6 +2466,20 @@ export default function EstoqueFaltante() {
                                   <span className="text-slate-400 text-[10px]">Sem posição</span>
                                 )}
                               </td>
+                              <td className="p-3 text-center font-bold text-[#0B6E99]">
+                                {group.itensComPosicao > 0 ? (
+                                  formatNumber(group.totalDep01)
+                                ) : (
+                                  <span className="text-slate-400 text-[10px]">—</span>
+                                )}
+                              </td>
+                              <td className="p-3 text-center font-bold text-teal-700">
+                                {group.itensComPosicao > 0 ? (
+                                  formatNumber(group.totalDep30)
+                                ) : (
+                                  <span className="text-slate-400 text-[10px]">—</span>
+                                )}
+                              </td>
                               <td className="p-3 text-center font-bold text-sky-800">
                                 {group.totalEmTransito > 0 ? (
                                   <Badge className="bg-sky-100 text-sky-800 border-sky-300 font-bold text-[10px]">
@@ -2453,6 +2541,28 @@ export default function EstoqueFaltante() {
                                       ) : (
                                         <span className="text-slate-400 font-mono text-[11px]">
                                           Sem posição
+                                        </span>
+                                      )}
+                                    </td>
+                                    <td className="p-3 text-center">
+                                      {row.tem_posicao_estoque ? (
+                                        <span className="font-semibold text-[#0B6E99]">
+                                          {formatNumber(row.deposito_01_qtd || 0)}
+                                        </span>
+                                      ) : (
+                                        <span className="text-slate-400 font-mono text-[11px]">
+                                          —
+                                        </span>
+                                      )}
+                                    </td>
+                                    <td className="p-3 text-center">
+                                      {row.tem_posicao_estoque ? (
+                                        <span className="font-semibold text-teal-700">
+                                          {formatNumber(row.deposito_30_qtd || 0)}
+                                        </span>
+                                      ) : (
+                                        <span className="text-slate-400 font-mono text-[11px]">
+                                          —
                                         </span>
                                       )}
                                     </td>

@@ -137,6 +137,12 @@ export interface MrpItem {
   /** SOMA de unidades em aberto nos pedidos (o que antes vazava para
    *  `pedidos_abertos_qtd`). */
   qtd_aberta_pedidos?: number
+  /** Saldo físico no Depósito 01 (Vendas Cotia-SP), lido da estoque_sap (OITW).
+   *  Pedido do Silvio, 17/12/2026: coluna própria e barra própria no gráfico. */
+  deposito_01_qtd?: number
+  /** Saldo físico no Depósito 30 (Vendas Itajaí-SC / Rodobanker), da estoque_sap.
+   *  Mesma origem do depósito 01; separado para o comercial ver onde está. */
+  deposito_30_qtd?: number
 }
 
 export interface MrpResult {
