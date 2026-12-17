@@ -11,6 +11,9 @@
 ///
 /// Idempotente: seed só grava se o registro da mesma etapa+indicador+medido_em
 /// ainda não existir (o índice único idx_ie_etapa_indicador_medido protege).
+/// Consulta de existência: sem bind de struct nem DynamicModel sem shape —
+/// valores interpolados como TEXT com aspas simples dobradas (padrão de escape
+/// SQLite); evita "missing shape data" e "unsupported type struct".
 migrate(
   (app) => {
     // ---- 1) motivo_rejeicao em proposta_cliente -----------------------------
@@ -130,25 +133,22 @@ migrate(
       { indicador: 'Situação — Celular com DDD', valor: 4723 },
     ]
 
+    const sqlTexto = (v) => "'" + String(v).replace(/'/g, "''") + "'"
+
     const gravar = (etapa, indicador, valor, status, base, detalhe) => {
-      // DynamicModel de consulta: criar vazio e preencher por atribuição —
-      // passar o valor no construtor ({ id: '' }) não entra como coluna.
-      const pEtapa = new DynamicModel({})
-      const pIndicador = new DynamicModel({})
-      const pMedido = new DynamicModel({})
-      pEtapa.etapa = etapa
-      pIndicador.indicador = indicador
-      pMedido.medido_em = MEDIDO_EM
-      const params = { etapa: pEtapa, indicador: pIndicador, medido_em: pMedido }
-      // .all() devolve [] quando não há registro (diferente de .one(), que lança).
       const existentes = app
         .db()
         .newQuery(
-          'SELECT id FROM indicador_etapa WHERE etapa = {:etapa} AND indicador = {:indicador} AND medido_em = {:medido_em} LIMIT 1',
+          'SELECT COUNT(*) as n FROM indicador_etapa WHERE etapa = ' +
+            sqlTexto(etapa) +
+            ' AND indicador = ' +
+            sqlTexto(indicador) +
+            ' AND medido_em = ' +
+            sqlTexto(MEDIDO_EM),
         )
-        .bind(params)
         .all()
-      if (existentes && existentes.length > 0) return
+      const n = existentes && existentes.length > 0 ? toInt(existentes[0].n) : 0
+      if (n > 0) return
 
       const reg = new Record(colecao)
       reg.set('etapa', etapa)
