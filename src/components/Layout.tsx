@@ -471,11 +471,31 @@ export default function Layout() {
                     {meuCadastroOpen && (
                       <div className="ml-8 pl-3 border-l border-slate-800 space-y-1">
                         {[
-                          { to: '/meu-cadastro/visao-geral', label: 'Visão geral', active: isMeuCadastroVisaoGeralActive },
-                          { to: '/meu-cadastro/fila-validacao', label: 'Fila de validação', active: isMeuCadastroFilaValidacaoActive },
-                          { to: '/meu-cadastro/clientes', label: 'Clientes', active: isMeuCadastroClientesActive },
-                          { to: '/meu-cadastro/cobranca', label: 'Cobrança do vendedor', active: isMeuCadastroCobrancaActive },
-                          { to: '/meu-cadastro/campanha', label: 'Campanha', active: isMeuCadastroCampanhaActive },
+                          {
+                            to: '/meu-cadastro/visao-geral',
+                            label: 'Visão geral',
+                            active: isMeuCadastroVisaoGeralActive,
+                          },
+                          {
+                            to: '/meu-cadastro/fila-validacao',
+                            label: 'Fila de validação',
+                            active: isMeuCadastroFilaValidacaoActive,
+                          },
+                          {
+                            to: '/meu-cadastro/clientes',
+                            label: 'Clientes',
+                            active: isMeuCadastroClientesActive,
+                          },
+                          {
+                            to: '/meu-cadastro/cobranca',
+                            label: 'Cobrança do vendedor',
+                            active: isMeuCadastroCobrancaActive,
+                          },
+                          {
+                            to: '/meu-cadastro/campanha',
+                            label: 'Campanha',
+                            active: isMeuCadastroCampanhaActive,
+                          },
                         ].map((item) => (
                           <NavLink
                             key={item.to}
@@ -913,7 +933,7 @@ export default function Layout() {
                       onClick={() => setMobileMenuOpen(false)}
                       className={cn(
                         'flex items-center gap-2.5 px-3 py-2 rounded-full text-xs font-medium transition-all',
-                        isCanaisPageActive
+                        isCanaisPageActive || isMeuCadastroActive
                           ? 'bg-[#0B6E99] text-white font-bold'
                           : 'text-slate-400 hover:text-white hover:bg-slate-800',
                       )}
@@ -921,6 +941,76 @@ export default function Layout() {
                       <Network className="w-3.5 h-3.5 shrink-0" />
                       <span>Manutenção de Canais</span>
                     </NavLink>
+
+                    {/* Meu Cadastro Roland — submenu mobile dentro de Manutenção de Canais */}
+                    <button
+                      type="button"
+                      onClick={() => setMeuCadastroOpen((prev) => !prev)}
+                      aria-expanded={meuCadastroOpen}
+                      className={cn(
+                        'w-full flex items-center justify-between rounded-full text-xs font-medium transition-all pl-8 pr-3 py-2',
+                        isMeuCadastroActive
+                          ? 'bg-slate-800 text-white font-bold'
+                          : 'text-slate-400 hover:text-white hover:bg-slate-800',
+                      )}
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <ClipboardCheck className="w-3.5 h-3.5 shrink-0" />
+                        <span>Meu Cadastro Roland</span>
+                      </span>
+                      <ChevronDown
+                        className={cn(
+                          'w-3.5 h-3.5 transition-transform duration-200 text-slate-400',
+                          meuCadastroOpen ? 'rotate-180' : '',
+                        )}
+                      />
+                    </button>
+
+                    {meuCadastroOpen && (
+                      <div className="ml-8 pl-3 border-l border-slate-800 space-y-1">
+                        {[
+                          {
+                            to: '/meu-cadastro/visao-geral',
+                            label: 'Visão geral',
+                            active: isMeuCadastroVisaoGeralActive,
+                          },
+                          {
+                            to: '/meu-cadastro/fila-validacao',
+                            label: 'Fila de validação',
+                            active: isMeuCadastroFilaValidacaoActive,
+                          },
+                          {
+                            to: '/meu-cadastro/clientes',
+                            label: 'Clientes',
+                            active: isMeuCadastroClientesActive,
+                          },
+                          {
+                            to: '/meu-cadastro/cobranca',
+                            label: 'Cobrança do vendedor',
+                            active: isMeuCadastroCobrancaActive,
+                          },
+                          {
+                            to: '/meu-cadastro/campanha',
+                            label: 'Campanha',
+                            active: isMeuCadastroCampanhaActive,
+                          },
+                        ].map((item) => (
+                          <NavLink
+                            key={item.to}
+                            to={item.to}
+                            onClick={() => setMobileMenuOpen(false)}
+                            className={cn(
+                              'flex items-center px-3 py-1.5 rounded-full text-[11px] font-medium transition-all',
+                              item.active
+                                ? 'bg-[#0B6E99] text-white font-bold'
+                                : 'text-slate-400 hover:text-white hover:bg-slate-800',
+                            )}
+                          >
+                            <span>{item.label}</span>
+                          </NavLink>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

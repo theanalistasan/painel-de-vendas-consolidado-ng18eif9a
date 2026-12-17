@@ -816,6 +816,8 @@ export function VendasRelatorioTable({
     }>
     filhos: RelatorioNivel[]
     nomes?: string
+    /** Somente no nível 1 do modo 'comissao' (comissaoTree) */
+    vendedoresCount?: number
   }
 
   const montarNivel = (
@@ -1433,13 +1435,13 @@ export function VendasRelatorioTable({
                         <React.Fragment key={cGroup.key}>
                           {/* Cabeçalho do Grupo (Nunca é escondido ao colapsar) */}
                           <ComissaoGroupHeader
-                            groupKey={cGroup.key}
+                            groupKey={cGroup.key as 'comissionados' | 'nao_comissionados'}
                             title={cGroup.title}
                             gIndex={gIndex}
                             isCollapsed={isCollapsed}
                             isComissionado={isComissionado}
                             count={cGroup.count}
-                            vendedoresCount={cGroup.vendedoresCount}
+                            vendedoresCount={cGroup.vendedoresCount ?? 0}
                             totalQuantidade={cGroup.totalQuantidade}
                             subtotal={cGroup.subtotal}
                             subtotalLiquido={cGroup.subtotalLiquido}

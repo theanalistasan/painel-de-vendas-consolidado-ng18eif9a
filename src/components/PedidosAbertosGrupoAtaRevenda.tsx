@@ -315,7 +315,11 @@ export default function PedidosAbertosGrupoAtaRevenda({ pedidos, modo }: Props) 
     })
 
     const titulo = modo === 'emissor' ? 'por-quem-abriu' : 'por-vendedor'
-    exportToCSV(linhas, `pedidos-abertos-${titulo}`)
+    exportToCSV(
+      `pedidos-abertos-${titulo}`,
+      linhas,
+      Object.keys(linhas[0] ?? {}).map((key) => ({ key, label: key })),
+    )
   }
 
   if (!pedidos.length) {
