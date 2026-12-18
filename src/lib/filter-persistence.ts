@@ -34,6 +34,12 @@ export const DEFAULT_GRUPOS_ITEM: string[] = ['EQUIPAMENTOS', 'ACESSÓRIOS', 'TI
  * sessão é gravada pela PRIMEIRA tela que monta depois do login (a Visão
  * Geral), antes de qualquer opção dinâmica da base existir.
  */
+export const DEFAULT_SERVICOS_UTILIZACAO: string[] = [
+  'SERVIÇOS PRESTADOS',
+  'SERVIÇOS EXPORTACAO',
+  'SERV. ROLAND CARE',
+]
+
 export const DEFAULT_UTILIZACAO_VENDA: string[] = [
   'VENDA CONSUMO',
   'VENDA DE MERCADORIA',
@@ -41,6 +47,14 @@ export const DEFAULT_UTILIZACAO_VENDA: string[] = [
   'VENDA LEASING',
   'VENDA NAO CONTRIBUIN',
   'VENDA P/ INDUSTRIAL.',
+  // SERVICOS entram no padrao desde 18/12/2026 (Reforma Tributaria, pedido do
+  // Silvio). Sem isto as linhas voltam para `vendas` mas NAO aparecem na tela,
+  // porque o filtro de Utilizacao so aceita o que comeca com 'VENDA'.
+  // 'SERVIÇOS TOMADOS' fica FORA de proposito: e servico tomado (custo), nao
+  // receita nossa.
+  'SERVIÇOS PRESTADOS',
+  'SERVIÇOS EXPORTACAO',
+  'SERV. ROLAND CARE',
 ]
 
 /**
@@ -114,12 +128,16 @@ export function buildDynamicInitialFilters(options?: {
 
   const selectedGrupos: string[] = []
 
-  // Utilização: as opções distintas que INICIAM com "VENDA".
-  // Se a base ainda não trouxe as opções, usa a lista fixa das 6 VENDA: o
-  // "Padrão Geral" não pode voltar sem utilização só porque a consulta falhou.
+  // Utilização: as opções distintas que INICIAM com "VENDA", mais as de
+  // SERVIÇO aprovadas no padrão (18/12/2026, Reforma Tributária).
+  // Se a base ainda não trouxe as opções, usa a lista fixa: o "Padrão Geral"
+  // não pode voltar sem utilização só porque a consulta falhou.
   const rawUtilizacao = options?.utilizacao || []
+  const padraoServico = new Set(DEFAULT_SERVICOS_UTILIZACAO)
   const selectedUtilizacao = rawUtilizacao.length
-    ? rawUtilizacao.filter((u) => u.toUpperCase().trim().startsWith('VENDA'))
+    ? rawUtilizacao.filter(
+        (u) => u.toUpperCase().trim().startsWith('VENDA') || padraoServico.has(u.trim()),
+      )
     : [...DEFAULT_UTILIZACAO_VENDA]
 
   const rawDocs = options?.tipoDocumento || []
