@@ -1,56 +1,22 @@
-import pb from '@/lib/pocketbase/client'
-import { ensureAuthToken } from '@/lib/pocketbase/auth-session'
+// Serviço da Fila de Pendências (Meu Cadastro Roland) — camada frontend.
 
-/**
- * Fila de Pendências (Meu Cadastro Roland) — serviço frontend.
- *
- * Números fixos da MEDIÇÃO DE 18/12/2026 no SAP (13.023 ativos) — decisão
- * Silvio, igual à Visão geral: não recalcular, não inventar. Só os cartões
- * pendentes/solicitados/atualizados vêm da coleção pendencia_cadastro.
- */
+import pb from '../lib/pocketbase/client'
+import { ensureAuthToken } from '../lib/pocketbase/auth-session'
 
 export const DATA_MEDICAO_PENDENCIAS = '18/12/2026'
-
-export type AreaFila = 'ata' | 'revenda' | 'financeiro'
+/** Precedência das abas: ATA > REVENDA > FINANCEIRO (que inclui os "outros"). */
+export type AreaFila = 'ATA' | 'REVENDA' | 'FINANCEIRO'
 export type CanalDisparo = 'email' | 'whatsapp'
+export type StatusPendencia = 'pendente' | 'solicitado' | 'atualizado'
 
-export interface MedicaoArea {
-  total: number
-  comEmail: number
-  comCelular: number
-  disparaveis: number
-  semCanal?: number
+/** Medições fixas da base (SAP 18/12/2026, autorização Silvio) — NÃO recalcular. */
+export const MEDICAO_POR_AREA: Record<AreaFila, number> = {
+  ATA: 74,
+  REVENDA: 136,
+  FINANCEIRO: 12813,
 }
 
-export const MEDICAO_POR_AREA: Record<AreaFila, MedicaoArea> = {
-  ata: { total: 74, comEmail: 73, comCelular: 71, disparaveis: 74 },
-  revenda: { total: 136, comEmail: 117, comCelular: 135, disparaveis: 136 },
-  financeiro: {
-    total: 12813,
-    comEmail: 11584,
-    comCelular: 10860,
-    disparaveis: 12228,
-    semCanal: 585,
-  },
-}
-
-export const AREAS: Array<{ id: AreaFila; label: string; descricao: string }> = [
-  {
-    id: 'ata',
-    label: 'ATA',
-    descricao: 'Técnico — Properties3 = tYES',
-  },
-  {
-    id: 'revenda',
-    label: 'REVENDA',
-    descricao: 'Comercial — U_TIPODECLIENTE = R e não ATA',
-  },
-  {
-    id: 'financeiro',
-    label: 'FINANCEIRO / OUTROS',
-    descricao: 'Resto da base ativa',
-  },
-]
+export const AREAS: AreaFila[] = ['ATA', 'REVENDA', 'FINANCEIRO']
 
 export interface RegistroPendencia {
   id: string
@@ -59,12 +25,10 @@ export interface RegistroPendencia {
   area: string
   email: string
   celular: string
-  status: string
+  status: StatusPendencia
   canal: string
   tentativas: number
   ultima_solicitacao: string
-  token: string
-  token_expira_em: string
   criado_em: string
 }
 
@@ -72,17 +36,21 @@ export interface ContadoresPendencias {
   porArea: Record<string, number>
   porStatus: Record<string, number>
   porCanal: Record<string, number>
+  porStatusPorArea: Record<string, Record<string, number>>
 }
 
 export interface PendenciasResult {
   registros: RegistroPendencia[]
   contadores: ContadoresPendencias
+  total: number
+  page: number
+  perPage: number
 }
 
 export interface DisparoResultado {
-  criado?: boolean
   atualizado?: boolean
-  tentativas: number
+  criado?: boolean
+  tentativas?: number
   status?: string
   canal?: string
   ultima_solicitacao?: string
@@ -94,96 +62,161 @@ export interface DisparoMassaResultado {
   falhas: string[]
 }
 
-const BASE = '/backend/v1/meu-cadastro/fila-pendencias'
-
-const postJson = async (url: string, body: unknown): Promise<any> => {
-  await ensureAuthToken()
-  return pb.send(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  })
+export interface ImportPendenciasResultado {
+  inseridos: number
+  atualizados: number
+  ignorados: number
+  porArea: Record<string, number>
+  erros: string[]
+  dryRun: boolean
 }
 
-export async function fetchPendencias(opts?: {
-  area?: string
+export interface LinhaImportPendencias {
+  card_code: string
+  nome_cliente?: string
+  area: string
+  email?: string
+  celular?: string
+}
+
+/** Mascara e-mail: mantém usuário parcial + domínio (ex.: "te***@dominio.com"). */
+export function mascararEmail(email: string): string {
+  const v = String(email || '').trim()
+  if (!v) return ''
+  const at = v.indexOf('@')
+  if (at <= 0) return v.slice(0, 2) + '***'
+  const usuario = v.slice(0, at)
+  const dominio = v.slice(at)
+  const visivel = usuario.slice(0, Math.min(2, usuario.length))
+  return visivel + '***' + dominio
+}
+
+/** Mascara celular: mantém DDD + 4 últimos dígitos (ex.: "(27) *****3600"). */
+export function mascararCelular(cel: string): string {
+  const digitos = String(cel || '').replace(/\D/g, '')
+  if (!digitos) return ''
+  const fim = digitos.slice(-4)
+  const ddd = digitos.length > 8 ? '(' + digitos.slice(0, 2) + ') ' : ''
+  const meio = digitos.length > 4 ? '*****' : ''
+  return ddd + meio + fim
+}
+
+/** Formata data ISO da coleção (ou vazio) em dd/mm/aaaa hh:mm. */
+export function formatarDataPendencia(iso: string): string {
+  const v = String(iso || '').trim()
+  if (!v) return '—'
+  const d = new Date(v)
+  if (isNaN(d.getTime())) return v
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return (
+    pad(d.getDate()) +
+    '/' +
+    pad(d.getMonth() + 1) +
+    '/' +
+    d.getFullYear() +
+    ' ' +
+    pad(d.getHours()) +
+    ':' +
+    pad(d.getMinutes())
+  )
+}
+
+function tratarErro(err: unknown, fallback: string): never {
+  if (
+    err &&
+    typeof err === 'object' &&
+    'status' in err &&
+    (err as { status?: number }).status === 0
+  ) {
+    throw new Error('Backend indisponível — verifique sua conexão e tente novamente.')
+  }
+  const msg = err instanceof Error ? err.message : String(err)
+  throw new Error(msg || fallback)
+}
+
+/** Lista PAGINADA (server-side) + contadores GROUP BY (sem carregar 13 mil linhas). */
+export async function fetchPendencias(opts: {
+  page?: number
+  perPage?: number
+  area?: AreaFila | 'TODAS' | ''
   status?: string
   canal?: string
 }): Promise<PendenciasResult> {
-  await ensureAuthToken()
-  const params = new URLSearchParams()
-  if (opts?.area) params.set('area', opts.area)
-  if (opts?.status) params.set('status', opts.status)
-  if (opts?.canal) params.set('canal', opts.canal)
-  const qs = params.toString()
-  const res = await pb.send<PendenciasResult>(BASE + (qs ? '?' + qs : ''), { method: 'GET' })
-  return {
-    registros: res?.registros ?? [],
-    contadores: res?.contadores ?? { porArea: {}, porStatus: {}, porCanal: {} },
+  try {
+    await ensureAuthToken()
+    const query: Record<string, string> = {
+      page: String(opts.page && opts.page > 0 ? opts.page : 1),
+      perPage: String(opts.perPage && opts.perPage > 0 ? opts.perPage : 50),
+    }
+    if (opts.area && opts.area !== 'TODAS') query.area = opts.area
+    if (opts.status) query.status = opts.status
+    if (opts.canal) query.canal = opts.canal
+    return await pb.send<PendenciasResult>(
+      '/backend/v1/meu-cadastro/fila-pendencias?' + new URLSearchParams(query).toString(),
+      {
+        method: 'GET',
+      },
+    )
+  } catch (err) {
+    tratarErro(err, 'Falha ao carregar a fila de pendências')
   }
 }
 
-/** Registra UMA intenção de disparo (sem envio real — integração futura). */
+/** Contadores puros (GROUP BY no servidor) — para atualizar os cartões. */
+export async function fetchContadoresPendencias(): Promise<ContadoresPendencias> {
+  const r = await fetchPendencias({ page: 1, perPage: 1 })
+  return r.contadores
+}
+
+/** Registra 1 disparo (intenção) — não envia nada de verdade nesta rodada. */
 export async function dispararPendencia(
-  card_code: string,
+  cardCode: string,
   canal: CanalDisparo,
 ): Promise<DisparoResultado> {
-  const res = await postJson(BASE + '/disparar', { card_code, canal })
-  return {
-    criado: res?.criado ?? false,
-    atualizado: res?.atualizado ?? false,
-    tentativas: res?.tentativas ?? 0,
-    status: res?.status ?? 'solicitado',
-    canal: res?.canal ?? canal,
-    ultima_solicitacao: res?.ultima_solicitacao ?? '',
+  try {
+    await ensureAuthToken()
+    return await pb.send<DisparoResultado>('/backend/v1/meu-cadastro/fila-pendencias/disparar', {
+      method: 'POST',
+      body: JSON.stringify({ card_code: cardCode, canal }),
+    })
+  } catch (err) {
+    tratarErro(err, 'Falha ao registrar o disparo')
   }
 }
 
-/** Disparo em massa, 1 a 1 no servidor, com resultado agregado. */
+/** N disparos, 1 a 1 (intenção, sem envio real nesta rodada). */
 export async function dispararPendenciasEmMassa(
-  itens: Array<{ card_code: string; canal: CanalDisparo }>,
+  itens: { card_code: string; canal: CanalDisparo }[],
 ): Promise<DisparoMassaResultado> {
-  const res = await postJson(BASE + '/disparar-em-massa', { itens })
-  return {
-    criados: res?.criados ?? 0,
-    atualizados: res?.atualizados ?? 0,
-    falhas: res?.falhas ?? [],
+  try {
+    await ensureAuthToken()
+    return await pb.send<DisparoMassaResultado>(
+      '/backend/v1/meu-cadastro/fila-pendencias/disparar-em-massa',
+      {
+        method: 'POST',
+        body: JSON.stringify({ itens }),
+      },
+    )
+  } catch (disparoEmMassaErro) {
+    tratarErro(disparoEmMassaErro, 'Falha ao registrar os disparos em massa')
   }
 }
 
-// ---------------------------------------------------------------------------
-// Máscaras de exibição — e-mail e celular NUNCA aparecem por inteiro.
-// Ex.: jo***@***.com  |  (11) ****-1234
-// ---------------------------------------------------------------------------
-export function mascararEmail(email: string): string {
-  const v = (email || '').trim()
-  if (!v) return ''
-  const at = v.indexOf('@')
-  if (at <= 0) return '***'
-  const usuario = v.slice(0, at)
-  const dominio = v.slice(at + 1)
-  const prefixo = usuario.slice(0, 2)
-  const ponto = dominio.lastIndexOf('.')
-  const dominioMask = ponto > 0 ? '***.' + dominio.slice(ponto + 1) : '***'
-  return prefixo + '***@' + dominioMask
-}
-
-export function mascararCelular(celular: string): string {
-  const v = (celular || '').replace(/\D/g, '')
-  if (!v) return ''
-  if (v.length >= 11) {
-    // 11 91234-5678 → (11) ****-5678
-    return '(' + v.slice(0, 2) + ') ****-' + v.slice(-4)
+/** Carga de lotes do SAP (até 500 linhas, dryRun valida sem gravar). */
+export async function importarPendencias(
+  rows: LinhaImportPendencias[],
+  dryRun = false,
+): Promise<ImportPendenciasResultado> {
+  try {
+    await ensureAuthToken()
+    return await pb.send<ImportPendenciasResultado>(
+      '/backend/v1/meu-cadastro/fila-pendencias/import',
+      {
+        method: 'POST',
+        body: JSON.stringify({ rows, dryRun }),
+      },
+    )
+  } catch (err) {
+    tratarErro(err, 'Falha na importação da fila de pendências')
   }
-  if (v.length >= 8) {
-    return '****-' + v.slice(-4)
-  }
-  return '****'
-}
-
-export function formatarDataPendencia(iso: string): string {
-  if (!iso) return '—'
-  const d = new Date(iso)
-  if (isNaN(d.getTime())) return iso
-  return d.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })
 }

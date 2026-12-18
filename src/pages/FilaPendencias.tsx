@@ -1,11 +1,18 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { CalendarDays, History, Send, TriangleAlert, Users } from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
+import {
+  CalendarDays,
+  ChevronLeft,
+  ChevronRight,
+  History,
+  Send,
+  TriangleAlert,
+  Users,
+} from 'lucide-react'
 import { useToast } from '@/hooks/use-toast'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Input } from '@/components/ui/input'
 import { Progress } from '@/components/ui/progress'
 import {
   Dialog,
@@ -34,11 +41,9 @@ import { cn } from '@/lib/utils'
 import {
   AREAS,
   DATA_MEDICAO_PENDENCIAS,
-  MEDICAO_POR_AREA,
-  dispararPendencia,
-  dispararPendenciasEmMassa,
   fetchPendencias,
   formatarDataPendencia,
+  MEDICAO_POR_AREA,
   mascararCelular,
   mascararEmail,
   type AreaFila,
@@ -46,6 +51,7 @@ import {
   type PendenciasResult,
   type RegistroPendencia,
 } from '@/services/filaPendencias'
+import { dispararPendencia, dispararPendenciasEmMassa } from '@/services/filaPendencias'
 
 const AVISO_DISPARO =
   'Nesta rodada o disparo só REGISTRA a intenção (tentativas, última solicitação, status e canal). O envio real por e-mail/WhatsApp é integração de um ciclo posterior.'
@@ -62,6 +68,8 @@ const FILTROS_CANAL = [
   { id: 'email', label: 'E-mail' },
   { id: 'whatsapp', label: 'WhatsApp' },
 ] as const
+
+const PER_PAGE = 50
 
 interface CartaoDef {
   chave: string
@@ -101,12 +109,16 @@ const CanalChip: React.FC<{ canal: string }> = ({ canal }) => {
 
 export default function FilaPendencias() {
   const { toast } = useToast()
-  const [areaAtiva, setAreaAtiva] = useState<AreaFila>('ata')
+  const [areaAtiva, setAreaAtiva] = useState<AreaFila>('ATA')
   const [resultado, setResultado] = useState<PendenciasResult>({
     registros: [],
-    contadores: { porArea: {}, porStatus: {}, porCanal: {} },
+    contadores: { porArea: {}, porStatus: {}, porCanal: {}, porStatusPorArea: {} },
+    total: 0,
+    page: 1,
+    perPage: PER_PAGE,
   })
   const [carregando, setCarregando] = useState(true)
+  const [page, setPage] = useState(1)
   const [statusFiltro, setStatusFiltro] = useState<string>('todos')
   const [canalFiltro, setCanalFiltro] = useState<string>('todos')
   const [selecionados, setSelecionados] = useState<Set<string>>(new Set())
@@ -117,12 +129,24 @@ export default function FilaPendencias() {
   const [progresso, setProgresso] = useState<{ atual: number; total: number } | null>(null)
   const [processando, setProcessando] = useState(false)
 
-  const medicao = MEDICAO_POR_AREA[areaAtiva]
+  // Descrição da área ativa (precedência ATA > REVENDA > FINANCEIRO/outros).
+  const DESCRICAO_AREA: Record<AreaFila, string> = {
+    ATA: 'Clientes de ATA (lojas próprias / B2B direto).',
+    REVENDA: 'Clientes de revendas autorizadas Roland DG.',
+    FINANCEIRO: 'Demais áreas (FINANCEIRO e não classificadas).',
+  }
+  const areaDef = { id: areaAtiva, label: areaAtiva, descricao: DESCRICAO_AREA[areaAtiva] }
 
   const carregar = useCallback(async () => {
     setCarregando(true)
     try {
-      const res = await fetchPendencias({ area: areaAtiva === 'financeiro' ? '' : areaAtiva })
+      const res = await fetchPendencias({
+        page,
+        perPage: PER_PAGE,
+        area: areaAtiva,
+        status: statusFiltro !== 'todos' ? statusFiltro : '',
+        canal: canalFiltro !== 'todos' ? canalFiltro : '',
+      })
       setResultado(res)
     } catch (err) {
       console.error('[fila-pendencias] erro ao carregar:', err)
@@ -134,38 +158,31 @@ export default function FilaPendencias() {
     } finally {
       setCarregando(false)
     }
-  }, [areaAtiva, toast])
+  }, [page, areaAtiva, statusFiltro, canalFiltro, toast])
 
   useEffect(() => {
     carregar()
   }, [carregar])
 
-  const filtrados = useMemo(() => {
-    return resultado.registros.filter((r) => {
-      if (statusFiltro !== 'todos' && r.status !== statusFiltro) return false
-      if (canalFiltro !== 'todos' && r.canal !== canalFiltro) return false
-      return true
-    })
-  }, [resultado.registros, statusFiltro, canalFiltro])
+  // Troca de aba/filtro volta para a página 1.
+  useEffect(() => {
+    setPage(1)
+  }, [areaAtiva, statusFiltro, canalFiltro])
 
-  const contagemDinamica = useCallback(
-    (status: string) => {
-      if (status === 'todos') return resultado.registros.length
-      return resultado.registros.filter((r) => r.status === status).length
-    },
-    [resultado.registros],
-  )
+  const registros = resultado.registros
+  const total = resultado.total || 0
+  const totalPaginas = Math.max(1, Math.ceil(total / (resultado.perPage || PER_PAGE)))
 
   const todosVisiveisMarcados =
-    filtrados.length > 0 && filtrados.every((r) => selecionados.has(r.id))
+    registros.length > 0 && registros.every((r) => selecionados.has(r.id))
 
   const toggleTodos = () => {
     setSelecionados((prev) => {
       const next = new Set(prev)
       if (todosVisiveisMarcados) {
-        filtrados.forEach((r) => next.delete(r.id))
+        registros.forEach((r) => next.delete(r.id))
       } else {
-        filtrados.forEach((r) => next.add(r.id))
+        registros.forEach((r) => next.add(r.id))
       }
       return next
     })
@@ -208,7 +225,7 @@ export default function FilaPendencias() {
     setProcessando(true)
     setProgresso({ atual: 0, total: alvos.length })
     try {
-      // 1 a 1 no cliente (barra de progresso real), cada um é um POST pequeno.
+      // Disparo 1 a 1 (barra de progresso real), cada um é um POST pequeno.
       let ok = 0
       let falhou = 0
       for (let i = 0; i < alvos.length; i++) {
@@ -233,29 +250,25 @@ export default function FilaPendencias() {
     }
   }
 
+  // Cartões: medição fixa (Silvio 18/12) + contadores DA COLEÇÃO da aba ativa
+  // (porStatusPorArea — GROUP BY no servidor, sem carregar 13 mil linhas).
+  const contadoresArea = resultado.contadores.porStatusPorArea?.[areaAtiva] || {}
   const cartoes: CartaoDef[] = [
-    { chave: 'total', label: 'Total na área', valor: medicao.total },
-    { chave: 'comEmail', label: 'Com e-mail', valor: medicao.comEmail },
-    { chave: 'comCelular', label: 'Com celular', valor: medicao.comCelular },
-    {
-      chave: 'semCanal',
-      label: 'Sem canal',
-      valor: medicao.semCanal ?? 0,
-    },
+    { chave: 'total', label: 'Total na área (medição)', valor: MEDICAO_POR_AREA[areaAtiva] },
     {
       chave: 'pendentes',
-      label: 'Pendentes',
-      valor: resultado.contadores.porStatus['pendente'] ?? 0,
+      label: 'Pendentes (coleção)',
+      valor: contadoresArea['pendente'] ?? 0,
     },
     {
       chave: 'solicitados',
-      label: 'Solicitados',
-      valor: resultado.contadores.porStatus['solicitado'] ?? 0,
+      label: 'Solicitados (coleção)',
+      valor: contadoresArea['solicitado'] ?? 0,
     },
     {
       chave: 'atualizados',
-      label: 'Atualizados',
-      valor: resultado.contadores.porStatus['atualizado'] ?? 0,
+      label: 'Atualizados (coleção)',
+      valor: contadoresArea['atualizado'] ?? 0,
     },
   ]
 
@@ -277,9 +290,9 @@ export default function FilaPendencias() {
           </Badge>
         </div>
         <p className="text-sm text-slate-500 max-w-3xl">
-          Clientes ativos (13.023 na medição) que precisam atualizar o cadastro, por área. Os
-          números fixos vêm da medição de {DATA_MEDICAO_PENDENCIAS}; pendentes, solicitados e
-          atualizados contam a coleção pendencia_cadastro do painel.
+          Clientes que precisam atualizar o cadastro, por área. A lista abaixo vem da coleção
+          pendencia_cadastro (carregada do SAP), paginada no servidor; os cartões Pendentes /
+          Solicitados / Atualizados contam a coleção da área ativa.
         </p>
       </div>
 
@@ -296,31 +309,29 @@ export default function FilaPendencias() {
       <div className="flex flex-wrap gap-2" role="tablist" aria-label="Área da fila">
         {AREAS.map((a) => (
           <button
-            key={a.id}
+            key={a}
             type="button"
             role="tab"
-            aria-selected={areaAtiva === a.id}
+            aria-selected={areaAtiva === a}
             onClick={() => {
-              setAreaAtiva(a.id)
+              setAreaAtiva(a)
               setSelecionados(new Set())
             }}
             className={cn(
               'rounded-full px-4 py-1.5 text-xs font-bold border transition-colors',
-              areaAtiva === a.id
+              areaAtiva === a
                 ? 'bg-[#0B6E99] text-white border-[#0B6E99]'
                 : 'bg-white text-slate-600 border-slate-200 hover:border-[#0B6E99]/40 hover:text-[#0B6E99]',
             )}
           >
-            {a.label}
+            {a}
           </button>
         ))}
       </div>
-      <p className="text-xs text-slate-500 -mt-4">
-        {AREAS.find((a) => a.id === areaAtiva)?.descricao}
-      </p>
+      <p className="text-xs text-slate-500 -mt-4">{areaDef.descricao}</p>
 
       {/* Cartões de resumo */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-4 gap-3">
         {cartoes.map((c) => (
           <CartaoResumo key={c.chave} def={c} />
         ))}
@@ -335,8 +346,8 @@ export default function FilaPendencias() {
                 Pendências por cliente
               </CardTitle>
               <CardDescription className="text-xs text-slate-500">
-                Registros da coleção pendencia_cadastro — a base da medição alimenta os cartões
-                acima.
+                {total} registro(s) na área {areaDef?.label || areaAtiva} — página {page} de{' '}
+                {totalPaginas}
               </CardDescription>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -376,7 +387,7 @@ export default function FilaPendencias() {
                 onCheckedChange={toggleTodos}
                 aria-label="Selecionar todos os registros visíveis"
               />
-              Selecionar todos ({filtrados.length})
+              Selecionar todos ({registros.length} desta página)
             </label>
             <div className="flex items-center gap-2">
               <span className="text-xs text-slate-500">{selecionados.size} selecionado(s)</span>
@@ -394,18 +405,18 @@ export default function FilaPendencias() {
 
           {carregando ? (
             <div className="py-12 text-center text-sm text-slate-500">Carregando…</div>
-          ) : filtrados.length === 0 ? (
+          ) : registros.length === 0 ? (
             <div className="py-12 text-center">
               <p className="text-sm font-semibold text-slate-700">
                 Nenhuma pendência registrada para esta área
               </p>
               <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
-                A coleção pendencia_cadastro está vazia: os registros aparecem aqui quando uma
-                solicitação é disparada (ou importada em um próximo ciclo).
+                A coleção pendencia_cadastro está vazia: os registros aparecem aqui quando os lotes
+                do SAP são importados (rota /fila-pendencias/import).
               </p>
             </div>
           ) : (
-            <div className="overflow-x-auto border border-slate-100 rounded-lg max-h-[60vh] overflow-y-auto">
+            <div className="border border-slate-100 rounded-lg overflow-auto max-h-[62vh]">
               <Table>
                 <TableHeader className="sticky top-0 bg-white z-10">
                   <TableRow>
@@ -417,18 +428,18 @@ export default function FilaPendencias() {
                       />
                     </TableHead>
                     <TableHead>CardCode</TableHead>
-                    <TableHead>Nome</TableHead>
+                    <TableHead>Cliente</TableHead>
                     <TableHead>E-mail</TableHead>
                     <TableHead>Celular</TableHead>
-                    <TableHead>Última solicitação</TableHead>
+                    <TableHead>Status</TableHead>
                     <TableHead>Canal</TableHead>
                     <TableHead>Tentativas</TableHead>
-                    <TableHead>Status</TableHead>
+                    <TableHead>Última solicitação</TableHead>
                     <TableHead className="text-right">Ações</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {filtrados.map((r) => (
+                  {registros.map((r) => (
                     <TableRow key={r.id}>
                       <TableCell>
                         <Checkbox
@@ -443,14 +454,14 @@ export default function FilaPendencias() {
                       </TableCell>
                       <TableCell className="text-xs">{mascararEmail(r.email) || '—'}</TableCell>
                       <TableCell className="text-xs">{mascararCelular(r.celular) || '—'}</TableCell>
-                      <TableCell className="text-xs">
-                        {formatarDataPendencia(r.ultima_solicitacao)}
-                      </TableCell>
+                      <TableCell>{badgeStatus(r.status)}</TableCell>
                       <TableCell>
                         <CanalChip canal={r.canal} />
                       </TableCell>
                       <TableCell className="text-xs">{r.tentativas}</TableCell>
-                      <TableCell>{badgeStatus(r.status)}</TableCell>
+                      <TableCell className="text-xs whitespace-nowrap">
+                        {formatarDataPendencia(r.ultima_solicitacao)}
+                      </TableCell>
                       <TableCell className="text-right">
                         <div className="flex items-center justify-end gap-1.5">
                           <Button
@@ -479,6 +490,35 @@ export default function FilaPendencias() {
               </Table>
             </div>
           )}
+
+          {/* Paginação server-side (13 mil linhas — nunca carrega tudo no cliente) */}
+          <div className="flex flex-wrap items-center justify-between gap-2 mt-3">
+            <p className="text-xs text-slate-500">
+              Página {page} de {totalPaginas} — {registros.length} linha(s) carregada(s)
+            </p>
+            <div className="flex items-center gap-1.5">
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-8 text-xs"
+                disabled={page <= 1 || carregando}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+              >
+                <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                Anterior
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-8 text-xs"
+                disabled={page >= totalPaginas || carregando}
+                onClick={() => setPage((p) => p + 1)}
+              >
+                Próxima
+                <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+              </Button>
+            </div>
+          </div>
         </CardContent>
       </Card>
 
@@ -528,6 +568,10 @@ export default function FilaPendencias() {
           </DialogHeader>
           {historicoAberto && (
             <div className="text-xs space-y-1.5 py-2">
+              <p>
+                <span className="font-semibold text-slate-600">Área:</span>{' '}
+                {historicoAberto.area || '—'}
+              </p>
               <p>
                 <span className="font-semibold text-slate-600">Tentativas:</span>{' '}
                 {historicoAberto.tentativas}

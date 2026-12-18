@@ -1,9 +1,19 @@
-// meu_cadastro_pendencias.js — Fila de Pendências (Meu Cadastro Roland, ciclo 4).
+// meu_cadastro_pendencias.js — Fila de Pendências (Meu Cadastro Roland).
 //
 // ROTAS (todas autenticadas):
-//   GET  /backend/v1/meu-cadastro/fila-pendencias            -> lista + contadores dinâmicos
+//   GET  /backend/v1/meu-cadastro/fila-pendencias            -> lista PAGINADA + contadores (GROUP BY)
 //   POST /backend/v1/meu-cadastro/fila-pendencias/disparar    -> registra 1 disparo (intenção)
 //   POST /backend/v1/meu-cadastro/fila-pendencias/disparar-em-massa -> N disparos, 1 a 1
+//
+// A carga de lotes do SAP (POST /import) vive em
+// pocketbase/hooks/meu_cadastro_pendencias_import.js — separado só para manter
+// os arquivos pequenos; não há dependência entre os dois.
+//
+// PAGINAÇÃO (GET): com 13.023 linhas reais a lista é server-side (page/perPage,
+// teto de 500 por página, COUNT + LIMIT/OFFSET no SQLite) — o cliente nunca
+// carrega a coleção inteira. Filtro por área: ATA e REVENDA são igualdade;
+// FINANCEIRO agrupa area='FINANCEIRO' OU vazia (precedência ATA > REVENDA >
+// FINANCEIRO/OUTROS).
 //
 // REGRA DE NEGÓCIO (pedido Silvio): o disparo NESTA rodada só REGISTRA a
 // intenção — incrementa tentativas, grava ultima_solicitacao, status='solicitado'
@@ -20,10 +30,6 @@
 // lógica vive DENTRO do corpo de cada callback (nada de helpers top-level).
 // DynamicModel: shape explícito, campos numéricos inicializados como '' e
 // convertidos em JS (toNum) — nunca 0/0.0 no shape (int64 no Go).
-//
-// LIMPEZA (ciclo 4): o cron temporário validar_pendencias_1x e a rota
-// _selftest do ciclo 3 foram REMOVIDOS — a gravação em pendencia_cadastro já
-// está provada (commits 0.0.862/0.0.863). Nenhum cron é registrado aqui.
 
 routerAdd(
   'GET',
@@ -117,25 +123,54 @@ routerAdd(
     }
     garantirColecao()
 
-    // ---------- filtros opcionais (area/status/canal) ----------
+    // ---------- filtros opcionais (area/status/canal) + paginação ----------
     let areaFiltro = ''
     let statusFiltro = ''
     let canalFiltro = ''
+    let page = 1
+    let perPage = 50
     try {
       const q = e.requestInfo().query || {}
-      areaFiltro = String(q.area || '').trim()
+      areaFiltro = String(q.area || '')
+        .trim()
+        .toUpperCase()
       statusFiltro = String(q.status || '').trim()
       canalFiltro = String(q.canal || '').trim()
+      page = parseInt(String(q.page || '1'), 10)
+      perPage = parseInt(String(q.perPage || '50'), 10)
+      if (isNaN(page) || page < 1) page = 1
+      if (isNaN(perPage) || perPage < 1) perPage = 50
+      if (perPage > 500) perPage = 500
     } catch (_) {}
+    const offset = (page - 1) * perPage
 
     const esc = (v) => String(v || '').replace(/'/g, "''")
     const where = []
-    if (areaFiltro) where.push("area = '" + esc(areaFiltro) + "'")
-    if (statusFiltro) where.push("status = '" + esc(statusFiltro) + "'")
-    if (canalFiltro) where.push("canal = '" + esc(canalFiltro) + "'")
+    if (areaFiltro) {
+      if (areaFiltro === 'FINANCEIRO') {
+        // Aba FINANCEIRO/OUTROS: área gravada como FINANCEIRO ou sem área.
+        where.push("(area = 'FINANCEIRO' OR area = '' OR area IS NULL)")
+      } else {
+        where.push("area = '" + esc(areaFiltro) + "'")
+      }
+    }
+    if (statusFiltro) where.push("COALESCE(status,'') = '" + esc(statusFiltro) + "'")
+    if (canalFiltro) where.push("COALESCE(canal,'') = '" + esc(canalFiltro) + "'")
     const whereSql = where.length > 0 ? ' WHERE ' + where.join(' AND ') : ''
 
-    // ---------- lista ----------
+    // ---------- lista paginada ----------
+    let total = 0
+    try {
+      const rowsTotal = arrayOf(new DynamicModel({ total: '' }))
+      $app
+        .db()
+        .newQuery('SELECT COUNT(*) AS total FROM pendencia_cadastro' + whereSql)
+        .all(rowsTotal)
+      if (rowsTotal.length > 0) total = toNum(rowsTotal[0].total)
+    } catch (errTotal) {
+      console.warn('[meu-cadastro-pendencias] total: ' + String(errTotal))
+    }
+
     const registros = []
     try {
       const rows = arrayOf(
@@ -166,7 +201,10 @@ routerAdd(
             "COALESCE(token, '') AS token, COALESCE(token_expira_em, '') AS token_expira_em, " +
             "COALESCE(criado_em, '') AS criado_em FROM pendencia_cadastro" +
             whereSql +
-            ' ORDER BY COALESCE(ultima_solicitacao, criado_em) DESC, id LIMIT 5000',
+            ' ORDER BY COALESCE(ultima_solicitacao, criado_em) DESC, id LIMIT ' +
+            perPage +
+            ' OFFSET ' +
+            offset,
         )
         .all(rows)
       for (let i = 0; i < rows.length; i++) {
@@ -191,8 +229,8 @@ routerAdd(
       console.warn('[meu-cadastro-pendencias] lista: ' + String(errLista))
     }
 
-    // ---------- contadores dinâmicos (GROUP BY area/status/canal) ----------
-    const contadores = { porArea: {}, porStatus: {}, porCanal: {} }
+    // ---------- contadores dinâmicos (GROUP BY, servidor) ----------
+    const contadores = { porArea: {}, porStatus: {}, porCanal: {}, porStatusPorArea: {} }
     try {
       const rowsArea = arrayOf(new DynamicModel({ area: '', total: '' }))
       $app
@@ -235,8 +273,34 @@ routerAdd(
     } catch (errCanal) {
       console.warn('[meu-cadastro-pendencias] contadores por canal: ' + String(errCanal))
     }
+    // porStatusPorArea: alimenta os cartões pendentes/solicitados/atualizados
+    // da aba ativa, contando a coleção no servidor (sem carregar 13 mil linhas).
+    try {
+      const rowsCross = arrayOf(new DynamicModel({ area: '', status: '', total: '' }))
+      $app
+        .db()
+        .newQuery(
+          "SELECT COALESCE(area,'') AS area, COALESCE(status,'') AS status, COUNT(*) AS total " +
+            'FROM pendencia_cadastro GROUP BY area, status',
+        )
+        .all(rowsCross)
+      for (let i = 0; i < rowsCross.length; i++) {
+        const a = String(rowsCross[i].area || '')
+        const s = String(rowsCross[i].status || '') || 'pendente'
+        if (!contadores.porStatusPorArea[a]) contadores.porStatusPorArea[a] = {}
+        contadores.porStatusPorArea[a][s] = toNum(rowsCross[i].total)
+      }
+    } catch (errCross) {
+      console.warn('[meu-cadastro-pendencias] contadores por área/status: ' + String(errCross))
+    }
 
-    return e.json(200, { registros: registros, contadores: contadores })
+    return e.json(200, {
+      registros: registros,
+      contadores: contadores,
+      total: total,
+      page: page,
+      perPage: perPage,
+    })
   },
   $apis.requireAuth(),
 )
