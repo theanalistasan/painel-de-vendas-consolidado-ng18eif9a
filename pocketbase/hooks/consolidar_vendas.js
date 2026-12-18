@@ -459,8 +459,9 @@ var __consolidarHandler = (e) => {
 
     deleteEmBlocos('vendas_staging')
 
-    // Quantos registros o consolidador VAI PROCESSAR = as linhas de SERVICOS
-    // excluidas (sao filtradas no SELECT do lote, ver consolidar_step.js).
+    // Quantos registros o consolidador VAI PROCESSAR = todas as linhas do
+    // staging (SERVICOS voltaram em 18/12/2026, por causa da Reforma
+    // Tributaria: o Silvio pediu para reincluir o item nos relatorios).
     // CORRECAO 05/12/2026: total_registros governa ate onde o /step avanca
     // (lote_atual >= total_lotes conclui). Antes, total_registros usava
     // COUNT(*) SEM filtro (143.577) e total_lotes virava ceil(143577/2000)=72,
@@ -469,12 +470,7 @@ var __consolidarHandler = (e) => {
     // limite de lote, o swap rodava sem processar tudo. Agora conta a MESMA
     // regra do SELECT de destino.
     const totalNetsalesRows = arrayOf(new DynamicModel({ total: '' }))
-    $app
-      .db()
-      .newQuery(
-        "SELECT COUNT(*) AS total FROM netsales WHERE UPPER(TRIM(COALESCE(codigo_item, ''))) != 'SERVICOS'",
-      )
-      .all(totalNetsalesRows)
+    $app.db().newQuery('SELECT COUNT(*) AS total FROM netsales').all(totalNetsalesRows)
     const totalRegistrosNetsales =
       totalNetsalesRows.length > 0 ? toInt(totalNetsalesRows[0].total) : 0
 

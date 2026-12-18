@@ -15,7 +15,8 @@
 //    __skipFilterOptionsCache) para não servir zeros velhos.
 //
 // Mesmo SQL do backfill da migration 1742600002 e do cron_reconcile_summaries.js
-// (janela >= 2015, excluindo SERVICOS).
+// (janela >= 2015). SERVICOS passou a ENTRAR em 18/12/2026 (Reforma
+// Tributaria, pedido do Silvio) — os filtros de exclusao foram removidos.
 //
 // NOTA (bug Goja/PocketBase): DynamicModel nunca inicializa número com 0/0.0 —
 // vira int64 no Go e quebra "Scan error float64 to int64". Usamos '' + parseInt.
@@ -160,7 +161,6 @@
             '{:now} AS created, {:now} AS updated ' +
             'FROM vendas ' +
             "WHERE data_lancamento IS NOT NULL AND data_lancamento != '' AND data_lancamento >= '2015-01-01' " +
-            "AND UPPER(TRIM(COALESCE(codigo_item, ''))) != 'SERVICOS' " +
             'GROUP BY substr(data_lancamento, 1, 7), ' +
             'CAST(substr(data_lancamento, 1, 4) AS INTEGER), ' +
             'CAST(substr(data_lancamento, 6, 2) AS INTEGER), ' +
@@ -199,7 +199,6 @@
             "WHERE data_lancamento IS NOT NULL AND data_lancamento != '' AND data_lancamento >= '2015-01-01' " +
             "AND codigo_cliente IS NOT NULL AND codigo_cliente != '' " +
             "AND UPPER(TRIM(grupo_item)) IN ('EQUIPAMENTOS', 'PEÇAS', 'PECAS', 'TINTAS', 'ACESSÓRIOS', 'ACESSORIOS') " +
-            "AND UPPER(TRIM(COALESCE(codigo_item, ''))) != 'SERVICOS' " +
             'GROUP BY substr(data_lancamento, 1, 7), ' +
             'CAST(substr(data_lancamento, 1, 4) AS INTEGER), ' +
             'CAST(substr(data_lancamento, 6, 2) AS INTEGER), ' +
@@ -238,7 +237,6 @@
             'COUNT(*) AS qtd_itens, {:now} AS created, {:now} AS updated ' +
             'FROM vendas ' +
             "WHERE data_lancamento IS NOT NULL AND data_lancamento != '' AND data_lancamento >= '2015-01-01' " +
-            "AND UPPER(TRIM(COALESCE(codigo_item, ''))) != 'SERVICOS' " +
             'GROUP BY CAST(substr(data_lancamento, 1, 4) AS INTEGER), ' +
             'CAST(substr(data_lancamento, 6, 2) AS INTEGER), ' +
             'substr(data_lancamento, 1, 7), ' +

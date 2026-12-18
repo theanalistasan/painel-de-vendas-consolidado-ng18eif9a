@@ -470,8 +470,8 @@ var __vendasExportHandler = (e) => {
       )
     }
 
-    // TAREFA 1: Desabilitar o produto "SERVICOS" em todas as visões
-    sqlParts.push("(UPPER(TRIM(COALESCE(codigo_item, ''))) != 'SERVICOS')")
+    // SERVICOS: exclusao REMOVIDA em 18/12/2026 (Reforma Tributaria) — o item
+    // voltou aos relatorios de vendas. Ver mesma nota em vendas_list.js.
 
     const sqlWhere = sqlParts.join(' AND ')
 

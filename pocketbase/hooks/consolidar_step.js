@@ -698,7 +698,6 @@ var __consolidarStepHandler = (e) => {
       "  COALESCE(NULLIF(tc.tipo_cliente, ''), NULLIF(n.tipo_cliente, ''), '') AS tipo_cliente " +
       'FROM (' +
       '  SELECT * FROM netsales ' +
-      "  WHERE UPPER(TRIM(COALESCE(codigo_item, ''))) != 'SERVICOS' " +
       '  ORDER BY id ASC ' +
       '  LIMIT {:limit} OFFSET {:offset}' +
       ') n ' +

@@ -29,14 +29,12 @@ import type {
 
 export async function fetchProdutos(): Promise<Produto[]> {
   return pb.collection<Produto>('produtos').getFullList({
-    filter: "codigo_item != 'SERVICOS'",
     sort: 'codigo_item',
   })
 }
 
 export async function fetchVendas(): Promise<VendaConsolidada[]> {
   return pb.collection<VendaConsolidada>('vendas').getFullList({
-    filter: "codigo_item != 'SERVICOS'",
     sort: '-data_lancamento',
   })
 }

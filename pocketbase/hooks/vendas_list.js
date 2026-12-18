@@ -452,8 +452,10 @@ var __vendasListHandler = (e) => {
       )
     }
 
-    // TAREFA 1: Desabilitar o produto "SERVICOS" em todas as visões
-    sqlParts.push("(UPPER(TRIM(COALESCE(codigo_item, ''))) != 'SERVICOS')")
+    // SERVICOS: o filtro de exclusao foi REMOVIDO em 18/12/2026 a pedido do
+    // Silvio — por causa da Reforma Tributaria o item volta aos relatorios de
+    // vendas. Nao reintroduzir sem pedido dele (a regra antiga era 'TAREFA 1:
+    // Desabilitar o produto SERVICOS em todas as visoes').
 
     const sqlWhere = sqlParts.join(' AND ')
 
