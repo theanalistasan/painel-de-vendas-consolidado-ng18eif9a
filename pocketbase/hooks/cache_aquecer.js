@@ -408,7 +408,12 @@ routerAdd('POST', '/backend/v1/cache/aquecer', (e) => {
 // estavam frios ela passava dos 120 s do gateway e morria com 504 — deixando
 // o painel inteiro frio. Agora cada alvo é uma requisição curta e o laço
 // segue o `proximo` devolvido pela rota.
-cronAdd('cache_aquecer_painel', '*/20 * * * *', () => {
+// JANELA DE TRABALHO (ordem do Silvio, 18/12/2026): 08:00-20:00, seg-sab.
+// Em UTC (BRT = UTC-3): horas 11 a 22, de segunda (1) a sabado (6).
+// Antes era '*/20 * * * *' — rodava de madrugada e aos domingos, aquecendo um
+// cache que ninguem estava consultando. Fora do horario nao ha ganho e gasta
+// execucao do pod.
+cronAdd('cache_aquecer_painel', '*/20 11-22 * * 1-6', () => {
   const INICIO = new Date().toISOString()
   const URL =
     'https://painel-de-vendas-consolidado-41ef1.shrd03.internal.goskip.dev/backend/v1/cache/aquecer'
