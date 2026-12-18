@@ -217,7 +217,7 @@ export function buildClearedFilters(): FilterState {
  * basta trocar o número em UTILIZACAO_FORCE_VERSION.
  */
 const UTILIZACAO_FORCE_KEY = 'paineis_utilizacao_padrao_v'
-export const UTILIZACAO_FORCE_VERSION = '1'
+export const UTILIZACAO_FORCE_VERSION = '2'
 
 export function applyUtilizacaoPadraoUmaVez(filters: FilterState): FilterState {
   try {
