@@ -57,10 +57,24 @@ interface Grupo {
 
 const ORDEM: Record<string, number> = { ATA: 0, REVENDA: 1, ROLAND: 2 }
 
-const ROTULO: Record<string, string> = {
+// O MESMO grupo ('ATA'/'REVENDA'/'ROLAND') significa coisas diferentes nos
+// dois modos, então o rótulo muda com o modo — senão a tela mente:
+//   emissor  -> quem DIGITOU o pedido (UserSign)
+//   vendedor -> o VENDEDOR do pedido  (SalesPersonCode)
+// Regra do Silvio (18/12/2026): só é "aberto pela ATA/REVENDA" quando quem
+// abriu NÃO é inside e NÃO é manager. No modo vendedor o grupo é do VENDEDOR,
+// e chamar isso de "Aberto pela" foi o que confundiu (print de 18/12: DIAMANTE
+// e NOVO TEMPO com 'manager' e 'Carine' aparecendo como 'Aberto pela REVENDA').
+const ROTULO_EMISSOR: Record<string, string> = {
   ATA: 'Aberto pela ATA',
   REVENDA: 'Aberto pela REVENDA',
-  ROLAND: 'Roland (interno)',
+  ROLAND: 'Aberto por Inside / Roland (interno)',
+}
+
+const ROTULO_VENDEDOR: Record<string, string> = {
+  ATA: 'Vendedor ATA',
+  REVENDA: 'Vendedor REVENDA',
+  ROLAND: 'Vendedor Roland (interno)',
 }
 
 const COR: Record<string, string> = {
@@ -172,7 +186,7 @@ export default function PedidosAbertosGrupoAtaRevenda({ pedidos, modo }: Props) 
       if (!g) {
         g = {
           key,
-          rotulo: ROTULO[key] || key,
+          rotulo: (modo === 'emissor' ? ROTULO_EMISSOR : ROTULO_VENDEDOR)[key] || key,
           totalPedidos: 0,
           totalLinhas: 0,
           totalClientes: 0,
