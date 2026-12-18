@@ -2,7 +2,7 @@
 // pendencia_cadastro (Fila de Pendências, Meu Cadastro Roland).
 //
 //   POST /backend/v1/meu-cadastro/fila-pendencias/import
-//   body: {"rows":[{"card_code","nome_cliente","area","email","celular"}], "dryRun":false}
+//   body: {"rows":[{"card_code","nome_cliente","area","email","celular","cnpj"}], "dryRun":false}
 //   resp: {"inseridos":N,"atualizados":N,"ignorados":N,"porArea":{...},"erros":[...]}
 //
 // Regras (verbatim Silvio):
@@ -60,6 +60,10 @@ routerAdd(
     // Precedência ATA > REVENDA > FINANCEIRO (nunca rebaixa a área no upsert).
     const rankArea = (a) => (a === 'ATA' ? 3 : a === 'REVENDA' ? 2 : a === 'FINANCEIRO' ? 1 : 0)
     const esc = (v) => String(v || '').replace(/'/g, "''")
+    // CNPJ (BPFiscalTaxIDCollection[].TaxId0 do SAP): grava só os DÍGITOS —
+    // a exibição formata. Aceita vir formatado ("00.000.000/0001-00") ou cru.
+    const soDigitos = (v) => String(v || '').replace(/\D/g, '')
+    const cnpjDe = (v) => soDigitos(v).slice(0, 14)
 
     let col = null
     try {
@@ -137,6 +141,7 @@ routerAdd(
           record.set('nome_cliente', String(item.nome_cliente || '').trim())
           record.set('email', String(item.email || '').trim())
           record.set('celular', String(item.celular || '').trim())
+          record.set('cnpj', cnpjDe(item.cnpj))
           if (rankArea(area) > rankArea(existente.area)) record.set('area', area)
           record.set('status', 'pendente')
           record.set('tentativas', 0)
@@ -148,6 +153,7 @@ routerAdd(
           record = new Record(col)
           record.set('card_code', cardCode)
           record.set('nome_cliente', String(item.nome_cliente || '').trim())
+          record.set('cnpj', cnpjDe(item.cnpj))
           record.set('area', area)
           record.set('email', String(item.email || '').trim())
           record.set('celular', String(item.celular || '').trim())

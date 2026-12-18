@@ -42,6 +42,7 @@ import {
   AREAS,
   DATA_MEDICAO_PENDENCIAS,
   fetchPendencias,
+  formatarCnpj,
   formatarDataPendencia,
   MEDICAO_POR_AREA,
   mascararCelular,
@@ -428,6 +429,7 @@ export default function FilaPendencias() {
                       />
                     </TableHead>
                     <TableHead>CardCode</TableHead>
+                    <TableHead>CNPJ</TableHead>
                     <TableHead>Cliente</TableHead>
                     <TableHead>E-mail</TableHead>
                     <TableHead>Celular</TableHead>
@@ -449,6 +451,9 @@ export default function FilaPendencias() {
                         />
                       </TableCell>
                       <TableCell className="font-mono text-xs">{r.card_code}</TableCell>
+                      <TableCell className="text-xs font-mono whitespace-nowrap">
+                        {formatarCnpj(r.cnpj) || '—'}
+                      </TableCell>
                       <TableCell className="text-xs max-w-[220px] truncate" title={r.nome_cliente}>
                         {r.nome_cliente || '—'}
                       </TableCell>

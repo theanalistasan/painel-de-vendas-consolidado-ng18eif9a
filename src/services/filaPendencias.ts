@@ -18,10 +18,18 @@ export const MEDICAO_POR_AREA: Record<AreaFila, number> = {
 
 export const AREAS: AreaFila[] = ['ATA', 'REVENDA', 'FINANCEIRO']
 
+/** Formata CNPJ (só dígitos) em 00.000.000/0001-00; vazio/invalido devolve vazio. */
+export function formatarCnpj(cnpj: string): string {
+  const d = String(cnpj || '').replace(/\D/g, '')
+  if (d.length !== 14) return ''
+  return d.replace(/(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})/, '$1.$2.$3/$4-$5')
+}
+
 export interface RegistroPendencia {
   id: string
   card_code: string
   nome_cliente: string
+  cnpj: string
   area: string
   email: string
   celular: string
@@ -74,6 +82,7 @@ export interface ImportPendenciasResultado {
 export interface LinhaImportPendencias {
   card_code: string
   nome_cliente?: string
+  cnpj?: string
   area: string
   email?: string
   celular?: string

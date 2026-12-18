@@ -39,6 +39,9 @@ routerAdd(
       const n = parseFloat(v)
       return isNaN(n) ? 0 : n
     }
+    // Normaliza CNPJ para a busca textual: só os dígitos (procura por CNPJ
+    // com ou sem pontuação — a busca compara contra os dígitos gravados).
+    const soDigitos = (v) => String(v || '').replace(/\D/g, '')
 
     // Garante a coleção pendencia_cadastro (12 campos) via Collections API.
     // Roda de novo dentro da rota como redundância — é silencioso quando a
@@ -91,6 +94,7 @@ routerAdd(
           'token',
           'token_expira_em',
           'criado_em',
+          'cnpj',
         ]
         let mudou = false
         for (let i = 0; i < nomesCampos.length; i++) {
@@ -156,6 +160,33 @@ routerAdd(
     }
     if (statusFiltro) where.push("COALESCE(status,'') = '" + esc(statusFiltro) + "'")
     if (canalFiltro) where.push("COALESCE(canal,'') = '" + esc(canalFiltro) + "'")
+    // Busca textual opcional (busca): casa CardCode, nome e CNPJ. O CNPJ é
+    // comparado pelos DÍGITOS gravados: buscar com ou sem pontuação acha; os
+    // demais campos casam pelo termo cru (nome/card_code não têm pontuação a
+    // ignorar e o usuário pode buscar por nome parcial).
+    let busca = ''
+    let buscaDigitos = ''
+    try {
+      const q2 = e.requestInfo().query || {}
+      const termo = String(q2.busca || q2.q || '').trim()
+      busca = termo
+      buscaDigitos = soDigitos(termo)
+    } catch (_) {}
+    if (busca) {
+      const escBusca = busca.replace(/'/g, "''")
+      let cond =
+        "(COALESCE(card_code,'') LIKE '%" +
+        escBusca +
+        "%'" +
+        " OR COALESCE(nome_cliente,'') LIKE '%" +
+        escBusca +
+        "%')"
+      if (buscaDigitos) {
+        const escDig = buscaDigitos.replace(/'/g, "''")
+        cond += " OR COALESCE(cnpj,'') LIKE '%" + escDig + "%'"
+      }
+      where.push('(' + cond + ')')
+    }
     const whereSql = where.length > 0 ? ' WHERE ' + where.join(' AND ') : ''
 
     // ---------- lista paginada ----------
@@ -188,6 +219,7 @@ routerAdd(
           token: '',
           token_expira_em: '',
           criado_em: '',
+          cnpj: '',
         }),
       )
       $app
@@ -199,7 +231,8 @@ routerAdd(
             "COALESCE(tentativas, '') AS tentativas, " +
             "COALESCE(ultima_solicitacao, '') AS ultima_solicitacao, " +
             "COALESCE(token, '') AS token, COALESCE(token_expira_em, '') AS token_expira_em, " +
-            "COALESCE(criado_em, '') AS criado_em FROM pendencia_cadastro" +
+            "COALESCE(criado_em, '') AS criado_em, " +
+            "COALESCE(cnpj, '') AS cnpj FROM pendencia_cadastro" +
             whereSql +
             ' ORDER BY COALESCE(ultima_solicitacao, criado_em) DESC, id LIMIT ' +
             perPage +
@@ -223,6 +256,7 @@ routerAdd(
           token: String(r.token || ''),
           token_expira_em: String(r.token_expira_em || ''),
           criado_em: String(r.criado_em || ''),
+          cnpj: String(r.cnpj || ''),
         })
       }
     } catch (errLista) {
