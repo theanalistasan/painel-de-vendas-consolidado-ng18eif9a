@@ -45,20 +45,27 @@ routerAdd(
       "(UPPER(TRIM(COALESCE(codigo_item, ''))) != 'SERVICOS')",
     ]
 
-    // ── DEPÓSITO 30 (Rodobanker) — regra do Silvio, 14/12/2026 ──
-    // O que "parece faltante" só é faltante se o depósito 30 também estiver
-    // vazio. O 30 é a área logística alugada do parceiro (Rodobanker): item
-    // com saldo lá não falta, ele TRANSFERE para o 01. Os pedidos continuam
-    // sempre abertos no 01 — o 30 é visão, não depósito de venda.
+    // ── DEPÓSITOS VENDÁVEIS 1 E 30 — regra do Silvio, 18/12/2026 ──
+    // "Estoque faltante deve considerar apenas os depositos 1 e 30 para
+    // calculo de MRP".
+    //
+    // O `em_estoque` da linha vem do depósito DA LINHA do pedido, não de um
+    // depósito vendável: pedido com linha no 11 (Fatura DT) zerado caía como
+    // faltante mesmo com saldo livre no 01 (caso ZS-4D, 18/12). Agora item com
+    // saldo > 0 no 01 OU no 30 NÃO é faltante — ele transfere.
+    //
+    // Saiu o 20 (Vendas Itajaí-SC) da regra a pedido dele: hoje o depósito 20
+    // tem 2.833 linhas gravadas e TODAS com saldo 0, então não muda número
+    // hoje, mas tira o 20 da conta por decisão dele.
     // Subconsulta na estoque_sap (OITW) porque pedidos_abertos não tem coluna
-    // de depósito 30. O filtro de codigo_item vazio e quantidade > 0 evita o
+    // de depósito. O filtro de codigo_item vazio e quantidade != 0 evita o
     // NULL do NOT IN, que descartaria todas as linhas em silêncio.
     whereClauses.push(
       "UPPER(TRIM(COALESCE(codigo_item, ''))) NOT IN (" +
         'SELECT UPPER(TRIM(codigo_item)) FROM estoque_sap WHERE ' +
         "TRIM(COALESCE(codigo_item, '')) != '' AND " +
         'COALESCE(quantidade_estoque, 0) > 0 AND ' +
-        "(CASE WHEN substr(TRIM(deposito), 1, 1) = '0' THEN substr(TRIM(deposito), 2) ELSE TRIM(deposito) END) = '30'" +
+        "(CASE WHEN substr(TRIM(deposito), 1, 1) = '0' THEN substr(TRIM(deposito), 2) ELSE TRIM(deposito) END) IN ('1','30')" +
         ')',
     )
 
@@ -739,14 +746,13 @@ routerAdd(
       "(UPPER(TRIM(COALESCE(codigo_item, ''))) != 'SERVICOS')",
     ]
 
-    // ── DEPÓSITO 30 (Rodobanker) — regra do Silvio, 14/12/2026 ──
-    // Mesma regra do endpoint /list: item com saldo no 30 não entra nos KPIs.
+    // ── DEPÓSITOS VENDÁVEIS 1 E 30 — mesma regra do /list (Silvio, 18/12/2026) ──
     whereClauses.push(
       "UPPER(TRIM(COALESCE(codigo_item, ''))) NOT IN (" +
         'SELECT UPPER(TRIM(codigo_item)) FROM estoque_sap WHERE ' +
         "TRIM(COALESCE(codigo_item, '')) != '' AND " +
         'COALESCE(quantidade_estoque, 0) > 0 AND ' +
-        "(CASE WHEN substr(TRIM(deposito), 1, 1) = '0' THEN substr(TRIM(deposito), 2) ELSE TRIM(deposito) END) = '30'" +
+        "(CASE WHEN substr(TRIM(deposito), 1, 1) = '0' THEN substr(TRIM(deposito), 2) ELSE TRIM(deposito) END) IN ('1','30')" +
         ')',
     )
 
@@ -1542,20 +1548,19 @@ routerAdd(
         // ficava era a ÚLTIMA que o SQLite devolvesse, sem critério. Com 2
         // depósitos já era ambíguo; com 9 o número passou a mudar sozinho.
         //
-        // Agora: soma por item, e só dos depósitos VENDÁVEIS (1, 20, 30). O
-        // restante (110 A-Baixar, 100 Uso e Consumo, 12 Garantia Descarte) não
-        // é estoque disponível para venda e inflaria a cobertura em meses.
+        // Agora: soma por item, e só dos depósitos 1 e 30 (regra do Silvio,
+        // 18/12/2026: "estoque faltante deve considerar apenas os depositos 1 e
+        // 30 para calculo de MRP"). O restante (110 A-Baixar, 100 Uso e
+        // Consumo, 12 Garantia Descarte, 20 Itajaí) não entra no Estoque Atual
+        // nem na cobertura em meses.
         // DEPÓSITO 1 E DEPÓSITO 30 SEPARADOS (pedido do Silvio, 17/12/2026).
         //
-        // A tela precisa mostrar quanto de cada item está no 01 e quanto está
-        // no 30, tanto em colunas da tabela MRP quanto como barras separadas
-        // do gráfico. O total continua sendo a soma dos VENDÁVEIS (1, 20, 30)
-        // para a coluna "Estoque Atual" e para a cobertura em meses — incluir
-        // 110 (A-Baixar), 100 (Uso e Consumo) ou 12 (Garantia Descarte) inflaria
-        // a cobertura com estoque que não vai para venda.
+        // A tela mostra quanto de cada item está no 01 e quanto está no 30,
+        // tanto em colunas da tabela MRP quanto como barras separadas do
+        // gráfico.
         //
         // O depósito vem normalizado na coleta ('01' -> '1'), então comparar
-        // com '1','20','30' é o certo aqui.
+        // com '1','30' é o certo aqui.
         const cods = top20Vendidos.map((t) => "'" + String(t.codigo_item).replace(/'/g, "''") + "'")
         const eSql =
           'SELECT codigo_item, ' +
@@ -1566,7 +1571,7 @@ routerAdd(
           'MAX(data_carga) AS data_carga ' +
           'FROM estoque_sap WHERE codigo_item IN (' +
           cods.join(',') +
-          ") AND TRIM(COALESCE(deposito,'')) IN ('1','20','30') " +
+          ") AND TRIM(COALESCE(deposito,'')) IN ('1','30') " +
           'GROUP BY codigo_item'
 
         const eRows = arrayOf(

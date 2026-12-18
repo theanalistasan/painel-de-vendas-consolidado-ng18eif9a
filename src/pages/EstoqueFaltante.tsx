@@ -857,7 +857,7 @@ export default function EstoqueFaltante() {
           'Dep. 01 (Cotia-SP)': item.tem_posicao_estoque
             ? (item.deposito_01_qtd ?? 0)
             : 'Sem posição',
-          'Dep. 30 (Itajaí-SC)': item.tem_posicao_estoque
+          'Dep. 30 (Terceiros)': item.tem_posicao_estoque
             ? (item.deposito_30_qtd ?? 0)
             : 'Sem posição',
           'Em Trânsito': item.tem_posicao_estoque ? (item.em_transito ?? 0) : 'Sem posição',
@@ -2053,7 +2053,7 @@ export default function EstoqueFaltante() {
                       if (name === 'deposito_01_qtd')
                         return [`${formatNumber(n)} un`, 'Depósito 01 (Cotia-SP)']
                       if (name === 'deposito_30_qtd')
-                        return [`${formatNumber(n)} un`, 'Depósito 30 (Itajaí-SC)']
+                        return [`${formatNumber(n)} un`, 'Depósito 30 (Depósito em Terceiros)']
                       return [n, name]
                     }}
                     labelFormatter={(label: any, payload: any) => {
@@ -2078,7 +2078,7 @@ export default function EstoqueFaltante() {
                           ? 'Qtd Vendida (6m)'
                           : value === 'deposito_01_qtd'
                             ? 'Dep. 01 (Cotia-SP)'
-                            : 'Dep. 30 (Itajaí-SC)'}
+                            : 'Dep. 30 (Terceiros)'}
                       </span>
                     )}
                   />
