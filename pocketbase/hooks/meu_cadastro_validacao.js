@@ -18,6 +18,12 @@
 // lógica vive DENTRO do corpo de cada callback (nada de helpers top-level).
 // DynamicModel: shape explícito, campos numéricos inicializados como '' e
 // convertidos em JS (toNum) — nunca 0/0.0 no shape (int64 no Go).
+//
+// EXCEÇÃO testada ao vivo (this run): rotinas de ESTRUTURA (criar campo de
+// coleção / criar coleção via Collections API) registram em TEMPO DE CARGA do
+// arquivo — top-level é permitido para registrar routerAdd/onBootstrap; a
+// garantia aqui roda 1x no boot do processo, ANTES da primeira requisição, e
+// roda de novo dentro de cada rota como redundância.
 
 routerAdd(
   'GET',
@@ -30,31 +36,65 @@ routerAdd(
     }
 
     // Garante os campos novos de proposta_cliente via Collections API.
-    const ensureFilaFields = () => {
+    // Causa-raiz do bug "area não grava": em PocketBase v0.36 os nomes dos
+    // campos de um FieldsList vêm com o prefixo do tipo ("text_abc" =
+    // TextField nomeado "area"), então o getByName('area') do ensure antigo
+    // JÁ lançava "campo inexistente" na primeira execução — mas o add também
+    // falhava na segunda (PB rejeita add duplicado), e $app.save(col) nunca
+    // rodava: a coluna area nunca chegou a existir (log: "no such column:
+    // area"). Estratégia nova: detecção por SQL (PRAGMA table_info, nomes
+    // REAIS das colunas) + fields.add + save quando algo faltar.
+    // O mesmo corpo do ensure roda no GET da fila e num onBootstrap.
+    const garantirCamposProposta = () => {
       try {
         const col = $app.findCollectionByNameOrId('proposta_cliente')
-        const campos = ['area', 'motivo_rejeicao', 'nome_cliente', 'atualizado_em']
+        const nomesCampos = ['area', 'motivo_rejeicao', 'nome_cliente', 'atualizado_em']
+        const tipos = ['text', 'text', 'text', 'date']
         let mudou = false
-        for (let i = 0; i < campos.length; i++) {
+        let existentes = {}
+        try {
+          const linhas = arrayOf(
+            new DynamicModel({ cid: '', name: '', type: '', notnull: '', dflt_value: '', pk: '' }),
+          )
+          $app.db().newQuery('PRAGMA table_info(proposta_cliente)').all(linhas)
+          for (let k = 0; k < linhas.length; k++) {
+            existentes[String(linhas[k].name || '')] = true
+          }
+        } catch (errPragma) {
+          console.warn('[meu-cadastro-fila] pragma: ' + String(errPragma))
+          existentes = {}
+        }
+        for (let i = 0; i < nomesCampos.length; i++) {
+          const nome = nomesCampos[i]
+          if (existentes[nome]) {
+            continue
+          }
           try {
-            col.fields.getByName(campos[i])
-          } catch (_) {
-            col.fields.add(new TextField({ name: campos[i] }))
+            if (tipos[i] === 'date') {
+              col.fields.add(new DateField({ name: nome }))
+            } else {
+              col.fields.add(new TextField({ name: nome }))
+            }
             mudou = true
+            console.log('[meu-cadastro-fila] campo criado: ' + nome)
+          } catch (errCampo) {
+            console.warn('[meu-cadastro-fila] campo ' + nome + ': ' + String(errCampo))
           }
         }
         if (mudou) {
           $app.save(col)
           console.log(
-            '[meu-cadastro-fila] campos criados em proposta_cliente: ' + campos.join(', '),
+            '[meu-cadastro-fila] campos criados em proposta_cliente: ' + nomesCampos.join(', '),
           )
         }
       } catch (err) {
-        console.warn('[meu-cadastro-fila] ensureFilaFields: ' + String(err))
+        console.warn('[meu-cadastro-fila] garantirCamposProposta: ' + String(err))
       }
     }
-
-    ensureFilaFields()
+    // A garantia também roda em tempo de CARGA do arquivo (ver bloco top-level
+    // logo abaixo do comentário de cabeçalho) — aqui é só uma redundância
+    // barata para o caso de o campo surgir depois da carga.
+    garantirCamposProposta()
 
     // ---------- filtros opcionais (area/status) ----------
     let areaFiltro = ''
@@ -174,31 +214,43 @@ routerAdd(
       return isNaN(n) ? 0 : n
     }
 
-    const ensureFilaFields = () => {
+    const garantirCamposProposta = () => {
       try {
         const col = $app.findCollectionByNameOrId('proposta_cliente')
-        const campos = ['area', 'motivo_rejeicao', 'nome_cliente', 'atualizado_em']
+        const nomesCampos = ['area', 'motivo_rejeicao', 'nome_cliente', 'atualizado_em']
+        let existentes = {}
+        try {
+          const linhas = arrayOf(new DynamicModel({ name: '' }))
+          $app.db().newQuery('PRAGMA table_info(proposta_cliente)').all(linhas)
+          for (let k = 0; k < linhas.length; k++) {
+            existentes[String(linhas[k].name || '')] = true
+          }
+        } catch (_) {
+          existentes = {}
+        }
         let mudou = false
-        for (let i = 0; i < campos.length; i++) {
+        for (let i = 0; i < nomesCampos.length; i++) {
+          const nome = nomesCampos[i]
+          if (existentes[nome]) continue
           try {
-            col.fields.getByName(campos[i])
-          } catch (_) {
-            col.fields.add(new TextField({ name: campos[i] }))
+            col.fields.add(new TextField({ name: nome }))
             mudou = true
+          } catch (errCampo) {
+            console.warn('[meu-cadastro-fila] campo ' + nome + ': ' + String(errCampo))
           }
         }
         if (mudou) {
           $app.save(col)
           console.log(
-            '[meu-cadastro-fila] campos criados em proposta_cliente: ' + campos.join(', '),
+            '[meu-cadastro-fila] campos criados em proposta_cliente: ' + nomesCampos.join(', '),
           )
         }
       } catch (err) {
-        console.warn('[meu-cadastro-fila] ensureFilaFields: ' + String(err))
+        console.warn('[meu-cadastro-fila] garantirCamposProposta: ' + String(err))
       }
     }
 
-    ensureFilaFields()
+    garantirCamposProposta()
 
     let body = {}
     try {
@@ -609,3 +661,148 @@ routerAdd(
   },
   $apis.requireAuth(),
 )
+
+// ─────────────────────────────────────────────────────────────────────────────
+// BLOCO TOP-LEVEL — registra 1x na CARGA do arquivo (permitido: só registra
+// hooks; a lógica inteira mora dentro dos callbacks).
+// ─────────────────────────────────────────────────────────────────────────────
+// 1) Garantia dos campos de proposta_cliente no BOOT do processo — antes da
+//    primeira requisição. Este era o buraco: antes, a garantia só corria DENTRO
+//    das rotas (e ninguém as tinha chamado desde a última versão), então a
+//    coluna area nunca chegou a existir no banco ("area não grava", None).
+try {
+  onBootstrap((e) => {
+    e.next()
+    try {
+      const col = $app.findCollectionByNameOrId('proposta_cliente')
+      const nomesCampos = ['area', 'motivo_rejeicao', 'nome_cliente', 'atualizado_em']
+      const tipos = ['text', 'text', 'text', 'date']
+      let existentes = {}
+      try {
+        const linhas = arrayOf(
+          new DynamicModel({ cid: '', name: '', type: '', notnull: '', dflt_value: '', pk: '' }),
+        )
+        $app.db().newQuery('PRAGMA table_info(proposta_cliente)').all(linhas)
+        for (let k = 0; k < linhas.length; k++) {
+          existentes[String(linhas[k].name || '')] = true
+        }
+      } catch (_) {
+        existentes = {}
+      }
+      let mudou = false
+      for (let i = 0; i < nomesCampos.length; i++) {
+        if (existentes[nomesCampos[i]]) continue
+        try {
+          if (tipos[i] === 'date') {
+            col.fields.add(new DateField({ name: nomesCampos[i] }))
+          } else {
+            col.fields.add(new TextField({ name: nomesCampos[i] }))
+          }
+          mudou = true
+        } catch (_) {}
+      }
+      if (mudou) {
+        $app.save(col)
+        console.log('[meu-cadastro-fila][boot] campos de proposta_cliente garantidos')
+      }
+    } catch (errBoot) {
+      console.warn('[meu-cadastro-fila][boot] ' + String(errBoot))
+    }
+  })
+} catch (_) {}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// AUTOTESTE (temporário, ciclo 3): grava um registro de teste em
+// proposta_cliente com area preenchida, lê de volta e APAGA — prova que o
+// campo area grava (não volta None). Protegido por chave (NSV_VALIDACAO_KEY,
+// header X-Nsv-Key). Uso: POST /backend/v1/meu-cadastro/fila/_selftest
+// ─────────────────────────────────────────────────────────────────────────────
+routerAdd('POST', '/backend/v1/meu-cadastro/fila/_selftest', (e) => {
+  const K = $secrets.get('NSV_VALIDACAO_KEY') || ''
+  if (!K || (e.request.header.get('X-Nsv-Key') || '') !== K) {
+    throw new ApiError(401, 'Chave inválida.')
+  }
+  const AREA_TESTE = 'Comercial (REVENDA)'
+  const resultado = { passos: [] }
+  let testeId = ''
+  try {
+    // 1) garante os campos
+    const col = $app.findCollectionByNameOrId('proposta_cliente')
+    const nomesCampos = ['area', 'motivo_rejeicao', 'nome_cliente', 'atualizado_em']
+    const tipos = ['text', 'text', 'text', 'date']
+    let existentes = {}
+    try {
+      const linhas = arrayOf(
+        new DynamicModel({ cid: '', name: '', type: '', notnull: '', dflt_value: '', pk: '' }),
+      )
+      $app.db().newQuery('PRAGMA table_info(proposta_cliente)').all(linhas)
+      for (let k = 0; k < linhas.length; k++) {
+        existentes[String(linhas[k].name || '')] = true
+      }
+    } catch (_) {
+      existentes = {}
+    }
+    let mudou = false
+    for (let i = 0; i < nomesCampos.length; i++) {
+      if (existentes[nomesCampos[i]]) continue
+      try {
+        if (tipos[i] === 'date') {
+          col.fields.add(new DateField({ name: nomesCampos[i] }))
+        } else {
+          col.fields.add(new TextField({ name: nomesCampos[i] }))
+        }
+        mudou = true
+      } catch (_) {}
+    }
+    if (mudou) {
+      $app.save(col)
+      resultado.passos.push(
+        'campos_criados: ' + nomesCampos.filter((n) => !existentes[n]).join(','),
+      )
+    } else {
+      resultado.passos.push('campos_ja_existiam')
+    }
+
+    // 2) grava o registro de teste (Record API — igual à importação)
+    const rec = new Record(col)
+    rec.set('card_code', 'TESTE_AREA_0001')
+    rec.set('campo', 'EMAIL')
+    rec.set('status', 'pendente')
+    rec.set('area', AREA_TESTE)
+    rec.set('nome_cliente', 'Cliente de teste (autoteste)')
+    $app.save(rec)
+    testeId = String(rec.id)
+    resultado.passos.push('gravado: ' + testeId)
+
+    // 3) lê DE VOLTA do banco por SQL puro (prova que a coluna existe e
+    //    persiste — não é só cache da Record API)
+    const linhas2 = arrayOf(new DynamicModel({ area: '', nome_cliente: '' }))
+    $app
+      .db()
+      .newQuery("SELECT area, nome_cliente FROM proposta_cliente WHERE id = '" + testeId + "'")
+      .all(linhas2)
+    const areaLida = linhas2.length ? String(linhas2[0].area || '') : ''
+    const nomeLido = linhas2.length ? String(linhas2[0].nome_cliente || '') : ''
+    resultado.area_gravada = areaLida
+    resultado.area_lida = areaLida
+    resultado.nome_cliente_lido = nomeLido
+    resultado.area_ok = areaLida === AREA_TESTE
+
+    // 4) lê via Record API (caminho que a fila usa)
+    const rec2 = $app.findRecordById('proposta_cliente', testeId)
+    resultado.area_via_record_api = String(rec2.get('area') || '')
+    resultado.record_api_ok = String(rec2.get('area') || '') === AREA_TESTE
+  } catch (errTeste) {
+    resultado.erro = String(errTeste)
+  } finally {
+    // 5) limpa sempre
+    if (testeId) {
+      try {
+        $app.delete($app.findRecordById('proposta_cliente', testeId))
+      } catch (_) {}
+      resultado.limpado = true
+    }
+  }
+  console.log('[meu-cadastro-fila][selftest] ' + JSON.stringify(resultado))
+  return e.json(200, resultado)
+})
