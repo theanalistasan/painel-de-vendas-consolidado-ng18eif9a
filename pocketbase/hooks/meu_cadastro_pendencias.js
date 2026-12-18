@@ -1,499 +1,466 @@
-// meu_cadastro_pendencias.js — Fila de Pendências (Meu Cadastro Roland, ciclo 3).
+// meu_cadastro_pendencias.js — Fila de Pendências (Meu Cadastro Roland, ciclo 4).
 //
-// CRIA a coleção `pendencia_cadastro` via Collections API (NUNCA via migration
-// — este projeto não aceita migrations novas; o backend já foi bloqueado duas
-// vezes por elas). A coleção nasce vazia, sem dado de exemplo.
+// ROTAS (todas autenticadas):
+//   GET  /backend/v1/meu-cadastro/fila-pendencias            -> lista + contadores dinâmicos
+//   POST /backend/v1/meu-cadastro/fila-pendencias/disparar    -> registra 1 disparo (intenção)
+//   POST /backend/v1/meu-cadastro/fila-pendencias/disparar-em-massa -> N disparos, 1 a 1
 //
-//   Coleção: pendencia_cadastro (base) — regras: só usuários autenticados.
-//   Campos:  card_code, nome_cliente, area, email, celular, status, canal,
-//            tentativas, ultima_solicitacao, token, token_expira_em, criado_em
+// REGRA DE NEGÓCIO (pedido Silvio): o disparo NESTA rodada só REGISTRA a
+// intenção — incrementa tentativas, grava ultima_solicitacao, status='solicitado'
+// e o canal escolhido ('email' | 'whatsapp'). NÃO envia e-mail nem WhatsApp de
+// verdade (integração de ciclo posterior; a UI avisa isso ao usuário).
 //
-// GARANTIA (mesma lição do campo `area` de proposta_cliente): em PocketBase
-// v0.36 os nomes dos campos de um FieldsList vêm com o prefixo do tipo
-// ("text_abc123" = TextField nomeado "card_code"); getByName/set em nome puro
-// não encontra o campo. Por isso a DETECÇÃO é feita por SQL (PRAGMA
-// table_info — nomes reais das colunas) e a CRIAÇÃO por fields.add(new
-// TextField/NumberField/...). Se a coleção não existir, ela é criada inteira.
+// NENHUMA migration: a coleção pendencia_cadastro (12 campos) já existe e é
+// mantida pela Collections API dentro deste arquivo — silencioso quando nada
+// falta. (Padrão provado: o JSVM cria coleção com ZERO campos via
+// new Collection({fields:[...]}); a criação é minimalista e completa com
+// fields.add + PRAGMA table_info.)
 //
-// IMPORTANTE (JSVM): toda a lógica vive DENTRO do corpo do callback de rota
-// (nada de helpers top-level). DynamicModel: shape explícito com '' — nunca
-// inicializar números com 0/0.0 (int64 no Go quebra o Scan de decimais).
+// IMPORTANTE (JSVM): callbacks de rota rodam em pool de VM isolado — toda a
+// lógica vive DENTRO do corpo de cada callback (nada de helpers top-level).
+// DynamicModel: shape explícito, campos numéricos inicializados como '' e
+// convertidos em JS (toNum) — nunca 0/0.0 no shape (int64 no Go).
+//
+// LIMPEZA (ciclo 4): o cron temporário validar_pendencias_1x e a rota
+// _selftest do ciclo 3 foram REMOVIDOS — a gravação em pendencia_cadastro já
+// está provada (commits 0.0.862/0.0.863). Nenhum cron é registrado aqui.
 
 routerAdd(
   'GET',
-  '/backend/v1/meu-cadastro/pendencias/ensure',
+  '/backend/v1/meu-cadastro/fila-pendencias',
   (e) => {
-    const garantirColecaoPendencias = () => {
-      const camposTexto = [
-        'card_code',
-        'nome_cliente',
-        'area',
-        'email',
-        'celular',
-        'status',
-        'canal',
-        'token',
-      ]
-      try {
-        const col = $app.findCollectionByNameOrId('pendencia_cadastro')
+    const toNum = (v) => {
+      const n = parseFloat(v)
+      return isNaN(n) ? 0 : n
+    }
 
-        // Coleção existe: garante campo por campo (detecção por PRAGMA).
-        // ATENÇÃO: a criação via `new Collection({ fields: [...] })` do JSVM
-        // criou a coleção com ZERO campos (array não serializa a partir da VM)
-        // — por isso a detecção tem de ser POR COLUNA e completar o que faltar,
-        // em vez de confiar no bloco fields do construtor.
+    // Garante a coleção pendencia_cadastro (12 campos) via Collections API.
+    // Roda de novo dentro da rota como redundância — é silencioso quando a
+    // coleção e os campos já existem.
+    const garantirColecao = () => {
+      try {
+        let col = null
+        try {
+          col = $app.findCollectionByNameOrId('pendencia_cadastro')
+        } catch (_) {
+          col = null
+        }
+        if (!col) {
+          // Criação MINIMALISTA (o JSVM cria com ZERO campos passando fields)
+          // e completa logo em seguida com fields.add.
+          col = new Collection({
+            name: 'pendencia_cadastro',
+            type: 'base',
+            listRule: $apis.requireAuth(),
+          })
+          $app.save(col)
+          console.log('[meu-cadastro-pendencias] coleção criada (minimalista)')
+        }
+        // Campos via SQL real (PRAGMA) — nomes de FieldsList no PB v0.36 vêm
+        // com prefixo de tipo ("text_abc"), então getByName('campo') não é
+        // confiável; a PRAGMA dá os nomes reais das colunas.
         let existentes = {}
         try {
-          const linhas = arrayOf(new DynamicModel({ name: '' }))
+          const linhas = arrayOf(
+            new DynamicModel({ cid: '', name: '', type: '', notnull: '', dflt_value: '', pk: '' }),
+          )
           $app.db().newQuery('PRAGMA table_info(pendencia_cadastro)').all(linhas)
           for (let k = 0; k < linhas.length; k++) {
             existentes[String(linhas[k].name || '')] = true
           }
-        } catch (_) {
+        } catch (errPragma) {
+          console.warn('[meu-cadastro-pendencias] pragma: ' + String(errPragma))
           existentes = {}
         }
-
+        const nomesCampos = [
+          'card_code',
+          'nome_cliente',
+          'area',
+          'email',
+          'celular',
+          'status',
+          'canal',
+          'tentativas',
+          'ultima_solicitacao',
+          'token',
+          'token_expira_em',
+          'criado_em',
+        ]
         let mudou = false
-        for (let i = 0; i < camposTexto.length; i++) {
-          if (existentes[camposTexto[i]]) continue
+        for (let i = 0; i < nomesCampos.length; i++) {
+          const nome = nomesCampos[i]
+          if (existentes[nome]) continue
           try {
-            col.fields.add(new TextField({ name: camposTexto[i] }))
+            if (nome === 'tentativas') {
+              col.fields.add(new NumberField({ name: nome, onlyInt: true, min: 0 }))
+            } else if (
+              nome === 'ultima_solicitacao' ||
+              nome === 'token_expira_em' ||
+              nome === 'criado_em'
+            ) {
+              col.fields.add(new DateField({ name: nome }))
+            } else {
+              col.fields.add(new TextField({ name: nome }))
+            }
             mudou = true
           } catch (errCampo) {
-            console.warn(
-              '[meu-cadastro-pendencias] campo ' + camposTexto[i] + ': ' + String(errCampo),
-            )
-          }
-        }
-        // Numéricos: tentativas (number) — mesmo esquema de detecção.
-        if (!existentes['tentativas']) {
-          try {
-            col.fields.add(new NumberField({ name: 'tentativas', onlyInt: true }))
-            mudou = true
-          } catch (errNum) {
-            console.warn('[meu-cadastro-pendencias] campo tentativas: ' + String(errNum))
-          }
-        }
-        // Datas: ultima_solicitacao, token_expira_em, criado_em.
-        const camposData = ['ultima_solicitacao', 'token_expira_em', 'criado_em']
-        for (let j = 0; j < camposData.length; j++) {
-          if (existentes[camposData[j]]) continue
-          try {
-            col.fields.add(new DateField({ name: camposData[j] }))
-            mudou = true
-          } catch (errData) {
-            console.warn(
-              '[meu-cadastro-pendencias] campo ' + camposData[j] + ': ' + String(errData),
-            )
+            console.warn('[meu-cadastro-pendencias] campo ' + nome + ': ' + String(errCampo))
           }
         }
         if (mudou) {
           $app.save(col)
-          console.log('[meu-cadastro-pendencias] campos faltantes criados em pendencia_cadastro')
+          console.log('[meu-cadastro-pendencias] campos garantidos em pendencia_cadastro')
         }
-        return 'ok: coleção existente verificada'
-      } catch (errNaoAchou) {
-        // Coleção não existe ainda: cria MINIMALISTA (nome + tipo + regras,
-        // SEM bloco fields — o array de campos do JSVM não serializa: criou
-        // uma vez com ZERO campos) e na PRÓXIMA execução o caminho "coleção
-        // existe" completa os campos via fields.add (caminho provado no vivo).
-        try {
-          const colecao = new Collection({
-            name: 'pendencia_cadastro',
-            type: 'base',
-            listRule: "@request.auth.id != ''",
-            viewRule: "@request.auth.id != ''",
-            createRule: "@request.auth.id != ''",
-            updateRule: "@request.auth.id != ''",
-            deleteRule: "@request.auth.id != ''",
-          })
-          $app.save(colecao)
-          console.log(
-            '[meu-cadastro-pendencias] coleção pendencia_cadastro criada (minimal, campos virão no fields.add)',
-          )
-          // Completa os campos já nesta execução (a coleção agora existe).
-          return garantirColecaoPendencias()
-        } catch (errCria) {
-          console.warn('[meu-cadastro-pendencias] criar coleção: ' + String(errCria))
-          return 'erro: ' + String(errCria)
-        }
+      } catch (err) {
+        console.warn('[meu-cadastro-pendencias] garantirColecao: ' + String(err))
       }
     }
+    garantirColecao()
 
-    const resultado = garantirColecaoPendencias()
-    return e.json(200, { resultado: resultado, colecao: 'pendencia_cadastro' })
+    // ---------- filtros opcionais (area/status/canal) ----------
+    let areaFiltro = ''
+    let statusFiltro = ''
+    let canalFiltro = ''
+    try {
+      const q = e.requestInfo().query || {}
+      areaFiltro = String(q.area || '').trim()
+      statusFiltro = String(q.status || '').trim()
+      canalFiltro = String(q.canal || '').trim()
+    } catch (_) {}
+
+    const esc = (v) => String(v || '').replace(/'/g, "''")
+    const where = []
+    if (areaFiltro) where.push("area = '" + esc(areaFiltro) + "'")
+    if (statusFiltro) where.push("status = '" + esc(statusFiltro) + "'")
+    if (canalFiltro) where.push("canal = '" + esc(canalFiltro) + "'")
+    const whereSql = where.length > 0 ? ' WHERE ' + where.join(' AND ') : ''
+
+    // ---------- lista ----------
+    const registros = []
+    try {
+      const rows = arrayOf(
+        new DynamicModel({
+          id: '',
+          card_code: '',
+          nome_cliente: '',
+          area: '',
+          email: '',
+          celular: '',
+          status: '',
+          canal: '',
+          tentativas: '',
+          ultima_solicitacao: '',
+          token: '',
+          token_expira_em: '',
+          criado_em: '',
+        }),
+      )
+      $app
+        .db()
+        .newQuery(
+          "SELECT id, COALESCE(card_code,'') AS card_code, COALESCE(nome_cliente,'') AS nome_cliente, " +
+            "COALESCE(area,'') AS area, COALESCE(email,'') AS email, COALESCE(celular,'') AS celular, " +
+            "COALESCE(status,'') AS status, COALESCE(canal,'') AS canal, " +
+            "COALESCE(tentativas, '') AS tentativas, " +
+            "COALESCE(ultima_solicitacao, '') AS ultima_solicitacao, " +
+            "COALESCE(token, '') AS token, COALESCE(token_expira_em, '') AS token_expira_em, " +
+            "COALESCE(criado_em, '') AS criado_em FROM pendencia_cadastro" +
+            whereSql +
+            ' ORDER BY COALESCE(ultima_solicitacao, criado_em) DESC, id LIMIT 5000',
+        )
+        .all(rows)
+      for (let i = 0; i < rows.length; i++) {
+        const r = rows[i]
+        registros.push({
+          id: String(r.id || ''),
+          card_code: String(r.card_code || ''),
+          nome_cliente: String(r.nome_cliente || ''),
+          area: String(r.area || ''),
+          email: String(r.email || ''),
+          celular: String(r.celular || ''),
+          status: String(r.status || '') || 'pendente',
+          canal: String(r.canal || ''),
+          tentativas: toNum(r.tentativas),
+          ultima_solicitacao: String(r.ultima_solicitacao || ''),
+          token: String(r.token || ''),
+          token_expira_em: String(r.token_expira_em || ''),
+          criado_em: String(r.criado_em || ''),
+        })
+      }
+    } catch (errLista) {
+      console.warn('[meu-cadastro-pendencias] lista: ' + String(errLista))
+    }
+
+    // ---------- contadores dinâmicos (GROUP BY area/status/canal) ----------
+    const contadores = { porArea: {}, porStatus: {}, porCanal: {} }
+    try {
+      const rowsArea = arrayOf(new DynamicModel({ area: '', total: '' }))
+      $app
+        .db()
+        .newQuery(
+          "SELECT COALESCE(area, '') AS area, COUNT(*) AS total FROM pendencia_cadastro GROUP BY area",
+        )
+        .all(rowsArea)
+      for (let i = 0; i < rowsArea.length; i++) {
+        contadores.porArea[String(rowsArea[i].area || '')] = toNum(rowsArea[i].total)
+      }
+    } catch (errArea) {
+      console.warn('[meu-cadastro-pendencias] contadores por área: ' + String(errArea))
+    }
+    try {
+      const rowsStatus = arrayOf(new DynamicModel({ status: '', total: '' }))
+      $app
+        .db()
+        .newQuery(
+          "SELECT COALESCE(status, '') AS status, COUNT(*) AS total FROM pendencia_cadastro GROUP BY status",
+        )
+        .all(rowsStatus)
+      for (let i = 0; i < rowsStatus.length; i++) {
+        contadores.porStatus[String(rowsStatus[i].status || '')] = toNum(rowsStatus[i].total)
+      }
+    } catch (errStatus) {
+      console.warn('[meu-cadastro-pendencias] contadores por status: ' + String(errStatus))
+    }
+    try {
+      const rowsCanal = arrayOf(new DynamicModel({ canal: '', total: '' }))
+      $app
+        .db()
+        .newQuery(
+          "SELECT COALESCE(canal, '') AS canal, COUNT(*) AS total FROM pendencia_cadastro GROUP BY canal",
+        )
+        .all(rowsCanal)
+      for (let i = 0; i < rowsCanal.length; i++) {
+        contadores.porCanal[String(rowsCanal[i].canal || '')] = toNum(rowsCanal[i].total)
+      }
+    } catch (errCanal) {
+      console.warn('[meu-cadastro-pendencias] contadores por canal: ' + String(errCanal))
+    }
+
+    return e.json(200, { registros: registros, contadores: contadores })
   },
   $apis.requireAuth(),
 )
 
-// ─────────────────────────────────────────────────────────────────────────────
-// BLOCO TOP-LEVEL — registra 1x na CARGA do arquivo. A coleção pendencia_cadastro
-// precisa existir ANTES da primeira requisição; garantir em rota só não basta
-// (a rota ensure é justamente a que devolve "coleção não existe" no primeiro
-// acesso). Mesmo padrão do meu_cadastro_validacao.js.
-// ─────────────────────────────────────────────────────────────────────────────
-try {
-  onBootstrap((e) => {
-    e.next()
-
-    // Toda a lógica vive DENTRO do callback do onBootstrap (o JSVM compartilha
-    // top-level entre callbacks só via globalThis — e aqui não é preciso).
-    // CAMPOS_ESPERADOS é a lista dos 12 campos da coleção.
-    const CAMPOS_ESPERADOS = {
-      card_code: 'text',
-      nome_cliente: 'text',
-      area: 'text',
-      email: 'text',
-      celular: 'text',
-      status: 'text',
-      canal: 'text',
-      tentativas: 'number',
-      ultima_solicitacao: 'date',
-      token: 'text',
-      token_expira_em: 'date',
-      criado_em: 'date',
+routerAdd(
+  'POST',
+  '/backend/v1/meu-cadastro/fila-pendencias/disparar',
+  (e) => {
+    const toNum = (v) => {
+      const n = parseFloat(v)
+      return isNaN(n) ? 0 : n
     }
 
-    // 1) Lê as colunas REAIS da tabela SQLite (PRAGMA table_info) — a fonte
-    //    da verdade (o FieldsList do PB v0.36 prefixa os nomes com o tipo).
-    const colunasExistentes = () => {
-      const achadas = {}
-      try {
-        const linhas = arrayOf(new DynamicModel({ name: '' }))
-        $app.db().newQuery('PRAGMA table_info(pendencia_cadastro)').all(linhas)
-        for (let k = 0; k < linhas.length; k++) {
-          achadas[String(linhas[k].name || '')] = true
-        }
-      } catch (_) {}
-      return achadas
-    }
-
-    const colunasFaltando = () => {
-      const achadas = colunasExistentes()
-      const faltando = []
-      for (const nome in CAMPOS_ESPERADOS) {
-        if (!achadas[nome]) faltando.push(nome)
-      }
-      return faltando
-    }
-
-    // 2) Completa os campos que faltam via fields.add + $app.save(col) —
-    //    1 passada por chamada, recursivo até as 12 colunas existirem.
-    const completarCampos = (col, faltando, profundidade) => {
-      if (!faltando || faltando.length === 0) return true
-      let mudou = false
-      for (let i = 0; i < faltando.length; i++) {
-        const nome = faltando[i]
-        const tipo = CAMPOS_ESPERADOS[nome]
-        try {
-          if (tipo === 'date') col.fields.add(new DateField({ name: nome }))
-          else if (tipo === 'number') col.fields.add(new NumberField({ name: nome, onlyInt: true }))
-          else col.fields.add(new TextField({ name: nome }))
-          mudou = true
-        } catch (_) {}
-      }
-      if (mudou) {
-        try {
-          $app.save(col)
-        } catch (errSave) {
-          console.warn(
-            '[meu-cadastro-pendencias][boot] campos de pendencia_cadastro: ' + String(errSave),
-          )
-          return false
-        }
-      }
-      // Recursão: uma coleção nova pode ainda não ter todas as colunas.
-      const aindaFaltando = colunasFaltando()
-      if (aindaFaltando.length > 0 && (profundidade || 0) < 4) {
-        return completarCampos(col, aindaFaltando, (profundidade || 0) + 1)
-      }
-      return aindaFaltando.length === 0
-    }
-
-    // 3) Cria a coleção (MINIMALISTA — SEM bloco fields: o JSVM criou uma vez
-    //    com ZERO campos, por isso o bloco `fields` do construtor NUNCA mais é
-    //    usado; os campos entram SEMPRE via fields.add). Depois de criar,
-    //    completa os 12 campos e cria os índices.
-    const criarColecao = () => {
-      try {
-        $app.findCollectionByNameOrId('pendencia_cadastro')
-        return null // já existe — nada a fazer
-      } catch (_) {
-        // não existe mesmo: cria
-      }
-      const colecao = new Collection({
-        name: 'pendencia_cadastro',
-        type: 'base',
-        listRule: "@request.auth.id != ''",
-        viewRule: "@request.auth.id != ''",
-        createRule: "@request.auth.id != ''",
-        updateRule: "@request.auth.id != ''",
-        deleteRule: "@request.auth.id != ''",
-      })
-      $app.save(colecao)
-      console.log('[meu-cadastro-pendencias][boot] coleção pendencia_cadastro criada (minimal)')
-      return $app.findCollectionByNameOrId('pendencia_cadastro')
-    }
-
-    // 4) Indexes: col.addIndex é idempotente (0.0.844, dedupe de reimportação).
-    const garantirIndexes = (col) => {
-      try {
-        col.addIndex('idx_pend_card_code', false, 'card_code', '')
-        col.addIndex('idx_pend_status', false, 'status', '')
-        $app.save(col)
-      } catch (_) {}
-    }
-
-    // ── FLUXO PRINCIPAL: 2 caminhos ─────────────────────────────────────────
-    // A) a coleção EXISTE mas pode estar com ZERO campos (quebrada): se NENHUMA
-    //    das 12 colunas existir, ela é APAGADA e recriada do zero (padrão pedido)
-    // B) a coleção NÃO existe: cria minimalista + fields.add (recursivo até as
-    //    12 colunas existirem)
+    let body = {}
     try {
-      const col = criarColecao()
-      if (!col) {
-        // Coleção JÁ existia: valida se está com ZERO campos (quebrada).
-        const faltando = colunasFaltando()
-        if (faltando.length === Object.keys(CAMPOS_ESPERADOS).length) {
-          // 0 das 12 colunas existem — coleção inválida: apaga e recria.
-          console.warn(
-            '[meu-cadastro-pendencias][boot] pendencia_cadastro existe com ZERO campos — apagando e recriando',
-          )
-          try {
-            $app.delete($app.findCollectionByNameOrId('pendencia_cadastro'))
-          } catch (_) {}
-          const nova = criarColecao()
-          if (nova) {
-            completarCampos(nova, colunasFaltando(), 0)
-            garantirIndexes(nova)
-          }
-        } else {
-          // Coleção válida: só completa o que faltar (fields.add, recursivo).
-          if (faltando.length > 0) {
-            completarCampos(col, faltando, 0)
-            garantirIndexes($app.findCollectionByNameOrId('pendencia_cadastro'))
-          } else {
-            garantirIndexes(col)
-          }
-        }
-      } else {
-        // Coleção acabou de ser criada: completa os campos e cria os índices.
-        completarCampos(col, colunasFaltando(), 0)
-        garantirIndexes($app.findCollectionByNameOrId('pendencia_cadastro'))
-      }
-    } catch (errBoot) {
-      console.warn('[meu-cadastro-pendencias][boot] ' + String(errBoot))
-    }
-  })
-} catch (_) {}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// AUTOTESTE da coleção pendencia_cadastro (mesma chave do autoteste da fila):
-// garante a estrutura (minimal + fields.add), grava 1 registro de teste com os
-// 12 campos, lê de volta por SQL E por Record API e APAGA. Prova gravação/
-// leitura/limpeza sem tocar em dado real.
-//   POST /backend/v1/meu-cadastro/pendencias/_selftest   (header X-Nsv-Key)
-// ─────────────────────────────────────────────────────────────────────────────
-routerAdd('POST', '/backend/v1/meu-cadastro/pendencias/_selftest', (e) => {
-  const K = $secrets.get('NSV_VALIDACAO_KEY') || ''
-  if (!K || (e.request.header.get('X-Nsv-Key') || '') !== K) {
-    throw new ApiError(401, 'Chave inválida.')
-  }
-  const resultado = { passos: [] }
-  let testeId = ''
-  try {
-    // 1) garante a coleção (minimalista + fields.add — mesmo padrão do boot)
-    let col = null
-    try {
-      col = $app.findCollectionByNameOrId('pendencia_cadastro')
+      body = e.requestInfo().body || {}
     } catch (_) {
-      col = null
+      body = {}
     }
-    if (!col) {
-      const nova = new Collection({
-        name: 'pendencia_cadastro',
-        type: 'base',
-        listRule: "@request.auth.id != ''",
-        viewRule: "@request.auth.id != ''",
-        createRule: "@request.auth.id != ''",
-        updateRule: "@request.auth.id != ''",
-        deleteRule: "@request.auth.id != ''",
-      })
-      $app.save(nova)
-      col = $app.findCollectionByNameOrId('pendencia_cadastro')
-      resultado.passos.push('colecao_criada_minimal')
+    const cardCode = String(body.card_code || '').trim()
+    const canal = String(body.canal || '')
+      .trim()
+      .toLowerCase()
+    if (!cardCode) {
+      return e.json(400, { message: 'card_code é obrigatório (esperado body.card_code)' })
     }
-    const ESPERADOS = {
-      card_code: 'text',
-      nome_cliente: 'text',
-      area: 'text',
-      email: 'text',
-      celular: 'text',
-      status: 'text',
-      canal: 'text',
-      tentativas: 'number',
-      ultima_solicitacao: 'date',
-      token: 'text',
-      token_expira_em: 'date',
-      criado_em: 'date',
-    }
-    const colunas = () => {
-      const achadas = {}
-      try {
-        const linhas = arrayOf(new DynamicModel({ name: '' }))
-        $app.db().newQuery('PRAGMA table_info(pendencia_cadastro)').all(linhas)
-        for (let k = 0; k < linhas.length; k++) {
-          achadas[String(linhas[k].name || '')] = true
-        }
-      } catch (_) {}
-      return achadas
-    }
-    for (let volta = 0; volta < 4; volta++) {
-      const existentes = colunas()
-      const faltando = []
-      for (const nome in ESPERADOS) {
-        if (!existentes[nome]) faltando.push(nome)
-      }
-      if (faltando.length === 0) break
-      let mudou = false
-      for (let i = 0; i < faltando.length; i++) {
-        const nome = faltando[i]
-        const tipo = ESPERADOS[nome]
-        try {
-          if (tipo === 'date') col.fields.add(new DateField({ name: nome }))
-          else if (tipo === 'number') col.fields.add(new NumberField({ name: nome, onlyInt: true }))
-          else col.fields.add(new TextField({ name: nome }))
-          mudou = true
-        } catch (_) {}
-      }
-      if (mudou) $app.save(col)
-      resultado.passos.push('fields_add: ' + faltando.join(','))
-      col = $app.findCollectionByNameOrId('pendencia_cadastro')
-    }
-    const restantes = []
-    const finais = colunas()
-    for (const nome in ESPERADOS) {
-      if (!finais[nome]) restantes.push(nome)
-    }
-    resultado.campos_ok = restantes.length === 0
-    if (restantes.length > 0) {
-      resultado.campos_faltando = restantes
+    if (canal !== 'email' && canal !== 'whatsapp') {
+      return e.json(400, { message: "canal deve ser 'email' ou 'whatsapp' (esperado body.canal)" })
     }
 
-    // 2) grava o registro de teste (os 12 campos)
-    const agoraIso = new Date().toISOString()
-    const rec = new Record(col)
-    rec.set('card_code', 'TESTE_PEND_0001')
-    rec.set('nome_cliente', 'Cliente de teste (autoteste)')
-    rec.set('area', 'Comercial (REVENDA)')
-    rec.set('email', 'autoteste@exemplo.com')
-    rec.set('celular', '11999990000')
-    rec.set('status', 'pendente')
-    rec.set('canal', 'TESTE')
-    rec.set('tentativas', 3)
-    rec.set('ultima_solicitacao', agoraIso)
-    rec.set('token', 'token-teste-123')
-    rec.set('token_expira_em', new Date(Date.now() + 3600000).toISOString())
-    rec.set('criado_em', agoraIso)
-    $app.save(rec)
-    testeId = String(rec.id)
-    resultado.passos.push('gravado: ' + testeId)
-
-    // 3) lê de volta por SQL puro (prova de persistência real)
-    const linhas2 = arrayOf(
-      new DynamicModel({
-        card_code: '',
-        nome_cliente: '',
-        area: '',
-        email: '',
-        status: '',
-        canal: '',
-        tentativas: '',
-        token: '',
-      }),
-    )
-    $app
-      .db()
-      .newQuery(
-        'SELECT card_code, nome_cliente, area, email, status, canal, tentativas, token ' +
-          "FROM pendencia_cadastro WHERE id = '" +
-          testeId +
-          "'",
-      )
-      .all(linhas2)
-    if (linhas2.length > 0) {
-      const r = linhas2[0]
-      resultado.sql_leitura = {
-        card_code: String(r.card_code || ''),
-        nome_cliente: String(r.nome_cliente || ''),
-        area: String(r.area || ''),
-        status: String(r.status || ''),
-        canal: String(r.canal || ''),
-        tentativas: Number(r.tentativas) || 0,
-        token: String(r.token || ''),
-      }
-      resultado.sql_ok =
-        resultado.sql_leitura.area === 'Comercial (REVENDA)' &&
-        resultado.sql_leitura.card_code === 'TESTE_PEND_0001' &&
-        resultado.sql_leitura.tentativas === 3
-    } else {
-      resultado.sql_ok = false
-      resultado.sql_leitura = null
-    }
-
-    // 4) lê via Record API (o caminho que o app usa)
-    const rec2 = $app.findRecordById('pendencia_cadastro', testeId)
-    resultado.record_api_ok =
-      String(rec2.getString('area') || '') === 'Comercial (REVENDA)' &&
-      String(rec2.getString('card_code') || '') === 'TESTE_PEND_0001'
-  } catch (errTeste) {
-    resultado.erro = String(errTeste)
-  } finally {
-    // 5) limpa sempre
-    if (testeId) {
-      try {
-        $app.delete($app.findRecordById('pendencia_cadastro', testeId))
-      } catch (_) {}
-      resultado.limpado = true
-    }
-  }
-  console.log('[meu-cadastro-pendencias][selftest] ' + JSON.stringify(resultado))
-  return e.json(200, resultado)
-})
-
-// ─────────────────────────────────────────────────────────────────────────────
-// CRON TEMPORÁRIO DE VALIDAÇÃO (remover após a prova; roda 1x — cronAdd aceita
-// um agendamento e o runtime registra no topo do arquivo): chama os dois
-// autotestes via HTTP (o host *.internal.goskip.dev É alcançável de dentro do
-// container — o cron cache_aquecer prova isso todo dia) e o /manutencao/status,
-// logando [validar-pendencias] RESULTADO. Janela permitida do Silvio
-// (08:00–20:00 BRT seg–sáb = 11–22 UTC): dispara 18:50 UTC, todos os dias.
-// ─────────────────────────────────────────────────────────────────────────────
-cronAdd('validar_pendencias_1x', '50 18 * * 1-6', () => {
-  const K = $secrets.get('NSV_VALIDACAO_KEY') || ''
-  const BASE = 'https://painel-de-vendas-consolidado-41ef1.shrd03.internal.goskip.dev/backend/v1'
-  const chamar = (metodo, caminho, tag) => {
+    // Solicitante: e-mail do usuário autenticado (fallback para id).
+    let solicitante = ''
     try {
-      const res = $http.send({
-        url: BASE + caminho,
-        method: metodo,
-        headers: { 'X-Nsv-Key': K },
-        timeout: 30,
-      })
-      let corpo = ''
-      try {
-        corpo = JSON.stringify(res.json)
-      } catch (_) {
-        corpo = ''
-      }
-      console.log(
-        '[validar-pendencias] ' + tag + ' HTTP ' + res.statusCode + ' ' + corpo.slice(0, 900),
-      )
-    } catch (err) {
-      console.log('[validar-pendencias] ' + tag + ' falhou: ' + String(err))
+      if (e.auth) solicitante = String(e.auth.getString('email') || e.auth.id || '')
+    } catch (_) {
+      solicitante = e.auth ? String(e.auth.id || '') : ''
     }
-  }
-  chamar('POST', '/meu-cadastro/fila/_selftest', 'proposta_cliente')
-  chamar('POST', '/meu-cadastro/pendencias/_selftest', 'pendencia_cadastro')
-  chamar('GET', '/manutencao/status', 'manutencao_status')
-})
+    if (!solicitante) solicitante = 'desconhecido'
+
+    const col = $app.findCollectionByNameOrId('pendencia_cadastro')
+    const agora = new Date().toISOString()
+
+    // Só um registro por card_code (a fila é 1 cliente = 1 pendência).
+    // Upsert: atualiza o existente, cria se não houver.
+    let record = null
+    try {
+      const rows = arrayOf(new DynamicModel({ id: '' }))
+      $app
+        .db()
+        .newQuery(
+          "SELECT id FROM pendencia_cadastro WHERE card_code = '" +
+            cardCode.replace(/'/g, "''") +
+            "' ORDER BY created DESC LIMIT 1",
+        )
+        .all(rows)
+      if (rows.length > 0) {
+        record = $app.findRecordById('pendencia_cadastro', String(rows[0].id || ''))
+      }
+    } catch (_) {
+      record = null
+    }
+
+    // Campos opcionais (enriquecem o registro quando o cliente os envia).
+    const nomeCliente = String(body.nome_cliente || '').trim()
+    const email = String(body.email || '').trim()
+    const celular = String(body.celular || '').trim()
+    const area = String(body.area || '').trim()
+
+    const resultado = { atualizado: false, criado: false, tentativas: 0 }
+    if (record) {
+      record.set('status', 'solicitado')
+      record.set('canal', canal)
+      record.set('tentativas', toNum(record.get('tentativas')) + 1)
+      record.set('ultima_solicitacao', agora)
+      if (nomeCliente && !String(record.get('nome_cliente') || ''))
+        record.set('nome_cliente', nomeCliente)
+      if (email && !String(record.get('email') || '')) record.set('email', email)
+      if (celular && !String(record.get('celular') || '')) record.set('celular', celular)
+      if (area && !String(record.get('area') || '')) record.set('area', area)
+      $app.save(record)
+      resultado.atualizado = true
+    } else {
+      record = new Record(col)
+      record.set('card_code', cardCode)
+      record.set('status', 'solicitado')
+      record.set('canal', canal)
+      record.set('tentativas', 1)
+      record.set('ultima_solicitacao', agora)
+      if (nomeCliente) record.set('nome_cliente', nomeCliente)
+      if (email) record.set('email', email)
+      if (celular) record.set('celular', celular)
+      if (area) record.set('area', area)
+      $app.save(record)
+      resultado.criado = true
+    }
+
+    console.log(
+      '[meu-cadastro-pendencias] disparo registrado (intenção, sem envio real): ' +
+        cardCode +
+        ' / ' +
+        canal +
+        ' — tentativas=' +
+        String(record.get('tentativas')) +
+        ' — por ' +
+        solicitante,
+    )
+
+    resultado.tentativas = toNum(record.get('tentativas'))
+    resultado.status = 'solicitado'
+    resultado.canal = canal
+    resultado.ultima_solicitacao = agora
+    return e.json(200, resultado)
+  },
+  $apis.requireAuth(),
+)
+
+routerAdd(
+  'POST',
+  '/backend/v1/meu-cadastro/fila-pendencias/disparar-em-massa',
+  (e) => {
+    const toNum = (v) => {
+      const n = parseFloat(v)
+      return isNaN(n) ? 0 : n
+    }
+
+    let body = {}
+    try {
+      body = e.requestInfo().body || {}
+    } catch (_) {
+      body = {}
+    }
+    const itens = Array.isArray(body.itens) ? body.itens : []
+    if (itens.length === 0) {
+      return e.json(400, { message: 'Nenhum item enviado (esperado body.itens)' })
+    }
+
+    let solicitante = ''
+    try {
+      if (e.auth) solicitante = String(e.auth.getString('email') || e.auth.id || '')
+    } catch (_) {
+      solicitante = e.auth ? String(e.auth.id || '') : ''
+    }
+    if (!solicitante) solicitante = 'desconhecido'
+
+    const col = $app.findCollectionByNameOrId('pendencia_cadastro')
+    const agora = new Date().toISOString()
+
+    // Índice dos registros existentes por card_code (1 registro por cliente).
+    const mapa = {}
+    try {
+      const rows = arrayOf(new DynamicModel({ id: '', card_code: '' }))
+      $app.db().newQuery('SELECT id, card_code FROM pendencia_cadastro').all(rows)
+      for (let i = 0; i < rows.length; i++) {
+        mapa[String(rows[i].card_code || '').trim()] = String(rows[i].id || '')
+      }
+    } catch (_) {}
+
+    let criados = 0
+    let atualizados = 0
+    const falhas = []
+    for (let i = 0; i < itens.length; i++) {
+      const item = itens[i] || {}
+      const cardCode = String(item.card_code || '').trim()
+      const canal = String(item.canal || '')
+        .trim()
+        .toLowerCase()
+      if (!cardCode) {
+        falhas.push('Item ' + (i + 1) + ': card_code vazio')
+        continue
+      }
+      if (canal !== 'email' && canal !== 'whatsapp') {
+        falhas.push(cardCode + ": canal deve ser 'email' ou 'whatsapp'")
+        continue
+      }
+      try {
+        const existenteId = mapa[cardCode]
+        let record = null
+        if (existenteId) {
+          try {
+            record = $app.findRecordById('pendencia_cadastro', existenteId)
+          } catch (_) {
+            record = null
+          }
+        }
+        if (record) {
+          record.set('status', 'solicitado')
+          record.set('canal', canal)
+          record.set('tentativas', toNum(record.get('tentativas')) + 1)
+          record.set('ultima_solicitacao', agora)
+          $app.save(record)
+          atualizados++
+        } else {
+          record = new Record(col)
+          record.set('card_code', cardCode)
+          record.set('status', 'solicitado')
+          record.set('canal', canal)
+          record.set('tentativas', 1)
+          record.set('ultima_solicitacao', agora)
+          $app.save(record)
+          mapa[cardCode] = String(record.id)
+          criados++
+        }
+      } catch (errItem) {
+        falhas.push((cardCode || '?') + ': ' + String(errItem))
+      }
+    }
+
+    console.log(
+      '[meu-cadastro-pendencias] disparo em massa (intenção, sem envio real): ' +
+        criados +
+        ' criado(s), ' +
+        atualizados +
+        ' atualizado(s), ' +
+        falhas.length +
+        ' falha(s) — por ' +
+        solicitante,
+    )
+
+    return e.json(200, {
+      criados: criados,
+      atualizados: atualizados,
+      falhas: falhas,
+      contadores: {},
+    })
+  },
+  $apis.requireAuth(),
+)

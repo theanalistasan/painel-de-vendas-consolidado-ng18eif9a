@@ -65,6 +65,7 @@ export default function Layout() {
   // Meu Cadastro Roland — submenu de Manutenção de Canais (Ciclo 1).
   const isMeuCadastroActive = location.pathname.startsWith('/meu-cadastro')
   const isMeuCadastroVisaoGeralActive = location.pathname === '/meu-cadastro/visao-geral'
+  const isMeuCadastroFilaPendenciasActive = location.pathname === '/meu-cadastro/fila-pendencias'
   const isMeuCadastroFilaValidacaoActive = location.pathname === '/meu-cadastro/fila-validacao'
   const isMeuCadastroClientesActive = location.pathname === '/meu-cadastro/clientes'
   const isMeuCadastroCobrancaActive = location.pathname === '/meu-cadastro/cobranca'
@@ -475,6 +476,11 @@ export default function Layout() {
                             to: '/meu-cadastro/visao-geral',
                             label: 'Visão geral',
                             active: isMeuCadastroVisaoGeralActive,
+                          },
+                          {
+                            to: '/meu-cadastro/fila-pendencias',
+                            label: 'Fila de Pendências',
+                            active: isMeuCadastroFilaPendenciasActive,
                           },
                           {
                             to: '/meu-cadastro/fila-validacao',
@@ -973,6 +979,11 @@ export default function Layout() {
                             to: '/meu-cadastro/visao-geral',
                             label: 'Visão geral',
                             active: isMeuCadastroVisaoGeralActive,
+                          },
+                          {
+                            to: '/meu-cadastro/fila-pendencias',
+                            label: 'Fila de Pendências',
+                            active: isMeuCadastroFilaPendenciasActive,
                           },
                           {
                             to: '/meu-cadastro/fila-validacao',
