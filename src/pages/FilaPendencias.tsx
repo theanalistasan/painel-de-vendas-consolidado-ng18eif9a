@@ -3,6 +3,7 @@ import {
   CalendarDays,
   ChevronLeft,
   ChevronRight,
+  Eye,
   History,
   Send,
   TriangleAlert,
@@ -37,6 +38,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { ComparacaoDrawer } from '@/components/ComparacaoPendenciaDrawer'
 import { cn } from '@/lib/utils'
 import {
   AREAS,
@@ -49,6 +51,7 @@ import {
   mascararEmail,
   type AreaFila,
   type CanalDisparo,
+  type OrdenacaoPendencias,
   type PendenciasResult,
   type RegistroPendencia,
 } from '@/services/filaPendencias'
@@ -68,6 +71,11 @@ const FILTROS_CANAL = [
   { id: 'todos', label: 'Todos os canais' },
   { id: 'email', label: 'E-mail' },
   { id: 'whatsapp', label: 'WhatsApp' },
+] as const
+
+const FILTROS_ORDENACAO = [
+  { id: 'recentes', label: 'Mais recentes' },
+  { id: 'divergencias', label: 'Mais divergências' },
 ] as const
 
 const PER_PAGE = 50
@@ -122,6 +130,8 @@ export default function FilaPendencias() {
   const [page, setPage] = useState(1)
   const [statusFiltro, setStatusFiltro] = useState<string>('todos')
   const [canalFiltro, setCanalFiltro] = useState<string>('todos')
+  const [ordenacao, setOrdenacao] = useState<OrdenacaoPendencias>('recentes')
+  const [comparacaoAberta, setComparacaoAberta] = useState<RegistroPendencia | null>(null)
   const [selecionados, setSelecionados] = useState<Set<string>>(new Set())
   const [disparoAberto, setDisparoAberto] = useState<RegistroPendencia | null>(null)
   const [historicoAberto, setHistoricoAberto] = useState<RegistroPendencia | null>(null)
@@ -147,6 +157,7 @@ export default function FilaPendencias() {
         area: areaAtiva,
         status: statusFiltro !== 'todos' ? statusFiltro : '',
         canal: canalFiltro !== 'todos' ? canalFiltro : '',
+        ordenacao,
       })
       setResultado(res)
     } catch (err) {
@@ -159,7 +170,7 @@ export default function FilaPendencias() {
     } finally {
       setCarregando(false)
     }
-  }, [page, areaAtiva, statusFiltro, canalFiltro, toast])
+  }, [page, areaAtiva, statusFiltro, canalFiltro, ordenacao, toast])
 
   useEffect(() => {
     carregar()
@@ -168,7 +179,7 @@ export default function FilaPendencias() {
   // Troca de aba/filtro volta para a página 1.
   useEffect(() => {
     setPage(1)
-  }, [areaAtiva, statusFiltro, canalFiltro])
+  }, [areaAtiva, statusFiltro, canalFiltro, ordenacao])
 
   const registros = resultado.registros
   const total = resultado.total || 0
@@ -376,6 +387,21 @@ export default function FilaPendencias() {
                   ))}
                 </SelectContent>
               </Select>
+              <Select
+                value={ordenacao}
+                onValueChange={(v) => setOrdenacao(v as OrdenacaoPendencias)}
+              >
+                <SelectTrigger className="w-[170px] h-8 text-xs" aria-label="Ordenar a lista">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {FILTROS_ORDENACAO.map((f) => (
+                    <SelectItem key={f.id} value={f.id}>
+                      {f.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
           </div>
         </CardHeader>
@@ -471,6 +497,16 @@ export default function FilaPendencias() {
                         <div className="flex items-center justify-end gap-1.5">
                           <Button
                             size="sm"
+                            variant="ghost"
+                            className="h-7 w-7 p-0"
+                            aria-label={'Comparar cadastro de ' + (r.nome_cliente || r.card_code)}
+                            title="Comparar cadastro (SAP x Receita)"
+                            onClick={() => setComparacaoAberta(r)}
+                          >
+                            <Eye className="w-4 h-4 text-[#0B6E99]" aria-hidden="true" />
+                          </Button>
+                          <Button
+                            size="sm"
                             variant="outline"
                             className="h-7 text-[11px]"
                             onClick={() => setDisparoAberto(r)}
@@ -526,6 +562,21 @@ export default function FilaPendencias() {
           </div>
         </CardContent>
       </Card>
+
+      {/* Drawer: comparação SAP x Receita/Correios (olho) */}
+      <ComparacaoDrawer
+        open={!!comparacaoAberta}
+        registro={comparacaoAberta}
+        onClose={() => setComparacaoAberta(null)}
+        onAprovado={() => {
+          toast({
+            title: 'Pendência aprovada',
+            description:
+              'Marcada como atualizada com aprovador/data. A gravação real no SAP é integração de ciclo posterior.',
+          })
+          carregar()
+        }}
+      />
 
       {/* Diálogo: disparo único (escolhe e-mail ou WhatsApp) */}
       <Dialog open={!!disparoAberto} onOpenChange={(o) => !o && setDisparoAberto(null)}>

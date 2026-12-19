@@ -38,6 +38,44 @@ export interface RegistroPendencia {
   tentativas: number
   ultima_solicitacao: string
   criado_em: string
+  // Lado SAP (importado nos lotes — não lido ao vivo da Service Layer).
+  sap_logradouro?: string
+  sap_numero?: string
+  sap_bairro?: string
+  sap_municipio?: string
+  sap_uf?: string
+  sap_cep?: string
+  sap_telefone?: string
+  sap_celular?: string
+  sap_email?: string
+  // Lado Receita Federal / Correios.
+  rf_razao?: string
+  rf_fantasia?: string
+  rf_situacao?: string
+  rf_natureza?: string
+  rf_porte?: string
+  rf_capital?: string
+  rf_abertura?: string
+  rf_cnae?: string
+  rf_logradouro?: string
+  rf_numero?: string
+  rf_bairro?: string
+  rf_municipio?: string
+  rf_uf?: string
+  rf_cep?: string
+  rf_telefone?: string
+  rf_email?: string
+  // Flags de divergência ('S'/'N') + total, prontos na carga.
+  div_cep?: string
+  div_logradouro?: string
+  div_bairro?: string
+  div_municipio?: string
+  div_uf?: string
+  div_nome?: string
+  n_divergencias?: number
+  // Aprovação (botão do drawer).
+  aprovado_por?: string
+  aprovado_em?: string
 }
 
 export interface ContadoresPendencias {
@@ -68,6 +106,17 @@ export interface DisparoMassaResultado {
   criados: number
   atualizados: number
   falhas: string[]
+}
+
+export type OrdenacaoPendencias = 'recentes' | 'divergencias'
+
+export interface AprovarSapResultado {
+  ok: boolean
+  card_code: string
+  status: string
+  aprovado_por: string
+  aprovado_em: string
+  aviso?: string
 }
 
 export interface ImportPendenciasResultado {
@@ -150,6 +199,7 @@ export async function fetchPendencias(opts: {
   area?: AreaFila | 'TODAS' | ''
   status?: string
   canal?: string
+  ordenacao?: OrdenacaoPendencias
 }): Promise<PendenciasResult> {
   try {
     await ensureAuthToken()
@@ -160,6 +210,7 @@ export async function fetchPendencias(opts: {
     if (opts.area && opts.area !== 'TODAS') query.area = opts.area
     if (opts.status) query.status = opts.status
     if (opts.canal) query.canal = opts.canal
+    if (opts.ordenacao) query.ordenacao = opts.ordenacao
     return await pb.send<PendenciasResult>(
       '/backend/v1/meu-cadastro/fila-pendencias?' + new URLSearchParams(query).toString(),
       {
@@ -175,6 +226,23 @@ export async function fetchPendencias(opts: {
 export async function fetchContadoresPendencias(): Promise<ContadoresPendencias> {
   const r = await fetchPendencias({ page: 1, perPage: 1 })
   return r.contadores
+}
+
+/** Aprova e grava no SAP: marca a pendência como atualizado + aprovador/data.
+ *  Nesta rodada NÃO grava na Service Layer (integração de ciclo posterior). */
+export async function aprovarPendenciaNoSap(cardCode: string): Promise<AprovarSapResultado> {
+  try {
+    await ensureAuthToken()
+    return await pb.send<AprovarSapResultado>(
+      '/backend/v1/meu-cadastro/fila-pendencias/aprovar-sap',
+      {
+        method: 'POST',
+        body: JSON.stringify({ card_code: cardCode }),
+      },
+    )
+  } catch (err) {
+    tratarErro(err, 'Falha ao aprovar a pendência')
+  }
 }
 
 /** Registra 1 disparo (intenção) — não envia nada de verdade nesta rodada. */

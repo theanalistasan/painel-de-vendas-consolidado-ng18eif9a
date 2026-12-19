@@ -60,7 +60,9 @@ routerAdd(
           col = new Collection({
             name: 'pendencia_cadastro',
             type: 'base',
-            listRule: $apis.requireAuth(),
+            // Regra = string (não middleware): só usuários autenticados listam.
+            listRule: '@request.auth.id != ""',
+            viewRule: '@request.auth.id != ""',
           })
           $app.save(col)
           console.log('[meu-cadastro-pendencias] coleção criada (minimalista)')
@@ -95,6 +97,41 @@ routerAdd(
           'token_expira_em',
           'criado_em',
           'cnpj',
+          // Campos da comparação SAP x Receita/Correios (olho da lista).
+          'sap_logradouro',
+          'sap_numero',
+          'sap_bairro',
+          'sap_municipio',
+          'sap_uf',
+          'sap_cep',
+          'sap_telefone',
+          'sap_celular',
+          'sap_email',
+          'rf_razao',
+          'rf_fantasia',
+          'rf_situacao',
+          'rf_natureza',
+          'rf_porte',
+          'rf_capital',
+          'rf_abertura',
+          'rf_cnae',
+          'rf_logradouro',
+          'rf_numero',
+          'rf_bairro',
+          'rf_municipio',
+          'rf_uf',
+          'rf_cep',
+          'rf_telefone',
+          'rf_email',
+          'div_cep',
+          'div_logradouro',
+          'div_bairro',
+          'div_municipio',
+          'div_uf',
+          'div_nome',
+          'n_divergencias',
+          'aprovado_por',
+          'aprovado_em',
         ]
         let mudou = false
         for (let i = 0; i < nomesCampos.length; i++) {
@@ -147,6 +184,18 @@ routerAdd(
       if (perPage > 500) perPage = 500
     } catch (_) {}
     const offset = (page - 1) * perPage
+
+    // Ordenação: padrão = última solicitação (mais recente primeiro); opção
+    // 'divergencias' = n_divergencias DESC (mais divergências primeiro).
+    let ordenacao = 'recentes'
+    try {
+      const qOrd = e.requestInfo().query || {}
+      ordenacao = String(qOrd.ordenacao || 'recentes').trim()
+    } catch (_) {}
+    const orderBySql =
+      ordenacao === 'divergencias'
+        ? ' ORDER BY COALESCE(n_divergencias, 0) DESC, COALESCE(ultima_solicitacao, criado_em) DESC, id'
+        : ' ORDER BY COALESCE(ultima_solicitacao, criado_em) DESC, id'
 
     const esc = (v) => String(v || '').replace(/'/g, "''")
     const where = []
@@ -220,8 +269,45 @@ routerAdd(
           token_expira_em: '',
           criado_em: '',
           cnpj: '',
+          sap_logradouro: '',
+          sap_numero: '',
+          sap_bairro: '',
+          sap_municipio: '',
+          sap_uf: '',
+          sap_cep: '',
+          sap_telefone: '',
+          sap_celular: '',
+          sap_email: '',
+          rf_razao: '',
+          rf_fantasia: '',
+          rf_situacao: '',
+          rf_natureza: '',
+          rf_porte: '',
+          rf_capital: '',
+          rf_abertura: '',
+          rf_cnae: '',
+          rf_logradouro: '',
+          rf_numero: '',
+          rf_bairro: '',
+          rf_municipio: '',
+          rf_uf: '',
+          rf_cep: '',
+          rf_telefone: '',
+          rf_email: '',
+          div_cep: '',
+          div_logradouro: '',
+          div_bairro: '',
+          div_municipio: '',
+          div_uf: '',
+          div_nome: '',
+          n_divergencias: '',
+          aprovado_por: '',
+          aprovado_em: '',
         }),
       )
+      // SELECT completo: as colunas da comparação (sap_*/rf_*/div_* etc.) viajam
+      // junto — o drawer do olho usa EXATAMENTE a linha já carregada (sem
+      // segunda consulta por registro).
       $app
         .db()
         .newQuery(
@@ -232,9 +318,29 @@ routerAdd(
             "COALESCE(ultima_solicitacao, '') AS ultima_solicitacao, " +
             "COALESCE(token, '') AS token, COALESCE(token_expira_em, '') AS token_expira_em, " +
             "COALESCE(criado_em, '') AS criado_em, " +
-            "COALESCE(cnpj, '') AS cnpj FROM pendencia_cadastro" +
+            "COALESCE(cnpj, '') AS cnpj, " +
+            "COALESCE(sap_logradouro,'') AS sap_logradouro, COALESCE(sap_numero,'') AS sap_numero, " +
+            "COALESCE(sap_bairro,'') AS sap_bairro, COALESCE(sap_municipio,'') AS sap_municipio, " +
+            "COALESCE(sap_uf,'') AS sap_uf, COALESCE(sap_cep,'') AS sap_cep, " +
+            "COALESCE(sap_telefone,'') AS sap_telefone, COALESCE(sap_celular,'') AS sap_celular, " +
+            "COALESCE(sap_email,'') AS sap_email, " +
+            "COALESCE(rf_razao,'') AS rf_razao, COALESCE(rf_fantasia,'') AS rf_fantasia, " +
+            "COALESCE(rf_situacao,'') AS rf_situacao, COALESCE(rf_natureza,'') AS rf_natureza, " +
+            "COALESCE(rf_porte,'') AS rf_porte, COALESCE(rf_capital,'') AS rf_capital, " +
+            "COALESCE(rf_abertura,'') AS rf_abertura, COALESCE(rf_cnae,'') AS rf_cnae, " +
+            "COALESCE(rf_logradouro,'') AS rf_logradouro, COALESCE(rf_numero,'') AS rf_numero, " +
+            "COALESCE(rf_bairro,'') AS rf_bairro, COALESCE(rf_municipio,'') AS rf_municipio, " +
+            "COALESCE(rf_uf,'') AS rf_uf, COALESCE(rf_cep,'') AS rf_cep, " +
+            "COALESCE(rf_telefone,'') AS rf_telefone, COALESCE(rf_email,'') AS rf_email, " +
+            "COALESCE(div_cep,'') AS div_cep, COALESCE(div_logradouro,'') AS div_logradouro, " +
+            "COALESCE(div_bairro,'') AS div_bairro, COALESCE(div_municipio,'') AS div_municipio, " +
+            "COALESCE(div_uf,'') AS div_uf, COALESCE(div_nome,'') AS div_nome, " +
+            "COALESCE(n_divergencias, '') AS n_divergencias, " +
+            "COALESCE(aprovado_por, '') AS aprovado_por, COALESCE(aprovado_em, '') AS aprovado_em " +
+            'FROM pendencia_cadastro' +
             whereSql +
-            ' ORDER BY COALESCE(ultima_solicitacao, criado_em) DESC, id LIMIT ' +
+            orderBySql +
+            ' LIMIT ' +
             perPage +
             ' OFFSET ' +
             offset,
@@ -257,6 +363,40 @@ routerAdd(
           token_expira_em: String(r.token_expira_em || ''),
           criado_em: String(r.criado_em || ''),
           cnpj: String(r.cnpj || ''),
+          sap_logradouro: String(r.sap_logradouro || ''),
+          sap_numero: String(r.sap_numero || ''),
+          sap_bairro: String(r.sap_bairro || ''),
+          sap_municipio: String(r.sap_municipio || ''),
+          sap_uf: String(r.sap_uf || ''),
+          sap_cep: String(r.sap_cep || ''),
+          sap_telefone: String(r.sap_telefone || ''),
+          sap_celular: String(r.sap_celular || ''),
+          sap_email: String(r.sap_email || ''),
+          rf_razao: String(r.rf_razao || ''),
+          rf_fantasia: String(r.rf_fantasia || ''),
+          rf_situacao: String(r.rf_situacao || ''),
+          rf_natureza: String(r.rf_natureza || ''),
+          rf_porte: String(r.rf_porte || ''),
+          rf_capital: String(r.rf_capital || ''),
+          rf_abertura: String(r.rf_abertura || ''),
+          rf_cnae: String(r.rf_cnae || ''),
+          rf_logradouro: String(r.rf_logradouro || ''),
+          rf_numero: String(r.rf_numero || ''),
+          rf_bairro: String(r.rf_bairro || ''),
+          rf_municipio: String(r.rf_municipio || ''),
+          rf_uf: String(r.rf_uf || ''),
+          rf_cep: String(r.rf_cep || ''),
+          rf_telefone: String(r.rf_telefone || ''),
+          rf_email: String(r.rf_email || ''),
+          div_cep: String(r.div_cep || ''),
+          div_logradouro: String(r.div_logradouro || ''),
+          div_bairro: String(r.div_bairro || ''),
+          div_municipio: String(r.div_municipio || ''),
+          div_uf: String(r.div_uf || ''),
+          div_nome: String(r.div_nome || ''),
+          n_divergencias: toNum(r.n_divergencias),
+          aprovado_por: String(r.aprovado_por || ''),
+          aprovado_em: String(r.aprovado_em || ''),
         })
       }
     } catch (errLista) {
@@ -559,6 +699,73 @@ routerAdd(
       falhas: falhas,
       contadores: {},
     })
+  },
+  $apis.requireAuth(),
+)
+
+// Aprovar e gravar no SAP (botão do drawer do olho). NESTA RODADA ele marca a
+// pendência como atualizado + aprovador/data — a gravação real na Service Layer
+// é um ciclo posterior (o código NÃO finge PATCH no SAP).
+routerAdd(
+  'POST',
+  '/backend/v1/meu-cadastro/fila-pendencias/aprovar-sap',
+  (e) => {
+    let body = {}
+    try {
+      body = e.requestInfo().body || {}
+    } catch (_) {
+      body = {}
+    }
+    const cardCode = String(body.card_code || '').trim()
+    if (!cardCode) {
+      return e.json(400, { message: 'card_code é obrigatório (esperado body.card_code)' })
+    }
+
+    let aprovador = ''
+    try {
+      if (e.auth) aprovador = String(e.auth.getString('email') || e.auth.id || '')
+    } catch (_) {
+      aprovador = e.auth ? String(e.auth.id || '') : ''
+    }
+    if (!aprovador) aprovador = 'desconhecido'
+
+    const agora = new Date().toISOString()
+    try {
+      const rows = arrayOf(new DynamicModel({ id: '' }))
+      $app
+        .db()
+        .newQuery(
+          "SELECT id FROM pendencia_cadastro WHERE card_code = '" +
+            cardCode.replace(/'/g, "''") +
+            "' ORDER BY created DESC LIMIT 1",
+        )
+        .all(rows)
+      if (rows.length === 0) {
+        return e.json(404, { message: 'Pendência não encontrada para o card_code informado' })
+      }
+      const record = $app.findRecordById('pendencia_cadastro', String(rows[0].id || ''))
+      record.set('status', 'atualizado')
+      record.set('aprovado_por', aprovador)
+      record.set('aprovado_em', agora)
+      $app.save(record)
+      console.log(
+        '[meu-cadastro-pendencias] aprovar-sap (marcação local, sem PATCH na Service Layer): ' +
+          cardCode +
+          ' — por ' +
+          aprovador,
+      )
+      return e.json(200, {
+        ok: true,
+        card_code: cardCode,
+        status: 'atualizado',
+        aprovado_por: aprovador,
+        aprovado_em: agora,
+        aviso:
+          'Pendência marcada como atualizada. A gravação real no SAP (Service Layer) é integração de ciclo posterior.',
+      })
+    } catch (errAprov) {
+      return e.json(500, { message: 'Falha ao aprovar: ' + String(errAprov) })
+    }
   },
   $apis.requireAuth(),
 )

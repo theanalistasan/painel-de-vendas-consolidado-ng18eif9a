@@ -1,0 +1,401 @@
+// Drawer de comparação SAP x Receita/Correios (olho da Fila de Pendências).
+// Abre lateralmente sem sair da lista: esquerda = SAP, direita = Receita/Correios,
+// cada campo marcado IGUAL (verde) / DIFERENTE (amarelo) / SÓ NUM LADO (cinza)
+// pelas flags div_* gravadas na carga. Rodapé: "Aprovar e gravar no SAP".
+
+import { useEffect, useRef, useState } from 'react'
+import { Check, X, Eye, Loader2 } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Badge } from '@/components/ui/badge'
+import { Separator } from '@/components/ui/separator'
+import { cn } from '@/lib/utils'
+import {
+  aprovarPendenciaNoSap,
+  formatarCnpj,
+  formatarDataPendencia,
+  type RegistroPendencia,
+} from '@/services/filaPendencias'
+
+export interface ComparacaoDrawerProps {
+  registro: RegistroPendencia | null
+  open: boolean
+  onClose: () => void
+  /** Chamado após aprovar com sucesso (recarrega a lista). */
+  onAprovado?: () => void
+}
+
+/** Lado SAP do cadastro (o que o cliente tem no ERP hoje). */
+const LADO_SAP: { campo: keyof RegistroPendencia; label: string }[] = [
+  { campo: 'nome_cliente', label: 'Razão social' },
+  { campo: 'cnpj', label: 'CNPJ' },
+  { campo: 'sap_logradouro', label: 'Logradouro' },
+  { campo: 'sap_numero', label: 'Número' },
+  { campo: 'sap_bairro', label: 'Bairro' },
+  { campo: 'sap_municipio', label: 'Município' },
+  { campo: 'sap_uf', label: 'UF' },
+  { campo: 'sap_cep', label: 'CEP' },
+  { campo: 'sap_telefone', label: 'Telefone' },
+  { campo: 'sap_celular', label: 'Celular' },
+  { campo: 'sap_email', label: 'E-mail' },
+]
+
+/** Lado Receita/Correios (o que veio da consulta externa). */
+const LADO_RECEITA: { campo: keyof RegistroPendencia; label: string }[] = [
+  { campo: 'rf_razao', label: 'Razão social' },
+  { campo: 'rf_fantasia', label: 'Nome fantasia' },
+  { campo: 'rf_situacao', label: 'Situação' },
+  { campo: 'rf_natureza', label: 'Natureza jurídica' },
+  { campo: 'rf_porte', label: 'Porte' },
+  { campo: 'rf_capital', label: 'Capital social' },
+  { campo: 'rf_abertura', label: 'Abertura' },
+  { campo: 'rf_cnae', label: 'CNAE' },
+  { campo: 'rf_logradouro', label: 'Logradouro' },
+  { campo: 'rf_numero', label: 'Número' },
+  { campo: 'rf_bairro', label: 'Bairro' },
+  { campo: 'rf_municipio', label: 'Município' },
+  { campo: 'rf_uf', label: 'UF' },
+  { campo: 'rf_cep', label: 'CEP' },
+  { campo: 'rf_telefone', label: 'Telefone' },
+  { campo: 'rf_email', label: 'E-mail' },
+]
+
+/** Formata valores especiais (CNPJ) para comparação/exibição. */
+function valorExibicao(reg: RegistroPendencia, campo: keyof RegistroPendencia): string {
+  const v = String(reg[campo] ?? '').trim()
+  if (campo === 'cnpj') return formatarCnpj(v) || v
+  return v
+}
+
+type EstadoCampo = 'igual' | 'diferente' | 'so_num_lado' | 'vazio'
+
+/** Estado do par de campos: usa a flag div_* da carga; sem flag, compara os valores. */
+function estadoPar(
+  reg: RegistroPendencia,
+  campoSap: keyof RegistroPendencia,
+  campoRf: keyof RegistroPendencia,
+): EstadoCampo {
+  const flagMap: Record<string, string> = {
+    nome_cliente: 'div_nome',
+    cnpj: 'div_nome',
+    sap_logradouro: 'div_logradouro',
+    sap_cep: 'div_cep',
+    sap_bairro: 'div_bairro',
+    sap_municipio: 'div_municipio',
+    sap_uf: 'div_uf',
+  }
+  const flag = flagMap[String(campoSap)]
+  const temSap = !!valorExibicao(reg, campoSap)
+  const temRf = !!valorExibicao(reg, campoRf)
+  if (!temSap && !temRf) return 'vazio'
+  if (!temSap || !temRf) return 'so_num_lado'
+  if (flag && reg[flag as keyof RegistroPendencia]) {
+    const f = String(reg[flag as keyof RegistroPendencia])
+      .trim()
+      .toUpperCase()
+    if (f === 'S') return 'diferente'
+    if (f === 'N') return 'igual'
+  }
+  // Sem flag gravada: compara normalizado (maiúsculas, sem acento).
+  const norm = (s: string) =>
+    s
+      .toUpperCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/\D/g, '')
+  return norm(valorExibicao(reg, campoSap)) === norm(valorExibicao(reg, campoRf))
+    ? 'igual'
+    : 'diferente'
+}
+
+const MARCACAO: Record<Exclude<EstadoCampo, 'vazio'>, { label: string; cls: string }> = {
+  igual: { label: 'IGUAL', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+  diferente: { label: 'DIFERENTE', cls: 'bg-amber-50 text-amber-800 border-amber-300' },
+  so_num_lado: { label: 'SÓ NUM LADO', cls: 'bg-slate-100 text-slate-500 border-slate-200' },
+}
+
+function LinhaCampo(props: {
+  label: string
+  esquerda: string
+  direita: string
+  estado: EstadoCampo
+}) {
+  const { label, esquerda, direita, estado } = props
+  const mar = estado === 'vazio' ? null : MARCACAO[estado]
+  return (
+    <div className="grid grid-cols-[1fr_auto_1fr] gap-2 items-start py-1.5 border-b border-slate-50 last:border-0">
+      <p
+        className={cn(
+          'text-[11px] break-words min-h-[1rem]',
+          esquerda ? 'text-slate-800' : 'text-slate-300 italic',
+        )}
+        title={esquerda || undefined}
+      >
+        {esquerda || '—'}
+      </p>
+      <div className="flex flex-col items-center gap-0.5 min-w-[92px]">
+        {mar ? (
+          <Badge variant="outline" className={cn('text-[9px] font-bold px-1.5 py-0', mar.cls)}>
+            {mar.label}
+          </Badge>
+        ) : (
+          <span className="text-[9px] text-slate-300">—</span>
+        )}
+        <span className="text-[9px] text-slate-400 text-center leading-tight">{label}</span>
+      </div>
+      <p
+        className={cn(
+          'text-[11px] break-words min-h-[1rem] text-right',
+          direita ? 'text-slate-800' : 'text-slate-300 italic',
+        )}
+        title={direita || undefined}
+      >
+        {direita || '—'}
+      </p>
+    </div>
+  )
+}
+
+export function ComparacaoDrawer({ registro, open, onClose, onAprovado }: ComparacaoDrawerProps) {
+  const [aprovando, setAprovando] = useState(false)
+  const [erroAprovar, setErroAprovar] = useState('')
+  const botaoFecharRef = useRef<HTMLButtonElement | null>(null)
+  const gatilhoRef = useRef<HTMLElement | null>(null)
+
+  // Foco no drawer ao abrir; volta ao gatilho ao fechar; fecha no Escape.
+  useEffect(() => {
+    if (!open) return
+    gatilhoRef.current = document.activeElement as HTMLElement | null
+    const t = setTimeout(() => botaoFecharRef.current?.focus(), 0)
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        ev.stopPropagation()
+        onClose()
+      }
+    }
+    document.addEventListener('keydown', onKey, true)
+    return () => {
+      clearTimeout(t)
+      document.removeEventListener('keydown', onKey, true)
+      gatilhoRef.current?.focus?.()
+    }
+  }, [open, onClose])
+
+  if (!open || !registro) return null
+
+  const aprovar = async () => {
+    setAprovando(true)
+    setErroAprovar('')
+    try {
+      await aprovarPendenciaNoSap(registro.card_code)
+      onAprovado?.()
+      onClose()
+    } catch (err) {
+      setErroAprovar(err instanceof Error ? err.message : 'Tente novamente.')
+    } finally {
+      setAprovando(false)
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex justify-end"
+      role="dialog"
+      aria-modal="true"
+      aria-label={'Comparação do cadastro ' + (registro.nome_cliente || registro.card_code)}
+    >
+      {/* Overlay */}
+      <button
+        type="button"
+        aria-label="Fechar comparação"
+        className="absolute inset-0 bg-slate-900/40 cursor-default"
+        onClick={onClose}
+        tabIndex={-1}
+      />
+      {/* Painel lateral */}
+      <div className="relative h-dvh w-full max-w-2xl bg-white shadow-2xl flex flex-col motion-safe:animate-in motion-safe:slide-in-from-right motion-safe:duration-200">
+        {/* Cabeçalho */}
+        <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-slate-100">
+          <div className="min-w-0">
+            <p className="text-[10px] uppercase tracking-wide font-bold text-slate-400">
+              Comparação de cadastro
+            </p>
+            <h3 className="text-sm font-extrabold text-slate-900 truncate">
+              {registro.nome_cliente || registro.card_code}
+            </h3>
+            <p className="text-[11px] text-slate-500 font-mono">
+              {registro.card_code}
+              {registro.cnpj ? ' · ' + (formatarCnpj(registro.cnpj) || registro.cnpj) : ''}
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {typeof registro.n_divergencias === 'number' && registro.n_divergencias > 0 && (
+              <Badge className="bg-amber-500">{registro.n_divergencias} divergência(s)</Badge>
+            )}
+            <Button
+              ref={botaoFecharRef}
+              size="icon"
+              variant="ghost"
+              className="h-8 w-8"
+              aria-label="Fechar comparação"
+              onClick={onClose}
+            >
+              <X className="w-4 h-4" aria-hidden="true" />
+            </Button>
+          </div>
+        </div>
+
+        {/* Corpo: SAP à esquerda, Receita/Correios à direita */}
+        <div className="flex-1 overflow-y-auto px-5 py-4">
+          <div className="grid grid-cols-[1fr_auto_1fr] gap-2 items-center pb-2 sticky top-0 bg-white z-10">
+            <p className="text-[11px] font-extrabold text-[#0B6E99] uppercase tracking-wide flex items-center gap-1">
+              <Eye className="w-3.5 h-3.5" aria-hidden="true" /> SAP
+            </p>
+            <span />
+            <p className="text-[11px] font-extrabold text-[#0B6E99] uppercase tracking-wide text-right">
+              Receita / Correios
+            </p>
+          </div>
+          <Separator className="mb-2" />
+
+          {/* Razão social + CNPJ (lado a lado SAP x Receita) */}
+          <LinhaCampo
+            label="Razão social"
+            esquerda={valorExibicao(registro, 'nome_cliente')}
+            direita={valorExibicao(registro, 'rf_razao')}
+            estado={estadoPar(registro, 'nome_cliente', 'rf_razao')}
+          />
+          {/* CNPJ é a CHAVE que liga os dois lados (mesmo campo nos dois) —
+              não é comparação: fica como linha de referência. */}
+          <LinhaCampo
+            label="CNPJ (chave)"
+            esquerda={
+              formatarCnpj(valorExibicao(registro, 'cnpj')) || valorExibicao(registro, 'cnpj')
+            }
+            direita={
+              formatarCnpj(valorExibicao(registro, 'cnpj')) || valorExibicao(registro, 'cnpj')
+            }
+            estado={valorExibicao(registro, 'cnpj') ? 'igual' : 'vazio'}
+          />
+
+          {/* Endereço SAP x endereço Receita/Correios */}
+          {[
+            ['Logradouro', 'sap_logradouro', 'rf_logradouro', 'div_logradouro'],
+            ['Número', 'sap_numero', 'rf_numero', ''],
+            ['Bairro', 'sap_bairro', 'rf_bairro', 'div_bairro'],
+            ['Município', 'sap_municipio', 'rf_municipio', 'div_municipio'],
+            ['UF', 'sap_uf', 'rf_uf', 'div_uf'],
+            ['CEP', 'sap_cep', 'rf_cep', 'div_cep'],
+          ].map(([label, sap, rf, flag]) => {
+            const temSap = String(registro[sap as keyof RegistroPendencia] ?? '').trim()
+            const temRf = String(registro[rf as keyof RegistroPendencia] ?? '').trim()
+            let estado: EstadoCampo = 'vazio'
+            if (!temSap && !temRf) estado = 'vazio'
+            else if (!temSap || !temRf) estado = 'so_num_lado'
+            else if (
+              flag &&
+              String(registro[flag as keyof RegistroPendencia]).toUpperCase() === 'S'
+            )
+              estado = 'diferente'
+            else if (
+              flag &&
+              String(registro[flag as keyof RegistroPendencia]).toUpperCase() === 'N'
+            )
+              estado = 'igual'
+            else
+              estado =
+                valorExibicao(registro, sap as keyof RegistroPendencia) ===
+                valorExibicao(registro, rf as keyof RegistroPendencia)
+                  ? 'igual'
+                  : 'diferente'
+            return (
+              <LinhaCampo
+                key={sap}
+                label={label}
+                esquerda={temSap}
+                direita={temRf}
+                estado={estado}
+              />
+            )
+          })}
+
+          {/* Contatos SAP x Receita/Correios */}
+          <LinhaCampo
+            label="Telefone"
+            esquerda={valorExibicao(registro, 'sap_telefone')}
+            direita={valorExibicao(registro, 'rf_telefone')}
+            estado={estadoPar(registro, 'sap_telefone', 'rf_telefone')}
+          />
+          <LinhaCampo
+            label="Celular"
+            esquerda={valorExibicao(registro, 'sap_celular')}
+            direita="—"
+            estado={valorExibicao(registro, 'sap_celular') ? 'so_num_lado' : 'vazio'}
+          />
+          <LinhaCampo
+            label="E-mail"
+            esquerda={valorExibicao(registro, 'sap_email')}
+            direita={valorExibicao(registro, 'rf_email')}
+            estado={estadoPar(registro, 'sap_email', 'rf_email')}
+          />
+
+          {/* Dados exclusivos da Receita (sem par SAP) */}
+          <div className="mt-4 rounded-lg border border-slate-100 bg-slate-50/60 px-3 py-2.5 grid grid-cols-2 gap-x-4 gap-y-1.5">
+            {[
+              ['Nome fantasia', 'rf_fantasia'],
+              ['Situação', 'rf_situacao'],
+              ['Natureza jurídica', 'rf_natureza'],
+              ['Porte', 'rf_porte'],
+              ['Capital social', 'rf_capital'],
+              ['Abertura', 'rf_abertura'],
+              ['CNAE', 'rf_cnae'],
+            ].map(([label, campo]) => {
+              const v = String(registro[campo as keyof RegistroPendencia] ?? '').trim()
+              return (
+                <p key={campo} className="text-[11px] min-w-0">
+                  <span className="font-semibold text-slate-500">{label}:</span>{' '}
+                  <span className={v ? 'text-slate-800' : 'text-slate-300 italic'}>{v || '—'}</span>
+                </p>
+              )
+            })}
+          </div>
+        </div>
+
+        {/* Rodapé: aprovar e gravar no SAP */}
+        <div className="border-t border-slate-100 px-5 py-3.5 bg-white">
+          {erroAprovar && (
+            <p role="alert" className="text-xs text-red-600 mb-2">
+              {erroAprovar}
+            </p>
+          )}
+          {registro.status === 'atualizado' && registro.aprovado_em ? (
+            <p className="text-xs text-emerald-700 font-semibold">
+              Aprovado em {formatarDataPendencia(registro.aprovado_em)}
+              {registro.aprovado_por ? ' por ' + registro.aprovado_por : ''} — aguardando gravação
+              real no SAP.
+            </p>
+          ) : (
+            <>
+              <p className="text-[11px] text-slate-500 mb-2">
+                Ao aprovar, a pendência é marcada como atualizada e registra quem aprovou e quando.
+                A gravação real no SAP (Service Layer) é integração de ciclo posterior.
+              </p>
+              <Button
+                className="w-full font-extrabold"
+                disabled={aprovando}
+                onClick={aprovar}
+                aria-label="Aprovar e gravar no SAP"
+              >
+                {aprovando ? (
+                  <Loader2 className="w-4 h-4 mr-2 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Check className="w-4 h-4 mr-2" aria-hidden="true" />
+                )}
+                APROVAR E GRAVAR NO SAP
+              </Button>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}

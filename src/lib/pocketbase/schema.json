@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-18T19:40:19.475Z",
+  "generatedAt": "2026-12-19T19:54:36.254Z",
   "collections": [
     {
       "name": "users",
@@ -2693,6 +2693,12 @@
         {
           "name": "criado_em",
           "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "cnpj",
+          "type": "text",
           "required": false,
           "system": false
         }
