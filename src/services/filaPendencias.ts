@@ -112,12 +112,30 @@ export type OrdenacaoPendencias = 'recentes' | 'divergencias'
 
 export interface AprovarSapResultado {
   ok: boolean
+  gravado: boolean
   card_code: string
-  status: string
-  aprovado_por: string
-  aprovado_em: string
+  /** rf_* gravados no SAP (só em gravado:true). */
+  campos?: string[]
+  /** Status HTTP do último PATCH na Service Layer (só em gravado:true). */
+  sap_status?: number
+  status?: string
+  aprovado_por?: string
+  aprovado_em?: string
+  /** Mensagem do SAP quando gravado:false (200 — o fluxo tratou o erro). */
+  erro?: string
   aviso?: string
 }
+
+/** Campos da coluna Receita que o drawer pode mandar gravar no SAP. */
+export type CampoAprovavel =
+  | 'rf_logradouro'
+  | 'rf_numero'
+  | 'rf_bairro'
+  | 'rf_municipio'
+  | 'rf_uf'
+  | 'rf_cep'
+  | 'rf_telefone'
+  | 'rf_email'
 
 export interface ImportPendenciasResultado {
   inseridos: number
@@ -228,16 +246,21 @@ export async function fetchContadoresPendencias(): Promise<ContadoresPendencias>
   return r.contadores
 }
 
-/** Aprova e grava no SAP: marca a pendência como atualizado + aprovador/data.
- *  Nesta rodada NÃO grava na Service Layer (integração de ciclo posterior). */
-export async function aprovarPendenciaNoSap(cardCode: string): Promise<AprovarSapResultado> {
+/** Aprova e grava no SAP de verdade (Opção B): PATCH na Service Layer nos dois
+ *  caminhos (cabeçalho do BP + BPAddresses 'Faturamento') só com os campos
+ *  escolhidos; o backend grava o snapshot de reversão antes e só marca
+ *  status='atualizado' quando o SAP devolve 200/204. */
+export async function aprovarPendenciaNoSap(
+  cardCode: string,
+  campos: Partial<Record<CampoAprovavel, string>>,
+): Promise<AprovarSapResultado> {
   try {
     await ensureAuthToken()
     return await pb.send<AprovarSapResultado>(
       '/backend/v1/meu-cadastro/fila-pendencias/aprovar-sap',
       {
         method: 'POST',
-        body: JSON.stringify({ card_code: cardCode }),
+        body: JSON.stringify({ card_code: cardCode, campos }),
       },
     )
   } catch (err) {

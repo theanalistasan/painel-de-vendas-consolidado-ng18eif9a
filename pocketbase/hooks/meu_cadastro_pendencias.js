@@ -527,7 +527,7 @@ routerAdd(
         .newQuery(
           "SELECT id FROM pendencia_cadastro WHERE card_code = '" +
             cardCode.replace(/'/g, "''") +
-            "' ORDER BY created DESC LIMIT 1",
+            "' ORDER BY criado_em DESC LIMIT 1",
         )
         .all(rows)
       if (rows.length > 0) {
@@ -703,69 +703,6 @@ routerAdd(
   $apis.requireAuth(),
 )
 
-// Aprovar e gravar no SAP (botão do drawer do olho). NESTA RODADA ele marca a
-// pendência como atualizado + aprovador/data — a gravação real na Service Layer
-// é um ciclo posterior (o código NÃO finge PATCH no SAP).
-routerAdd(
-  'POST',
-  '/backend/v1/meu-cadastro/fila-pendencias/aprovar-sap',
-  (e) => {
-    let body = {}
-    try {
-      body = e.requestInfo().body || {}
-    } catch (_) {
-      body = {}
-    }
-    const cardCode = String(body.card_code || '').trim()
-    if (!cardCode) {
-      return e.json(400, { message: 'card_code é obrigatório (esperado body.card_code)' })
-    }
-
-    let aprovador = ''
-    try {
-      if (e.auth) aprovador = String(e.auth.getString('email') || e.auth.id || '')
-    } catch (_) {
-      aprovador = e.auth ? String(e.auth.id || '') : ''
-    }
-    if (!aprovador) aprovador = 'desconhecido'
-
-    const agora = new Date().toISOString()
-    try {
-      const rows = arrayOf(new DynamicModel({ id: '' }))
-      $app
-        .db()
-        .newQuery(
-          "SELECT id FROM pendencia_cadastro WHERE card_code = '" +
-            cardCode.replace(/'/g, "''") +
-            "' ORDER BY created DESC LIMIT 1",
-        )
-        .all(rows)
-      if (rows.length === 0) {
-        return e.json(404, { message: 'Pendência não encontrada para o card_code informado' })
-      }
-      const record = $app.findRecordById('pendencia_cadastro', String(rows[0].id || ''))
-      record.set('status', 'atualizado')
-      record.set('aprovado_por', aprovador)
-      record.set('aprovado_em', agora)
-      $app.save(record)
-      console.log(
-        '[meu-cadastro-pendencias] aprovar-sap (marcação local, sem PATCH na Service Layer): ' +
-          cardCode +
-          ' — por ' +
-          aprovador,
-      )
-      return e.json(200, {
-        ok: true,
-        card_code: cardCode,
-        status: 'atualizado',
-        aprovado_por: aprovador,
-        aprovado_em: agora,
-        aviso:
-          'Pendência marcada como atualizada. A gravação real no SAP (Service Layer) é integração de ciclo posterior.',
-      })
-    } catch (errAprov) {
-      return e.json(500, { message: 'Falha ao aprovar: ' + String(errAprov) })
-    }
-  },
-  $apis.requireAuth(),
-)
+// Aprovar e gravar no SAP (botão do drawer do olho) mudou de arquivo: vive em
+// pocketbase/hooks/meu_cadastro_pendencias_aprovar_sap.js — faz PATCH REAL na
+// Service Layer (Opção B, Silvio) e mantém os arquivos pequenos.

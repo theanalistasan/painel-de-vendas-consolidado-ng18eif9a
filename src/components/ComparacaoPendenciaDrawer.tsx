@@ -4,7 +4,7 @@
 // pelas flags div_* gravadas na carga. Rodapé: "Aprovar e gravar no SAP".
 
 import { useEffect, useRef, useState } from 'react'
-import { Check, X, Eye, Loader2 } from 'lucide-react'
+import { Check, X, Eye, Loader2, Undo2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Separator } from '@/components/ui/separator'
@@ -13,6 +13,7 @@ import {
   aprovarPendenciaNoSap,
   formatarCnpj,
   formatarDataPendencia,
+  type CampoAprovavel,
   type RegistroPendencia,
 } from '@/services/filaPendencias'
 
@@ -155,9 +156,32 @@ function LinhaCampo(props: {
   )
 }
 
+/** Campos da Receita que podem ser escolhidos para gravar no SAP (Opção B). */
+const CAMPOS_APROVAVEIS: { campo: CampoAprovavel; label: string }[] = [
+  { campo: 'rf_logradouro', label: 'Logradouro' },
+  { campo: 'rf_numero', label: 'Número' },
+  { campo: 'rf_bairro', label: 'Bairro' },
+  { campo: 'rf_municipio', label: 'Município' },
+  { campo: 'rf_uf', label: 'UF' },
+  { campo: 'rf_cep', label: 'CEP' },
+  { campo: 'rf_telefone', label: 'Telefone' },
+  { campo: 'rf_email', label: 'E-mail' },
+]
+
 export function ComparacaoDrawer({ registro, open, onClose, onAprovado }: ComparacaoDrawerProps) {
   const [aprovando, setAprovando] = useState(false)
   const [erroAprovar, setErroAprovar] = useState('')
+  const [msgSucesso, setMsgSucesso] = useState('')
+  const [selecionados, setSelecionados] = useState<Record<CampoAprovavel, boolean>>({
+    rf_logradouro: true,
+    rf_numero: true,
+    rf_bairro: true,
+    rf_municipio: true,
+    rf_uf: true,
+    rf_cep: true,
+    rf_telefone: true,
+    rf_email: true,
+  })
   const botaoFecharRef = useRef<HTMLButtonElement | null>(null)
   const gatilhoRef = useRef<HTMLElement | null>(null)
 
@@ -185,10 +209,32 @@ export function ComparacaoDrawer({ registro, open, onClose, onAprovado }: Compar
   const aprovar = async () => {
     setAprovando(true)
     setErroAprovar('')
+    setMsgSucesso('')
+    // Grava SÓ os campos da Receita escolhidos e com valor (lado direita).
+    const campos: Partial<Record<CampoAprovavel, string>> = {}
+    CAMPOS_APROVAVEIS.forEach(({ campo }) => {
+      if (!selecionados[campo]) return
+      const v = String(registro[campo] ?? '').trim()
+      if (v) campos[campo] = v
+    })
     try {
-      await aprovarPendenciaNoSap(registro.card_code)
-      onAprovado?.()
-      onClose()
+      const r = await aprovarPendenciaNoSap(registro.card_code, campos)
+      if (r.gravado) {
+        setMsgSucesso(
+          'Gravado no SAP' +
+            (r.campos && r.campos.length
+              ? ' (' +
+                r.campos
+                  .map((c) => CAMPOS_APROVAVEIS.find((x) => x.campo === c)?.label || c)
+                  .join(', ') +
+                ')'
+              : ''),
+        )
+        onAprovado?.()
+      } else {
+        setErroAprovar(r.erro || 'O SAP não confirmou a gravação. Tente novamente.')
+        onAprovado?.()
+      }
     } catch (err) {
       setErroAprovar(err instanceof Error ? err.message : 'Tente novamente.')
     } finally {
@@ -367,18 +413,47 @@ export function ComparacaoDrawer({ registro, open, onClose, onAprovado }: Compar
               {erroAprovar}
             </p>
           )}
+          {msgSucesso && (
+            <p className="text-xs text-emerald-700 font-semibold mb-2">{msgSucesso}</p>
+          )}
           {registro.status === 'atualizado' && registro.aprovado_em ? (
             <p className="text-xs text-emerald-700 font-semibold">
-              Aprovado em {formatarDataPendencia(registro.aprovado_em)}
-              {registro.aprovado_por ? ' por ' + registro.aprovado_por : ''} — aguardando gravação
-              real no SAP.
+              Gravado no SAP em {formatarDataPendencia(registro.aprovado_em)}
+              {registro.aprovado_por ? ' por ' + registro.aprovado_por : ''}.
             </p>
           ) : (
             <>
               <p className="text-[11px] text-slate-500 mb-2">
-                Ao aprovar, a pendência é marcada como atualizada e registra quem aprovou e quando.
-                A gravação real no SAP (Service Layer) é integração de ciclo posterior.
+                Selecione os campos da Receita (coluna direita) a gravar no SAP. O PATCH só sai para
+                os marcados com valor; o snapshot para reversão é guardado automaticamente.
               </p>
+              <div className="flex flex-wrap gap-x-4 gap-y-1 mb-2.5">
+                {CAMPOS_APROVAVEIS.map(({ campo, label }) => {
+                  const temValor = !!String(registro[campo] ?? '').trim()
+                  const desabilitado = aprovando || !temValor
+                  return (
+                    <label
+                      key={campo}
+                      className={cn(
+                        'inline-flex items-center gap-1.5 text-[11px] font-semibold',
+                        desabilitado ? 'text-slate-300 cursor-not-allowed' : 'text-slate-600',
+                      )}
+                    >
+                      <input
+                        type="checkbox"
+                        className="accent-[#0B6E99] w-3.5 h-3.5"
+                        checked={selecionados[campo]}
+                        disabled={desabilitado}
+                        onChange={(e) =>
+                          setSelecionados((s) => ({ ...s, [campo]: e.target.checked }))
+                        }
+                        aria-label={'Gravar ' + label + ' no SAP'}
+                      />
+                      {label}
+                    </label>
+                  )
+                })}
+              </div>
               <Button
                 className="w-full font-extrabold"
                 disabled={aprovando}
