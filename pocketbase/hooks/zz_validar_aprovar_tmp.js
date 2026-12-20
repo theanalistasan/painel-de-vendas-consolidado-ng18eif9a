@@ -25,10 +25,15 @@ routerAdd(
     const TAG = '[validar-aprovar]'
     const CARD = 'ZZAPRTESTE01'
 
-    // ── Janela permitida (08:00–20:00 BRT = 11:00–23:00 UTC) ──────────────
+    // ── Janela SAP (regra do Silvio, 13/12/2026) ─────────────────────────
+    // Conversar com a Service Layer SOMENTE de segunda a sabado, 08:00-20:00
+    // BRT = 11:00-22:59 UTC, dias 1-6. Domingo fica fora.
+    // Antes a checagem olhava SO a hora: aos domingos a rota rodava normal.
     const iso = new Date().toISOString()
-    const hora = parseInt(iso.substring(11, 13), 10)
-    if (hora < 11 || hora >= 23) {
+    const agora = new Date(iso)
+    const hora = agora.getUTCHours()
+    const diaSemana = agora.getUTCDay()
+    if (diaSemana < 1 || diaSemana > 6 || hora < 11 || hora >= 23) {
       return e.json(200, { ok: false, passou: false, motivo: 'fora da janela (BRT)' })
     }
 
@@ -336,12 +341,19 @@ routerAdd(
 
 // Cron temporário que se autodisarma ao ver o veredito (padrão do projeto,
 // janela permitida 08:00–20:00 BRT). Removido junto com este arquivo.
-cronAdd('validar_aprovar_tmp', '*/3 * * * *', () => {
+// Janela SAP (regra do Silvio, 13/12/2026): seg-sab 08:00-20:00 BRT.
+// Em UTC: horas 11-22, dias 1-6. Era '*/3 * * * *' — rodava 24h, inclusive
+// aos domingos, e esta rota faz PATCH REAL na Service Layer (cria e apaga um
+// BP de teste). O horario era filtrado por codigo, o DIA nao: foi o furo
+// corrigido em 20/12/2026.
+cronAdd('validar_aprovar_tmp', '*/3 11-22 * * 1-6', () => {
   const TAG = '[validar-aprovar-cron]'
   const iso = new Date().toISOString()
-  const h = parseInt(iso.substring(11, 13), 10)
-  if (h < 11 || h >= 23) {
-    console.log(TAG + ' fora da janela')
+  const dt = new Date(iso)
+  const h = dt.getUTCHours()
+  const dow = dt.getUTCDay()
+  if (dow < 1 || dow > 6 || h < 11 || h >= 23) {
+    console.log(TAG + ' fora da janela (dia ' + dow + ', ' + h + 'h UTC)')
     return
   }
   const host = $os.getenv('PB_INSTANCE_URL') || ''
