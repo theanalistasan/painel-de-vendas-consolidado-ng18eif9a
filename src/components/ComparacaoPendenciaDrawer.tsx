@@ -14,6 +14,7 @@ import {
   aprovarPendenciaNoSap,
   formatarCnpj,
   formatarDataPendencia,
+  type AprovarSapResultado,
   type CampoAprovavel,
   type RegistroPendencia,
 } from '@/services/filaPendencias'
@@ -177,7 +178,18 @@ function LinhaContatoEditavel(props: {
   onChange: (v: string) => void
 }) {
   const { id, label, esquerda, valor, tipo, desabilitado, placeholder, onChange } = props
-  const estado: EstadoCampo = esquerda ? 'so_num_lado' : 'vazio'
+  // Comparação VIVA: o lado SAP (esquerda) contra o valor ATUAL do input —
+  // nunca fixo 'SÓ NUM LADO' (era o bug: o badge ignorava o que foi digitado).
+  // Telefone/celular comparam SÓ DÍGITOS ((98) 3302-5126 == 9833025126);
+  // e-mail compara em texto, sem maiúsculas/minúsculas e sem espaços.
+  const estado: EstadoCampo = (() => {
+    if (!esquerda && !valor.trim()) return 'vazio'
+    if (!esquerda || !valor.trim()) return 'so_num_lado'
+    if (tipo === 'tel') {
+      return esquerda.replace(/\D/g, '') === valor.replace(/\D/g, '') ? 'igual' : 'diferente'
+    }
+    return esquerda.trim().toLowerCase() === valor.trim().toLowerCase() ? 'igual' : 'diferente'
+  })()
   const mar = estado === 'vazio' ? null : MARCACAO[estado]
   return (
     <div className="grid grid-cols-[1fr_auto_1fr] gap-2 items-start py-1.5 border-b border-slate-50 last:border-0">
@@ -240,10 +252,19 @@ export function ComparacaoDrawer({ registro, open, onClose, onAprovado }: Compar
   const [email, setEmail] = useState('')
   const [telefone, setTelefone] = useState('')
   const [celular, setCelular] = useState('')
+  // Registro VIVO da comparação: após aprovar, o aprovar-sap RELÊ o BP e grava
+  // as colunas sap_* — o drawer reflete os valores relidos (o lado SAP deixa
+  // de ser o retrato da carga de 18/12; causa 3 do bug do olho).
+  const [registroVivo, setRegistroVivo] = useState<RegistroPendencia | null>(null)
+  useEffect(() => {
+    setRegistroVivo(registro)
+  }, [registro])
+  const reg = registroVivo || registro
 
   // Reseta os campos editáveis quando abre/ troca de registro.
   useEffect(() => {
     if (open && registro) {
+      setRegistroVivo(registro)
       setEmail(valorExibicao(registro, 'sap_email'))
       setTelefone(valorExibicao(registro, 'sap_telefone'))
       setCelular(valorExibicao(registro, 'sap_celular'))
@@ -252,6 +273,28 @@ export function ComparacaoDrawer({ registro, open, onClose, onAprovado }: Compar
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, registro?.id])
+
+  // Após o 204, o SAP relido substitui o registro vivo e os três inputs de
+  // contato re-sincronizam com ele — a comparação sai coerente com o IGUAL.
+  const aplicarSapRelido = (r: AprovarSapResultado) => {
+    const rel = r.sap_relido
+    if (!rel) return
+    setRegistroVivo((atual) => {
+      if (!atual) return atual
+      return {
+        ...atual,
+        ...rel,
+        status: (r.status as RegistroPendencia['status']) || atual.status,
+        aprovado_por: r.aprovado_por || atual.aprovado_por,
+        aprovado_em: r.aprovado_em || atual.aprovado_em,
+        n_divergencias: Number(rel.n_divergencias ?? atual.n_divergencias ?? 0),
+      }
+    })
+    setEmail(String(rel.sap_email || '').trim())
+    setTelefone(String(rel.sap_telefone || '').trim())
+    setCelular(String(rel.sap_celular || '').trim())
+  }
+
   const [selecionados, setSelecionados] = useState<Record<CampoAprovavel, boolean>>({
     rf_logradouro: true,
     rf_numero: true,
@@ -329,6 +372,7 @@ export function ComparacaoDrawer({ registro, open, onClose, onAprovado }: Compar
     try {
       const r = await aprovarPendenciaNoSap(registro.card_code, campos, contato)
       if (r.gravado) {
+        if (r.sap_relido) aplicarSapRelido(r.sap_relido)
         setMsgSucesso(
           'Gravado no SAP' +
             (r.campos && r.campos.length
@@ -380,16 +424,16 @@ export function ComparacaoDrawer({ registro, open, onClose, onAprovado }: Compar
               Comparação de cadastro
             </p>
             <h3 className="text-sm font-extrabold text-slate-900 truncate">
-              {registro.nome_cliente || registro.card_code}
+              {reg.nome_cliente || reg.card_code}
             </h3>
             <p className="text-[11px] text-slate-500 font-mono">
-              {registro.card_code}
-              {registro.cnpj ? ' · ' + (formatarCnpj(registro.cnpj) || registro.cnpj) : ''}
+              {reg.card_code}
+              {reg.cnpj ? ' · ' + (formatarCnpj(reg.cnpj) || reg.cnpj) : ''}
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            {typeof registro.n_divergencias === 'number' && registro.n_divergencias > 0 && (
-              <Badge className="bg-amber-500">{registro.n_divergencias} divergência(s)</Badge>
+            {typeof reg.n_divergencias === 'number' && reg.n_divergencias > 0 && (
+              <Badge className="bg-amber-500">{reg.n_divergencias} divergência(s)</Badge>
             )}
             <Button
               ref={botaoFecharRef}
@@ -417,24 +461,29 @@ export function ComparacaoDrawer({ registro, open, onClose, onAprovado }: Compar
           </div>
           <Separator className="mb-2" />
 
-          {/* Razão social + CNPJ (lado a lado SAP x Receita) */}
+          {/* Razão social + CNPJ (lado a lado SAP x Receita). div_nome vem do
+              aprovar-sap (recalculado na releitura do BP). */}
           <LinhaCampo
             label="Razão social"
-            esquerda={valorExibicao(registro, 'nome_cliente')}
-            direita={valorExibicao(registro, 'rf_razao')}
-            estado={estadoPar(registro, 'nome_cliente', 'rf_razao')}
+            esquerda={String(reg.sap_razao ?? '').trim() || valorExibicao(reg, 'nome_cliente')}
+            direita={valorExibicao(reg, 'rf_razao')}
+            estado={
+              String(reg.sap_razao ?? '').trim()
+                ? String(reg.div_nome).toUpperCase() === 'N'
+                  ? 'igual'
+                  : String(reg.div_nome).toUpperCase() === 'S'
+                    ? 'diferente'
+                    : estadoPar(reg, 'nome_cliente', 'rf_razao')
+                : estadoPar(reg, 'nome_cliente', 'rf_razao')
+            }
           />
           {/* CNPJ é a CHAVE que liga os dois lados (mesmo campo nos dois) —
               não é comparação: fica como linha de referência. */}
           <LinhaCampo
             label="CNPJ (chave)"
-            esquerda={
-              formatarCnpj(valorExibicao(registro, 'cnpj')) || valorExibicao(registro, 'cnpj')
-            }
-            direita={
-              formatarCnpj(valorExibicao(registro, 'cnpj')) || valorExibicao(registro, 'cnpj')
-            }
-            estado={valorExibicao(registro, 'cnpj') ? 'igual' : 'vazio'}
+            esquerda={formatarCnpj(valorExibicao(reg, 'cnpj')) || valorExibicao(reg, 'cnpj')}
+            direita={formatarCnpj(valorExibicao(reg, 'cnpj')) || valorExibicao(reg, 'cnpj')}
+            estado={valorExibicao(reg, 'cnpj') ? 'igual' : 'vazio'}
           />
 
           {/* Endereço SAP x endereço Receita/Correios */}
@@ -446,25 +495,19 @@ export function ComparacaoDrawer({ registro, open, onClose, onAprovado }: Compar
             ['UF', 'sap_uf', 'rf_uf', 'div_uf'],
             ['CEP', 'sap_cep', 'rf_cep', 'div_cep'],
           ].map(([label, sap, rf, flag]) => {
-            const temSap = String(registro[sap as keyof RegistroPendencia] ?? '').trim()
-            const temRf = String(registro[rf as keyof RegistroPendencia] ?? '').trim()
+            const temSap = String(reg[sap as keyof RegistroPendencia] ?? '').trim()
+            const temRf = String(reg[rf as keyof RegistroPendencia] ?? '').trim()
             let estado: EstadoCampo = 'vazio'
             if (!temSap && !temRf) estado = 'vazio'
             else if (!temSap || !temRf) estado = 'so_num_lado'
-            else if (
-              flag &&
-              String(registro[flag as keyof RegistroPendencia]).toUpperCase() === 'S'
-            )
+            else if (flag && String(reg[flag as keyof RegistroPendencia]).toUpperCase() === 'S')
               estado = 'diferente'
-            else if (
-              flag &&
-              String(registro[flag as keyof RegistroPendencia]).toUpperCase() === 'N'
-            )
+            else if (flag && String(reg[flag as keyof RegistroPendencia]).toUpperCase() === 'N')
               estado = 'igual'
             else
               estado =
-                valorExibicao(registro, sap as keyof RegistroPendencia) ===
-                valorExibicao(registro, rf as keyof RegistroPendencia)
+                valorExibicao(reg, sap as keyof RegistroPendencia) ===
+                valorExibicao(reg, rf as keyof RegistroPendencia)
                   ? 'igual'
                   : 'diferente'
             return (
@@ -483,7 +526,7 @@ export function ComparacaoDrawer({ registro, open, onClose, onAprovado }: Compar
           <LinhaContatoEditavel
             id="edt-telefone"
             label="Telefone"
-            esquerda={valorExibicao(registro, 'sap_telefone')}
+            esquerda={valorExibicao(reg, 'sap_telefone')}
             valor={telefone}
             tipo="tel"
             placeholder="Somente dígitos, com DDD"
@@ -493,7 +536,7 @@ export function ComparacaoDrawer({ registro, open, onClose, onAprovado }: Compar
           <LinhaContatoEditavel
             id="edt-celular"
             label="Celular"
-            esquerda={valorExibicao(registro, 'sap_celular')}
+            esquerda={valorExibicao(reg, 'sap_celular')}
             valor={celular}
             tipo="tel"
             placeholder="A Receita não devolve — preencha se souber"
@@ -503,7 +546,7 @@ export function ComparacaoDrawer({ registro, open, onClose, onAprovado }: Compar
           <LinhaContatoEditavel
             id="edt-email"
             label="E-mail"
-            esquerda={valorExibicao(registro, 'sap_email')}
+            esquerda={valorExibicao(reg, 'sap_email')}
             valor={email}
             tipo="email"
             placeholder="nome@empresa.com.br"
@@ -543,10 +586,10 @@ export function ComparacaoDrawer({ registro, open, onClose, onAprovado }: Compar
           {msgSucesso && (
             <p className="text-xs text-emerald-700 font-semibold mb-2">{msgSucesso}</p>
           )}
-          {registro.status === 'atualizado' && registro.aprovado_em ? (
+          {reg.status === 'atualizado' && reg.aprovado_em ? (
             <p className="text-xs text-emerald-700 font-semibold">
-              Gravado no SAP em {formatarDataPendencia(registro.aprovado_em)}
-              {registro.aprovado_por ? ' por ' + registro.aprovado_por : ''}.
+              Gravado no SAP em {formatarDataPendencia(reg.aprovado_em)}
+              {reg.aprovado_por ? ' por ' + reg.aprovado_por : ''}.
             </p>
           ) : (
             <>
@@ -557,7 +600,7 @@ export function ComparacaoDrawer({ registro, open, onClose, onAprovado }: Compar
               </p>
               <div className="flex flex-wrap gap-x-4 gap-y-1 mb-2.5">
                 {CAMPOS_APROVAVEIS.map(({ campo, label }) => {
-                  const temValor = !!String(registro[campo] ?? '').trim()
+                  const temValor = !!String(reg[campo] ?? '').trim()
                   const desabilitado = aprovando || !temValor
                   return (
                     <label

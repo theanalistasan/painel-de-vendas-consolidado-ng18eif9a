@@ -588,7 +588,6 @@ routerAdd(
     }
 
     // ---------- 7) resultado ----------
-    logout()
     if (falhou) {
       // Mantém status 'pendente'; devolve a mensagem do SAP.
       marcaLogs('resultado', 'falhou')
@@ -605,37 +604,179 @@ routerAdd(
 
     // Sucesso (200/204 nos PATCHs feitos): marca o resultado nos logs por campo.
     marcaLogs('resultado', 'gravado')
+
+    // ---------- 8) RELEITURA do BP: as colunas sap_* da coleção viram o valor
+    // REAL do SAP (o drawer não é mais retrato da carga de 18/12). Se a
+    // releitura falha, o status NÃO vira 'atualizado' — devolve
+    // gravado:false com o aviso de "gravado mas não confirmado".
+    let avisoReleitura = ''
     try {
-      record.set('status', 'atualizado')
-      record.set('aprovado_por', aprovador)
-      record.set('aprovado_em', agora)
-      $app.save(record)
-    } catch (errSt) {
-      return e.json(500, {
-        ok: false,
-        gravado: false,
-        card_code: cardCode,
-        erro: 'PATCH gravou no SAP mas falhou ao marcar a pendência local: ' + String(errSt),
-        log_ids: logIds,
-      })
+      const rReler = slCall(
+        'GET',
+        "/BusinessPartners('" + encodeURIComponent(cardCode) + "')",
+        null,
+        60,
+      )
+      if (rReler.status !== 200 || !rReler.json) {
+        avisoReleitura =
+          'PATCH saiu (HTTP ' +
+          sapStatus +
+          ') mas a releitura do SAP falhou (HTTP ' +
+          rReler.status +
+          ') — registro permanece PENDENTE; reabra o olho e aprove de novo.'
+        console.warn('[aprovar-sap] releitura: ' + avisoReleitura)
+      } else {
+        const bpNovo = rReler.json
+        // Endereço do BP relido (mesma regra do GET inicial: 'Faturamento',
+        // fallback 'Cobranca') — alimenta sap_logradouro etc.
+        let endNovo = null
+        try {
+          const arr2 = bpNovo.BPAddresses || []
+          for (let i2 = 0; i2 < arr2.length; i2++) {
+            if (String(arr2[i2].AddressName || '') === nomeFaturamento) {
+              endNovo = arr2[i2]
+              break
+            }
+          }
+          if (!endNovo) {
+            for (let i2 = 0; i2 < arr2.length; i2++) {
+              if (String(arr2[i2].AddressName || '') === nomeFallback) {
+                endNovo = arr2[i2]
+                break
+              }
+            }
+          }
+        } catch (_) {}
+        const nomeSap = String(bpNovo.CardName || '')
+        // Telefone/celular relidos em 10-11 dígitos: formata (dd) ddddd-dddd
+        // para o drawer comparar do mesmo jeito que a carga formatou.
+        const fmtTel = (v) => {
+          const d = String(v || '').replace(/\D/g, '')
+          if (d.length === 10) return '(' + d.slice(0, 2) + ') ' + d.slice(2, 6) + '-' + d.slice(6)
+          if (d.length === 11) return '(' + d.slice(0, 2) + ') ' + d.slice(2, 7) + '-' + d.slice(7)
+          return String(v || '')
+        }
+        const sapNovos = {
+          sap_telefone: fmtTel(bpNovo.Phone1),
+          sap_celular: fmtTel(bpNovo.Cellular),
+          sap_email: String(bpNovo.EmailAddress || ''),
+          sap_razao: nomeSap,
+          sap_logradouro: endNovo ? String(endNovo.Street || '') : '',
+          sap_numero: endNovo ? String(endNovo.StreetNo || '') : '',
+          sap_bairro: endNovo ? String(endNovo.Block || '') : '',
+          sap_municipio: endNovo ? String(endNovo.City || '') : '',
+          sap_uf: endNovo ? String(endNovo.State || '') : '',
+          sap_cep: endNovo ? String(endNovo.ZipCode || '') : '',
+        }
+        const chSap = Object.keys(sapNovos)
+        for (let i3 = 0; i3 < chSap.length; i3++) {
+          if (String(sapNovos[chSap[i3]] || '') !== '') record.set(chSap[i3], sapNovos[chSap[i3]])
+        }
+        // div_nome/n_divergencias recalculados com o SAP relido.
+        const normTxt = (s) =>
+          String(s || '')
+            .toUpperCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+        const razaoAtual = String(record.getString('nome_cliente') || '')
+        const cnpjSap = String(bpNovo.LicenceNum || '')
+        const divNome = normTxt(nomeSap) !== normTxt(razaoAtual) ? 'S' : 'N'
+        record.set('div_nome', divNome)
+        // CNPJ é a chave da carga: um BP relido com CNPJ diferente do registro
+        // vira divergência (div_nome='S' + n_divergencias) e entra no log.
+        let avisoCnpj = ''
+        if (cnpjSap && String(record.getString('cnpj') || '') !== cnpjSap) {
+          record.set('div_nome', 'S')
+          avisoCnpj = ', aviso_cnpj=' + cnpjSap
+        }
+        let nDiv = 0
+        try {
+          const flags = [
+            'div_cep',
+            'div_logradouro',
+            'div_bairro',
+            'div_municipio',
+            'div_uf',
+            'div_nome',
+          ]
+          for (let i4 = 0; i4 < flags.length; i4++) {
+            if (String(record.getString(flags[i4]) || '').toUpperCase() === 'S') nDiv++
+          }
+        } catch (_) {}
+        record.set('n_divergencias', String(nDiv))
+        try {
+          record.set('status', 'atualizado')
+          record.set('aprovado_por', aprovador)
+          record.set('aprovado_em', agora)
+          $app.save(record)
+        } catch (errSt) {
+          return e.json(500, {
+            ok: false,
+            gravado: false,
+            card_code: cardCode,
+            erro: 'PATCH gravou no SAP mas falhou ao marcar a pendência local: ' + String(errSt),
+            log_ids: logIds,
+          })
+        }
+        console.log(
+          '[aprovar-sap] GRAVADO ' +
+            cardCode +
+            ' — campos: ' +
+            camposGravados.join(', ') +
+            ' — por ' +
+            aprovador +
+            ' — sap_* relidos (div_nome=' +
+            divNome +
+            ', n_divergencias=' +
+            nDiv +
+            avisoCnpj +
+            ')',
+        )
+        return e.json(200, {
+          ok: true,
+          gravado: true,
+          card_code: cardCode,
+          campos: camposGravados,
+          sap_status: sapStatus || 204,
+          status: 'atualizado',
+          aprovado_por: aprovador,
+          aprovado_em: agora,
+          // Valores RELIDOS do BP: o drawer reflete na hora (sem recarregar a lista).
+          sap_relido: {
+            sap_telefone: String(record.getString('sap_telefone') || ''),
+            sap_celular: String(record.getString('sap_celular') || ''),
+            sap_email: String(record.getString('sap_email') || ''),
+            sap_razao: nomeSap,
+            sap_logradouro: String(record.getString('sap_logradouro') || ''),
+            sap_numero: String(record.getString('sap_numero') || ''),
+            sap_bairro: String(record.getString('sap_bairro') || ''),
+            sap_municipio: String(record.getString('sap_municipio') || ''),
+            sap_uf: String(record.getString('sap_uf') || ''),
+            sap_cep: String(record.getString('sap_cep') || ''),
+            div_nome: String(record.getString('div_nome') || ''),
+            n_divergencias: nDiv,
+          },
+          log_ids: logIds,
+        })
+      }
+    } catch (relErr) {
+      avisoReleitura =
+        'PATCH saiu (HTTP ' +
+        sapStatus +
+        ') mas a releitura do SAP falhou: ' +
+        String(relErr.message || relErr)
+      console.warn('[aprovar-sap] releitura: ' + avisoReleitura)
     }
-    console.log(
-      '[aprovar-sap] GRAVADO ' +
-        cardCode +
-        ' — campos: ' +
-        camposGravados.join(', ') +
-        ' — por ' +
-        aprovador,
-    )
+    logout()
+    // Releitura não confirmou: status permanece PENDENTE (nunca 'atualizado'
+    // sem confirmação), logs marcados e aviso claro para o usuário.
+    marcaLogs('resultado', 'releitura_falhou')
     return e.json(200, {
       ok: true,
-      gravado: true,
+      gravado: false,
       card_code: cardCode,
-      campos: camposGravados,
-      sap_status: sapStatus || 204,
-      status: 'atualizado',
-      aprovado_por: aprovador,
-      aprovado_em: agora,
+      erro: avisoReleitura,
+      sap_status: sapStatus,
       log_ids: logIds,
     })
   },

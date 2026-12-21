@@ -110,6 +110,23 @@ export interface DisparoMassaResultado {
 
 export type OrdenacaoPendencias = 'recentes' | 'divergencias'
 
+/** Colunas sap_* RELIDAS do BP na Service Layer após o PATCH (gravado:true) —
+ *  o drawer do olho usa para deixar de ser retrato da carga. */
+export interface SapRelido {
+  sap_telefone?: string
+  sap_celular?: string
+  sap_email?: string
+  sap_razao?: string
+  sap_logradouro?: string
+  sap_numero?: string
+  sap_bairro?: string
+  sap_municipio?: string
+  sap_uf?: string
+  sap_cep?: string
+  div_nome?: string
+  n_divergencias?: number
+}
+
 export interface AprovarSapResultado {
   ok: boolean
   gravado: boolean
@@ -121,6 +138,8 @@ export interface AprovarSapResultado {
   status?: string
   aprovado_por?: string
   aprovado_em?: string
+  /** Releitura do BP após o 204 (só em gravado:true). */
+  sap_relido?: SapRelido
   /** Mensagem do SAP quando gravado:false (200 — o fluxo tratou o erro). */
   erro?: string
   aviso?: string
