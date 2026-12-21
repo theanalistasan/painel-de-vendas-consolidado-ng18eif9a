@@ -24,12 +24,19 @@
 //   5) PATCH do cabeçalho (Address/ZipCode/Block/City/BillToState/Phone1/
 //      EmailAddress) quando algum desses campos foi aprovado.
 //   6) PATCH do BPAddresses (Street/StreetNo/Block/ZipCode/City/State) do item
-//      AddressName='Faturamento' quando algum desses campos foi aprovado, com
-//      BilltoDefault=bo_BillTo NO ITEM ALTERADO (a cobrança é o que o cliente
-//      vê na nota — correção da rodada de 21/12: sem isso o SAP mantinha
-//      COBRANÇA='Marechal Carmona' apesar do 204 e do Faturamento atualizado).
-//   7) 200/204 nos dois -> status='atualizado' + aprovador/data. Qualquer erro
-//      -> status permanece 'pendente' e devolve a mensagem do SAP.
+//      de COBRANÇA — o endereço que a NF imprime: o item cujo AddressName é
+//      igual ao BilltoDefault do cabeçalho ou, sem ele, o primeiro
+//      AddressType='bo_BillTo'. Até 21/12/2026 esta rota gravava no item
+//      'Faturamento', que é bo_ShipTo (ENTREGA) — mudava a entrega e deixava a
+//      nota com o endereço velho; e nos ~60% dos BPs sem 'Faturamento' a lista
+//      era reenviada intacta e a SL respondia 204 sem gravar nada (200 +
+//      gravado:true + sap_status:204 com o SAP intacto).
+//   7) CONFERÊNCIA: relê o BP e compara o endereço de cobrança campo a campo com
+//      o aprovado. 204 não prova gravação — só vira gravado:true se o valor
+//      relido bate. Sem endereço de cobrança o BP é recusado (gravado:false),
+//      nunca inventado.
+//   8) Conferido -> status='atualizado' + aprovador/data. Qualquer erro ->
+//      status permanece 'pendente' e devolve a mensagem do SAP.
 //
 // CAMPOS (lado Receita -> SAP):
 //   rf_logradouro -> Address + Street | rf_numero -> StreetNo
@@ -277,7 +284,7 @@ routerAdd(
       }
     }
 
-    // ---------- 4) GET do BP (cabeçalho + BPAddresses 'Faturamento') ----------
+    // ---------- 4) GET do BP (cabeçalho + lista de endereços) ----------
     let bp = null
     try {
       const res = slCall(
@@ -308,31 +315,37 @@ routerAdd(
       })
     }
 
-    const nomeFaturamento = 'Faturamento'
-    const nomeFallback = 'Cobranca'
-    let bpAddress = null
-    try {
-      const arr = bp.BPAddresses || []
-      for (let i = 0; i < arr.length; i++) {
-        if (String(arr[i].AddressName || '') === nomeFaturamento) {
-          bpAddress = arr[i]
-          break
-        }
-      }
-      if (!bpAddress) {
-        // Fallback do usuário: sem 'Faturamento', usa 'Cobranca'.
+    // ---------- 4b) ALVO DO ENDEREÇO: COBRANÇA, nunca o 'Faturamento' ----------
+    // CORREÇÃO DE 21/12/2026 (rodada 3). A régua correta foi provada lendo as
+    // NFs: o 'Address' que a nota imprime reproduz o endereço de COBRANÇA, e o
+    // 'Faturamento' do cadastro é bo_ShipTo (entrega). Gravar em 'Faturamento'
+    // mudava a entrega e deixava a nota com o endereço velho — e, quando o BP
+    // não tem 'Faturamento' (cerca de 60% da base), a lista era reenviada
+    // intacta e a Service Layer respondia 204 sem mudar nada: 200 +
+    // gravado:true + sap_status:204 com o SAP intacto (falso positivo).
+    //
+    // Quem é a cobrança, em ordem: (1) o item cujo AddressName é igual ao
+    // BilltoDefault do cabeçalho — o campo guarda o NOME do endereço de
+    // cobrança padrão (BillToDef); (2) sem BilltoDefault, o primeiro item com
+    // AddressType='bo_BillTo'. Sem nenhum dos dois o BP não tem cobrança e a
+    // rota devolve gravado:false — NUNCA inventa um endereço, porque criá-lo
+    // mudaria o que a nota imprime.
+    const enderecoCobrancaDe = (bpo) => {
+      const arr = (bpo && bpo.BPAddresses) || []
+      const nomeDefault = String((bpo && bpo.BilltoDefault) || '').trim()
+      if (nomeDefault) {
         for (let i = 0; i < arr.length; i++) {
-          if (String(arr[i].AddressName || '') === nomeFallback) {
-            bpAddress = arr[i]
-            break
-          }
+          if (String((arr[i] || {}).AddressName || '').trim() === nomeDefault) return arr[i]
         }
       }
-    } catch (_) {}
-    if (!bpAddress) {
-      // Não existe ainda: o PATCH de endereço criará o endereço em branco.
-      bpAddress = { AddressName: nomeFaturamento }
+      for (let i = 0; i < arr.length; i++) {
+        if (String((arr[i] || {}).AddressType || '') === 'bo_BillTo') return arr[i]
+      }
+      return null
     }
+    const endCobranca = enderecoCobrancaDe(bp)
+    const nomeCobranca = endCobranca ? String(endCobranca.AddressName || '') : ''
+    const bpAddress = endCobranca || { AddressName: '' }
 
     // ---------- 5) LOG DE REVERSÃO POR CAMPO (uma linha por campo, curto) ----------
     // Cada linha guarda SÓ {card_code, campo, valor_antes, valor_novo,
@@ -474,8 +487,8 @@ routerAdd(
     // 400 "Property 'Street' of 'BusinessPartner' is invalid". Eles só existem
     // dentro de BPAddresses[]. O caminho de endereço é:
     //   PATCH /BusinessPartners('C02316') com body {"BPAddresses":[ LISTA
-    //   INTEIRA lida no GET, com o item 'Faturamento' alterado ]} — mandar só o
-    //   item alterado ZERA os outros. O 'Entrega' não é alterado.
+    //   INTEIRA lida no GET, com o item de COBRANÇA alterado ]} — mandar só o
+    //   item alterado ZERA os outros. A 'Entrega' não é alterada.
     const cab = {} // cabeçalho do BusinessPartner (campos que o SL aceita na raiz)
     if (aprovados.rf_logradouro) cab.Address = aprovados.rf_logradouro
     if (aprovados.rf_cep) cab.ZipCode = aprovados.rf_cep
@@ -506,20 +519,9 @@ routerAdd(
     }
 
     // Monta a LISTA COMPLETA de BPAddresses a partir do GET, alterando SÓ o
-    // item 'Faturamento' (fallback 'Cobranca'). Todo o restante é reenviado
-    // intacto — inclusive 'Entrega'.
-    const enderecoNomeAlvo = (() => {
-      try {
-        const arr = bp.BPAddresses || []
-        for (let i = 0; i < arr.length; i++) {
-          if (String(arr[i].AddressName || '') === 'Faturamento') return 'Faturamento'
-        }
-        for (let i = 0; i < arr.length; i++) {
-          if (String(arr[i].AddressName || '') === 'Cobranca') return 'Cobranca'
-        }
-      } catch (_) {}
-      return 'Faturamento' // BP sem endereços: o PATCH criará este em branco
-    })()
+    // item de COBRANÇA (o mesmo que a nota imprime). Todo o restante é
+    // reenviado intacto — inclusive 'Faturamento'/'Entrega'.
+    const enderecoNomeAlvo = nomeCobranca
     const montarListaEnd = (alteracoes) => {
       const orig = (bp && bp.BPAddresses) || []
       const lista = []
@@ -532,13 +534,13 @@ routerAdd(
           for (let j = 0; j < chaves.length; j++) copia[chaves[j]] = it[chaves[j]]
           const props = Object.keys(alteracoes)
           for (let j = 0; j < props.length; j++) copia[props[j]] = alteracoes[props[j]]
-          // COBRANÇA segue o endereço gravado: BilltoDefault=bo_BillTo no ITEM
-          // (a Service Layer aceita o enum só dentro de BPAddresses — na raiz
-          // do BP devolve 400). Sem isto, o SAP mantinha COBRANÇA antiga.
-          copia.BilltoDefault = 'bo_BillTo'
+          // Endereço alterado continua sendo a cobrança: o tipo dele é
+          // bo_BillTo e o cabeçalho aponta para ele em BilltoDefault. NUNCA
+          // gravar BilltoDefault DENTRO do item: a Service Layer aceita o
+          // campo, devolve 204 e não muda nada — era o 204 fantasma.
           lista.push(copia)
         } else {
-          lista.push(it) // reenviado intacto (inclui 'Entrega')
+          lista.push(it) // reenviado intacto (inclui 'Faturamento'/'Entrega')
         }
       }
       return lista
@@ -567,25 +569,90 @@ routerAdd(
       if (!falhou) {
         const propsEnd = Object.keys(mapaEnd)
         if (propsEnd.length > 0) {
-          const listaEnd = montarListaEnd(mapaEnd)
-          console.log(
-            '[aprovar-sap] PATCH BPAddresses lista completa: ' +
-              listaEnd.length +
-              ' item(ns), alvo=' +
-              enderecoNomeAlvo +
-              ', alterando ' +
-              propsEnd.join('/'),
-          )
-          const rEnd = slCall(
-            'PATCH',
-            "/BusinessPartners('" + encodeURIComponent(cardCode) + "')",
-            { BPAddresses: listaEnd },
-            90,
-          )
-          if (!sapStatus || rEnd.status > 204) sapStatus = rEnd.status
-          if (rEnd.status !== 200 && rEnd.status !== 204) {
-            falhou = mensagemSap(rEnd, 'PATCH BPAddresses (lista completa)')
-            marcaLogs('erro', 'PATCH BPAddresses: ' + falhou)
+          if (!nomeCobranca) {
+            // BP sem endereço de cobrança: criar um aqui mudaria o que a nota
+            // imprime. Recusa em vez de responder 204 sem gravar nada.
+            falhou =
+              'O BusinessPartner ' +
+              cardCode +
+              ' não tem endereço de cobrança (BilltoDefault vazio e nenhum item bo_BillTo). Nada foi gravado: criar um endereço novo mudaria o que a nota imprime.'
+            marcaLogs('erro', falhou)
+          } else {
+            const listaEnd = montarListaEnd(mapaEnd)
+            console.log(
+              '[aprovar-sap] PATCH BPAddresses lista completa: ' +
+                listaEnd.length +
+                ' item(ns), alvo cobrança=' +
+                enderecoNomeAlvo +
+                ', alterando ' +
+                propsEnd.join('/'),
+            )
+            const rEnd = slCall(
+              'PATCH',
+              "/BusinessPartners('" + encodeURIComponent(cardCode) + "')",
+              { BPAddresses: listaEnd },
+              90,
+            )
+            if (!sapStatus || rEnd.status > 204) sapStatus = rEnd.status
+            if (rEnd.status !== 200 && rEnd.status !== 204) {
+              falhou = mensagemSap(rEnd, 'PATCH BPAddresses (lista completa)')
+              marcaLogs('erro', 'PATCH BPAddresses: ' + falhou)
+            } else {
+              // VERIFICAÇÃO (o defeito que gerou este fix): 204 não prova
+              // gravação. Relê o BP, reencontra a cobrança e compara campo a
+              // campo com o que foi aprovado. Se não bateu, é falso positivo
+              // e a resposta tem de ser gravado:false — nunca true.
+              const rChk = slCall(
+                'GET',
+                "/BusinessPartners('" + encodeURIComponent(cardCode) + "')",
+                null,
+                60,
+              )
+              if (rChk.status !== 200 || !rChk.json) {
+                falhou =
+                  'PATCH saiu (HTTP ' +
+                  rEnd.status +
+                  ') mas a conferência do SAP falhou (HTTP ' +
+                  rChk.status +
+                  ') — trate como NÃO gravado.'
+                marcaLogs('erro', falhou)
+              } else {
+                const endDepois = enderecoCobrancaDe(rChk.json)
+                const divergentes = []
+                for (let c = 0; c < propsEnd.length; c++) {
+                  const prop = propsEnd[c]
+                  const esperado = String(mapaEnd[prop] || '')
+                  const atual = String((endDepois || {})[prop] || '')
+                  if (atual !== esperado)
+                    divergentes.push(prop + ': ' + atual + ' (esperado ' + esperado + ')')
+                }
+                if (!endDepois) {
+                  falhou =
+                    'PATCH respondeu ' +
+                    rEnd.status +
+                    ' mas o SAP não tem endereço de cobrança depois da gravação — nada foi alterado.'
+                  marcaLogs('erro', falhou)
+                } else if (divergentes.length > 0) {
+                  falhou =
+                    'O SAP respondeu ' +
+                    rEnd.status +
+                    ' mas o endereço de cobrança "' +
+                    String(endDepois.AddressName || '') +
+                    '" não mudou (' +
+                    divergentes.join('; ') +
+                    ').'
+                  marcaLogs('erro', falhou)
+                } else {
+                  console.log(
+                    '[aprovar-sap] conferido no SAP: cobrança "' +
+                      String(endDepois.AddressName || '') +
+                      '" com ' +
+                      propsEnd.join('/') +
+                      ' iguais ao aprovado',
+                  )
+                }
+              }
+            }
           }
         }
       }
@@ -634,26 +701,10 @@ routerAdd(
         console.warn('[aprovar-sap] releitura: ' + avisoReleitura)
       } else {
         const bpNovo = rReler.json
-        // Endereço do BP relido (mesma regra do GET inicial: 'Faturamento',
-        // fallback 'Cobranca') — alimenta sap_logradouro etc.
-        let endNovo = null
-        try {
-          const arr2 = bpNovo.BPAddresses || []
-          for (let i2 = 0; i2 < arr2.length; i2++) {
-            if (String(arr2[i2].AddressName || '') === nomeFaturamento) {
-              endNovo = arr2[i2]
-              break
-            }
-          }
-          if (!endNovo) {
-            for (let i2 = 0; i2 < arr2.length; i2++) {
-              if (String(arr2[i2].AddressName || '') === nomeFallback) {
-                endNovo = arr2[i2]
-                break
-              }
-            }
-          }
-        } catch (_) {}
+        // Endereço do BP relido: MESMA régua do GET inicial (cobrança: o item
+        // apontado por BilltoDefault, ou o primeiro bo_BillTo) — alimenta
+        // sap_logradouro etc.
+        const endNovo = enderecoCobrancaDe(bpNovo)
         const nomeSap = String(bpNovo.CardName || '')
         // Telefone/celular relidos em 10-11 dígitos: formata (dd) ddddd-dddd
         // para o drawer comparar do mesmo jeito que a carga formatou.
