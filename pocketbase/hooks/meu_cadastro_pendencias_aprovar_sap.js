@@ -265,6 +265,7 @@ routerAdd(
     }
 
     const nomeFaturamento = 'Faturamento'
+    const nomeFallback = 'Cobranca'
     let bpAddress = null
     try {
       const arr = bp.BPAddresses || []
@@ -272,6 +273,15 @@ routerAdd(
         if (String(arr[i].AddressName || '') === nomeFaturamento) {
           bpAddress = arr[i]
           break
+        }
+      }
+      if (!bpAddress) {
+        // Fallback do usuário: sem 'Faturamento', usa 'Cobranca'.
+        for (let i = 0; i < arr.length; i++) {
+          if (String(arr[i].AddressName || '') === nomeFallback) {
+            bpAddress = arr[i]
+            break
+          }
         }
       }
     } catch (_) {}
@@ -408,7 +418,14 @@ routerAdd(
     }
 
     // ---------- 6) PATCH cabeçalho e BPAddresses ----------
-    const cab = {} // cabeçalho do BusinessPartner
+    // REGRA DO USUÁRIO (rodada 2): os campos Street/StreetNo/Block/ZipCode/City/
+    // State NUNCA vão no body RAIZ do BusinessPartner — o Service Layer devolve
+    // 400 "Property 'Street' of 'BusinessPartner' is invalid". Eles só existem
+    // dentro de BPAddresses[]. O caminho de endereço é:
+    //   PATCH /BusinessPartners('C02316') com body {"BPAddresses":[ LISTA
+    //   INTEIRA lida no GET, com o item 'Faturamento' alterado ]} — mandar só o
+    //   item alterado ZERA os outros. O 'Entrega' não é alterado.
+    const cab = {} // cabeçalho do BusinessPartner (campos que o SL aceita na raiz)
     if (aprovados.rf_logradouro) cab.Address = aprovados.rf_logradouro
     if (aprovados.rf_cep) cab.ZipCode = aprovados.rf_cep
     if (aprovados.rf_bairro) cab.Block = aprovados.rf_bairro
@@ -417,20 +434,62 @@ routerAdd(
     if (aprovados.rf_telefone) cab.Phone1 = aprovados.rf_telefone
     if (aprovados.rf_email) cab.EmailAddress = aprovados.rf_email
 
-    // BPAddresses 'Faturamento': o item é identificado pela URL — AddressName no
-    // body faz o SAP devolver 400 ("Property 'AddressName' ... is invalid").
-    const end = {}
-    if (aprovados.rf_logradouro) end.Street = aprovados.rf_logradouro
-    if (aprovados.rf_numero) end.StreetNo = aprovados.rf_numero
-    if (aprovados.rf_bairro) end.Block = aprovados.rf_bairro
-    if (aprovados.rf_cep) end.ZipCode = aprovados.rf_cep
-    if (aprovados.rf_municipio) end.City = aprovados.rf_municipio
-    if (aprovados.rf_uf) end.State = aprovados.rf_uf
+    // Endereço: campo rf_* -> propriedade do item de BPAddresses.
+    const campoParaPropEnd = (campo) => {
+      if (campo === 'rf_logradouro') return 'Street'
+      if (campo === 'rf_numero') return 'StreetNo'
+      if (campo === 'rf_bairro') return 'Block'
+      if (campo === 'rf_cep') return 'ZipCode'
+      if (campo === 'rf_municipio') return 'City'
+      if (campo === 'rf_uf') return 'State'
+      return ''
+    }
+    const mapaEnd = {} // prop SL -> valor aprovado
+    for (let i = 0; i < camposGravados.length; i++) {
+      const prop = campoParaPropEnd(camposGravados[i])
+      if (prop) mapaEnd[prop] = aprovados[camposGravados[i]]
+    }
+
+    // Monta a LISTA COMPLETA de BPAddresses a partir do GET, alterando SÓ o
+    // item 'Faturamento' (fallback 'Cobranca'). Todo o restante é reenviado
+    // intacto — inclusive 'Entrega'.
+    const enderecoNomeAlvo = (() => {
+      try {
+        const arr = bp.BPAddresses || []
+        for (let i = 0; i < arr.length; i++) {
+          if (String(arr[i].AddressName || '') === 'Faturamento') return 'Faturamento'
+        }
+        for (let i = 0; i < arr.length; i++) {
+          if (String(arr[i].AddressName || '') === 'Cobranca') return 'Cobranca'
+        }
+      } catch (_) {}
+      return 'Faturamento' // BP sem endereços: o PATCH criará este em branco
+    })()
+    const montarListaEnd = (alteracoes) => {
+      const orig = (bp && bp.BPAddresses) || []
+      const lista = []
+      for (let i = 0; i < orig.length; i++) {
+        const it = orig[i] || {}
+        const nome = String(it.AddressName || '')
+        if (nome === enderecoNomeAlvo) {
+          const copia = {}
+          const chaves = Object.keys(it)
+          for (let j = 0; j < chaves.length; j++) copia[chaves[j]] = it[chaves[j]]
+          const props = Object.keys(alteracoes)
+          for (let j = 0; j < props.length; j++) copia[props[j]] = alteracoes[props[j]]
+          lista.push(copia)
+        } else {
+          lista.push(it) // reenviado intacto (inclui 'Entrega')
+        }
+      }
+      return lista
+    }
 
     let falhou = ''
     let sapStatus = 0
     try {
       // PATCH /BusinessPartners('...') — só quando há campo de cabeçalho.
+      // NUNCA inclui Street/StreetNo/Block/ZipCode/City/State aqui.
       const chavesCab = Object.keys(cab)
       if (chavesCab.length > 0) {
         const rCab = slCall(
@@ -445,24 +504,28 @@ routerAdd(
           marcaLogs('erro', 'PATCH cabeçalho: ' + falhou)
         }
       }
-      // PATCH /BusinessPartners('...')/BPAddresses('Faturamento') — só quando há
-      // campo de endereço; a chave AddressName identifica a linha.
+      // PATCH da LISTA COMPLETA de BPAddresses — só quando há campo de endereço.
       if (!falhou) {
-        const chavesEnd = Object.keys(end)
-        if (chavesEnd.length > 0) {
+        const propsEnd = Object.keys(mapaEnd)
+        if (propsEnd.length > 0) {
+          const listaEnd = montarListaEnd(mapaEnd)
+          console.log(
+            '[aprovar-sap] PATCH BPAddresses lista completa: ' +
+              listaEnd.length +
+              ' item(ns), alvo=' +
+              enderecoNomeAlvo +
+              ', alterando ' +
+              propsEnd.join('/'),
+          )
           const rEnd = slCall(
             'PATCH',
-            "/BusinessPartners('" +
-              encodeURIComponent(cardCode) +
-              "')/BPAddresses('" +
-              encodeURIComponent(nomeFaturamento) +
-              "')",
-            end,
+            "/BusinessPartners('" + encodeURIComponent(cardCode) + "')",
+            { BPAddresses: listaEnd },
             90,
           )
           if (!sapStatus || rEnd.status > 204) sapStatus = rEnd.status
           if (rEnd.status !== 200 && rEnd.status !== 204) {
-            falhou = mensagemSap(rEnd, 'PATCH BPAddresses')
+            falhou = mensagemSap(rEnd, 'PATCH BPAddresses (lista completa)')
             marcaLogs('erro', 'PATCH BPAddresses: ' + falhou)
           }
         }

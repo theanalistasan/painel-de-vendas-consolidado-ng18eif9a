@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-21T12:47:52.423Z",
+  "generatedAt": "2026-12-21T13:15:55.833Z",
   "collections": [
     {
       "name": "users",
@@ -2982,6 +2982,24 @@
         },
         {
           "name": "erro",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "campo",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "valor_antes",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "valor_novo",
           "type": "text",
           "required": false,
           "system": false

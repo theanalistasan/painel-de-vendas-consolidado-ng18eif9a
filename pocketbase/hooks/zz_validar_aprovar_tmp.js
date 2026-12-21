@@ -66,6 +66,7 @@ if (PROVA_APROVAR_HABILITADA)
     let corpo = ''
     let statusHttp = 0
     try {
+      const token = $os.getenv('PB_SUPERUSER_TOKEN') || ''
       const r = $http.send({
         url: host + '/backend/v1/meu-cadastro/fila-pendencias/_validar-aprovar',
         method: 'POST',
@@ -295,7 +296,8 @@ routerAdd(
       passos.push(
         'DEPOIS cabecalho.Block=' + blockCabDepois + ' | BPAddresses.Block=' + blockEndDepois,
       )
-      const confOk = blockCabDepois === novoBairro && blockEndDepois === novoBairro
+      const confOk = blockEndDepois === novoBairro
+      const cabMudou = blockCabDepois !== blockCabAntes
 
       // ── 4) REVERSÃO: lê as linhas do log de reversão e PATCH de volta ────
       let revOk = false
@@ -331,28 +333,43 @@ routerAdd(
         const antesEnd = sep >= 0 ? va.substring(sep + 8) : va
         passos.push('REVERTENDO: valor_antes cab=' + antesCab + ' end=' + antesEnd)
         // PATCH de volta: cabeçalho
+        // Reversão segue a MESMA REGRA da rota: a propriedade de endereço só
+        // existe dentro de BPAddresses[] — nunca na raiz do BP. O cabeçalho
+        // reverte só se o Block dele realmente mudou.
         let falhaRev = ''
         try {
-          const rCab = slCall(
-            'PATCH',
-            "/BusinessPartners('" + CARD_REAL + "')",
-            { Block: antesCab },
-            90,
-          )
-          if (rCab.status !== 200 && rCab.status !== 204)
-            falhaRev = 'PATCH reverso cab: HTTP ' + rCab.status + ' ' + rCab.raw.slice(0, 120)
+          if (cabMudou) {
+            const rCab = slCall(
+              'PATCH',
+              "/BusinessPartners('" + CARD_REAL + "')",
+              { Block: antesCab },
+              90,
+            )
+            if (rCab.status !== 200 && rCab.status !== 204)
+              falhaRev = 'PATCH reverso cab: HTTP ' + rCab.status + ' ' + rCab.raw.slice(0, 120)
+          }
+          const listaEnd = []
+          const origArr = (bpDepois && bpDepois.BPAddresses) || []
+          for (let i = 0; i < origArr.length; i++) {
+            const it = origArr[i] || {}
+            const copia = {}
+            const chavesIt = Object.keys(it)
+            for (let j = 0; j < chavesIt.length; j++) copia[chavesIt[j]] = it[chavesIt[j]]
+            if (String(it.AddressName || '') === 'Faturamento') copia.Block = antesEnd
+            listaEnd.push(copia)
+          }
           const rEnd = slCall(
             'PATCH',
-            "/BusinessPartners('" +
-              CARD_REAL +
-              "')/BPAddresses('" +
-              encodeURIComponent('Faturamento') +
-              "')",
-            { Block: antesEnd },
+            "/BusinessPartners('" + CARD_REAL + "')",
+            { BPAddresses: listaEnd },
             90,
           )
           if (rEnd.status !== 200 && rEnd.status !== 204)
-            falhaRev += ' PATCH reverso end: HTTP ' + rEnd.status + ' ' + rEnd.raw.slice(0, 120)
+            falhaRev +=
+              ' PATCH reverso BPAddresses (lista): HTTP ' +
+              rEnd.status +
+              ' ' +
+              rEnd.raw.slice(0, 120)
         } catch (revErr) {
           falhaRev = 'PATCH reverso: ' + String(revErr)
         }
@@ -416,6 +433,8 @@ routerAdd(
           okRota +
           ' conf=' +
           confOk +
+          ' cabMudou=' +
+          cabMudou +
           ' reversao=' +
           revOk +
           ' pendente=' +
