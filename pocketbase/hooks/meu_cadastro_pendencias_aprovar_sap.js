@@ -24,7 +24,10 @@
 //   5) PATCH do cabeçalho (Address/ZipCode/Block/City/BillToState/Phone1/
 //      EmailAddress) quando algum desses campos foi aprovado.
 //   6) PATCH do BPAddresses (Street/StreetNo/Block/ZipCode/City/State) do item
-//      AddressName='Faturamento' quando algum desses campos foi aprovado.
+//      AddressName='Faturamento' quando algum desses campos foi aprovado, com
+//      BilltoDefault=bo_BillTo NO ITEM ALTERADO (a cobrança é o que o cliente
+//      vê na nota — correção da rodada de 21/12: sem isso o SAP mantinha
+//      COBRANÇA='Marechal Carmona' apesar do 204 e do Faturamento atualizado).
 //   7) 200/204 nos dois -> status='atualizado' + aprovador/data. Qualquer erro
 //      -> status permanece 'pendente' e devolve a mensagem do SAP.
 //
@@ -529,6 +532,10 @@ routerAdd(
           for (let j = 0; j < chaves.length; j++) copia[chaves[j]] = it[chaves[j]]
           const props = Object.keys(alteracoes)
           for (let j = 0; j < props.length; j++) copia[props[j]] = alteracoes[props[j]]
+          // COBRANÇA segue o endereço gravado: BilltoDefault=bo_BillTo no ITEM
+          // (a Service Layer aceita o enum só dentro de BPAddresses — na raiz
+          // do BP devolve 400). Sem isto, o SAP mantinha COBRANÇA antiga.
+          copia.BilltoDefault = 'bo_BillTo'
           lista.push(copia)
         } else {
           lista.push(it) // reenviado intacto (inclui 'Entrega')
