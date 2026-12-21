@@ -846,3 +846,162 @@ routerAdd(
   },
   $apis.requireAuth(),
 )
+
+// ---------------------------------------------------------------------------
+// DIAGNÓSTICO SOMENTE-LEITURA (21/12/2026). Sem isto não havia como provar
+// qual versão do hook o backend em execução tem: o log do pod não registra
+// console.log de topo de arquivo, e um PATCH de teste mexeria em cadastro real.
+//
+//   GET /backend/v1/meu-cadastro/fila-pendencias/aprovar-sap/diagnostico?card_code=F01701
+//
+// Responde o que a rota de aprovação FARIA: qual endereço ela escolheria como
+// cobrança, se existe, e o antes/depois dos campos de BPAddresses. Faz SÓ GET
+// na Service Layer: nenhum PATCH, nenhum log de reversão, nenhuma alteração no
+// registro da fila. Serve para conferir a régua nova sem tocar em dado.
+routerAdd(
+  'GET',
+  '/backend/v1/meu-cadastro/fila-pendencias/aprovar-sap/diagnostico',
+  (e) => {
+    let cardCode = ''
+    try {
+      cardCode = String((e.requestInfo().query || {}).card_code || '').trim()
+    } catch (_) {}
+    if (!cardCode) return e.json(400, { message: 'card_code é obrigatório (query)' })
+
+    const SAP_URL = String(
+      $secrets.get('SAP_B1_URL') || 'https://roland.ananim.com.br/b1s/v1',
+    ).replace(/\/+$/, '')
+    const SAP_DB = $secrets.get('SAP_B1_COMPANY') || 'SBO_ROLAND_PRD'
+    const SAP_USER = $secrets.get('SAP_B1_USER') || ''
+    const SAP_PASS = $secrets.get('SAP_B1_PASSWORD') || ''
+    if (!SAP_USER || !SAP_PASS) {
+      return e.json(502, { ok: false, erro: 'Segredos SAP_B1_* não configurados.' })
+    }
+
+    let sid = ''
+    const slGet = (path) => {
+      const headers = { 'Content-Type': 'application/json' }
+      if (sid) headers.Cookie = 'B1SESSION=' + sid
+      const res = $http.send({ url: SAP_URL + path, method: 'GET', headers: headers, timeout: 60 })
+      let json = null
+      try {
+        json = res.json
+      } catch (_) {
+        json = null
+      }
+      return { status: res.statusCode, json: json }
+    }
+
+    try {
+      const loginRes = $http.send({
+        url: SAP_URL + '/Login',
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ CompanyDB: SAP_DB, UserName: SAP_USER, Password: SAP_PASS }),
+        timeout: 60,
+      })
+      if (loginRes.statusCode !== 200) {
+        return e.json(502, {
+          ok: false,
+          erro: 'Login na Service Layer falhou (HTTP ' + loginRes.statusCode + ')',
+        })
+      }
+      sid = loginRes.json && loginRes.json.SessionId ? String(loginRes.json.SessionId) : ''
+      if (!sid) return e.json(502, { ok: false, erro: 'Login sem SessionId' })
+    } catch (loginErr) {
+      return e.json(502, {
+        ok: false,
+        erro: 'Login falhou: ' + String(loginErr.message || loginErr),
+      })
+    }
+
+    const r = slGet("/BusinessPartners('" + encodeURIComponent(cardCode) + "')")
+    try {
+      $http.send({
+        url: SAP_URL + '/Logout',
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: 'B1SESSION=' + sid },
+        timeout: 30,
+      })
+    } catch (_) {}
+    if (r.status !== 200 || !r.json) {
+      return e.json(200, {
+        ok: false,
+        card_code: cardCode,
+        sap_status: r.status,
+        erro: 'GET BusinessPartners falhou',
+      })
+    }
+
+    const bp = r.json
+    const arr = bp.BPAddresses || []
+    const nomeDefault = String(bp.BilltoDefault || '').trim()
+    let alvo = null
+    let como = ''
+    if (nomeDefault) {
+      for (let i = 0; i < arr.length; i++) {
+        if (String((arr[i] || {}).AddressName || '').trim() === nomeDefault) {
+          alvo = arr[i]
+          como = 'BilltoDefault=' + nomeDefault
+          break
+        }
+      }
+    }
+    if (!alvo) {
+      for (let i = 0; i < arr.length; i++) {
+        if (String((arr[i] || {}).AddressType || '') === 'bo_BillTo') {
+          alvo = arr[i]
+          como = 'primeiro bo_BillTo'
+          break
+        }
+      }
+    }
+
+    const enderecos = []
+    for (let i = 0; i < arr.length; i++) {
+      const it = arr[i] || {}
+      enderecos.push({
+        AddressName: String(it.AddressName || ''),
+        AddressType: String(it.AddressType || ''),
+        Street: String(it.Street || ''),
+        StreetNo: String(it.StreetNo || ''),
+        Block: String(it.Block || ''),
+        City: String(it.City || ''),
+        State: String(it.State || ''),
+        ZipCode: String(it.ZipCode || ''),
+      })
+    }
+
+    return e.json(200, {
+      ok: true,
+      card_code: cardCode,
+      regra: 'cobranca = BilltoDefault, senao primeiro bo_BillTo',
+      BilltoDefault: nomeDefault,
+      alvo_encontrado: !!alvo,
+      alvo_por: como,
+      alvo: alvo
+        ? {
+            AddressName: String(alvo.AddressName || ''),
+            AddressType: String(alvo.AddressType || ''),
+            Street: String(alvo.Street || ''),
+            StreetNo: String(alvo.StreetNo || ''),
+            Block: String(alvo.Block || ''),
+            City: String(alvo.City || ''),
+            State: String(alvo.State || ''),
+            ZipCode: String(alvo.ZipCode || ''),
+          }
+        : null,
+      cabecalho: {
+        Address: String(bp.Address || ''),
+        Phone1: String(bp.Phone1 || ''),
+        EmailAddress: String(bp.EmailAddress || ''),
+        BillToState: String(bp.BillToState || ''),
+      },
+      enderecos: enderecos,
+      tem_faturamento: enderecos.some(function (x) {
+        return x.AddressName === 'Faturamento'
+      }),
+    })
+  },
+  $apis.requireAuth(),
+)
