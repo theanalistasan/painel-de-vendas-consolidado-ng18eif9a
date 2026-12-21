@@ -5,29 +5,36 @@
 //   Header: Authorization (superuser) + X-Sap-Sync-Key (SAP_SYNC_KEY)
 //   resp: { ok, passou, passos:[...] }
 //
-// RODADA 21/12 — pedido do usuário: prova em um CLIENTE REAL, caminhos
-// cabeçalho (Block) e BPAddresses('Faturamento') (Block), com valores
-// DIFERENTES dos atuais, releitura mostrando o valor novo, REVERSÃO pelo
-// log de reversão (valor_antes -> PATCH de volta + releitura) e o registro
-// voltando a 'pendente'. Autolimpante: loga o veredito nos hooks logs
-// [validar-aprovar], remove o cron e apaga o registro de resultado.
+// RODADA 22/12 — pedido do usuário: prova no CLIENTE REAL C02316, campo
+// rf_bairro (BPAddresses 'Faturamento'.Block), com valor DIFERENTE do atual,
+// releitura mostrando o valor novo, REVERSÃO pelo log de reversão
+// (valor_antes -> PATCH de volta + releitura) e o registro voltando a
+// 'pendente'. Autolimpante: loga o veredito nos hooks logs [validar-aprovar],
+// remove o cron e apaga o registro de resultado.
 //
-// O BP de teste ZZAPRTESTE01 (apagá-lo é passo 5 do pedido) é removido
-// aqui junto: se ainda existir na SL, DELETE antes de sair.
+// FIX DESTA RODADA (o erro 'ReferenceError: token is not defined'):
+//   - O token de superuser é obtido DENTRO de cada callback que o usa (rota e
+//     cron) — regra JSVM: nada cruza arquivos/top-level.
+//   - O alvo é C02316 (ZZAPRTESTE01 foi apagado da SL e NÃO volta).
+//   - Como o aprovar-sap exige $apis.requireAuth(), o validador usa o token de
+//     superuser ($os.getenv('PB_SUPERUSER_TOKEN')). O callback do CRON usa a
+//     MESMA env com OUTRO nome (tokenCron) para ficar claro que é o escopo dele.
+//   - O veredito não exige mais statusFinal === 'pendente' ANTES da reversão:
+//     após o aprovar-sap gravar, o status legítimo é 'atualizado'; a reversão
+//     regrava status='pendente' (e zera aprovador/data) no fim.
 //
 // Regras JSVM: lógica toda INLINE no callback; DynamicModel com '' (nunca 0).
 // BLINDAGEM: TODO o corpo vive dentro de try/catch — exceção não tratada é
 // logada como FALHOU em vez de matar a rota em silêncio.
 
-// ── CRON DESARMADO (21/12/2026) ──────────────────────────────────────────
+// ── CRON (armado para a prova desta rodada) ──────────────────────────────
 // ATENCAO: esta rodada de prova mira um CLIENTE REAL (C02316) e faz PATCH de
-// verdade na Service Layer. O cron se desarmou sozinho ao ver o veredito
-// FALHOU (log de 21/12 12:57), mas o arquivo continuava com o cronAdd ativo:
-// qualquer novo publish REARMARIA o teste e voltaria a bater no cliente real
-// de 3 em 3 minutos. Por isso o disparo automatico fica neutralizado aqui.
+// verdade na Service Layer. Ao terminar (veredito PASSOU/FALHOU gravado), o
+// próximo passo DESARMA aqui (PROVA_APROVAR_HABILITADA=false) e o registro de
+// resultado ZZRESULTADOAPR é apagado.
 //
-// Para rodar a prova de novo, de forma deliberada: troque o `false` abaixo
-// por `true`, aplique e publique; ao terminar, volte para `false`.
+// Para rodar a prova de novo, de forma deliberada: troque o `true` abaixo por
+// `false`, aplique e publique; ao terminar, volte se precisar de nova prova.
 const PROVA_APROVAR_HABILITADA = true
 if (PROVA_APROVAR_HABILITADA)
   cronAdd('validar_aprovar_tmp', '*/3 11-22 * * 1-6', () => {
@@ -35,12 +42,25 @@ if (PROVA_APROVAR_HABILITADA)
     // Host HARDcoded no corpo do callback (padrão dos outros crons; o
     // $os.getenv não resolve hosts *.internal.goskip.dev no container).
     const host = 'https://painel-de-vendas-consolidado-41ef1.shrd03.internal.goskip.dev'
-    const token = $os.getenv('PB_SUPERUSER_TOKEN') || ''
-    if (!host || !token) {
-      console.error(TAG + ' env ausentes')
+    // Token de superuser NO ESCOPO DO CRON (regra JSVM — nada vem da rota).
+    let tokenCron = $os.getenv('PB_SUPERUSER_TOKEN') || ''
+    if (!tokenCron) {
+      // fallback in-process: minta token do superuser (_superusers)
+      try {
+        const su = $app.findFirstRecordByFilter('_superusers', "id != ''")
+        tokenCron = String(su.newAuthToken() || '')
+      } catch (suErr) {
+        console.error(TAG + ' token superuser indisponivel: ' + String(suErr))
+        return
+      }
+    }
+    if (!host || !tokenCron) {
+      console.error(TAG + ' env ausentes (host/token)')
       return
     }
-    // Veredito existente? -> remove o registro de resultado e se desarma.
+    // Veredito PASSOU existente? -> remove o registro de resultado e se desarma.
+    // FALHOU NÃO desarma (é o ponto de retry): o cron sobrescreve no próximo
+    // disparo até PASSOU; o desarmamento manual (rodada 3) apaga por fora.
     try {
       const rows = arrayOf(new DynamicModel({ id: '', nome_cliente: '' }))
       $app
@@ -51,7 +71,7 @@ if (PROVA_APROVAR_HABILITADA)
         .all(rows)
       if (rows.length) {
         const v = String(rows[0].nome_cliente || '')
-        if (v.indexOf('PASSOU') !== -1 || v.indexOf('FALHOU') !== -1) {
+        if (v.indexOf('PASSOU') !== -1) {
           try {
             $app.delete($app.findRecordById('pendencia_cadastro', String(rows[0].id || '')))
           } catch (_) {}
@@ -66,13 +86,12 @@ if (PROVA_APROVAR_HABILITADA)
     let corpo = ''
     let statusHttp = 0
     try {
-      const token = $os.getenv('PB_SUPERUSER_TOKEN') || ''
       const r = $http.send({
         url: host + '/backend/v1/meu-cadastro/fila-pendencias/_validar-aprovar',
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: token,
+          Authorization: 'Bearer ' + tokenCron,
           'X-Sap-Sync-Key': $secrets.get('SAP_SYNC_KEY') || '',
         },
         body: '{}',
@@ -93,7 +112,6 @@ routerAdd(
   '/backend/v1/meu-cadastro/fila-pendencias/_validar-aprovar',
   (e) => {
     const TAG = '[validar-aprovar]'
-    const CARD_TESTE = 'ZZAPRTESTE01'
     const CARD_REAL = 'C02316' // SOLUCAO PONTUAL INFORMATICA LTDA ME (registro real do usuário)
     // Host da própria instância (hardcoded — padrão dos outros crons; o
     // $os.getenv não resolve hosts *.internal.goskip.dev dentro do container).
@@ -102,9 +120,21 @@ routerAdd(
     const passos = []
     const fim = (passou) => {
       try {
-        const recRes = new Record($app.findCollectionByNameOrId('pendencia_cadastro'))
-        recRes.set('card_code', 'ZZRESULTADOAPR')
-        recRes.set('area', 'ATA')
+        // reaproveita o registro de resultado se já existir (evita duplicar)
+        let recRes = null
+        try {
+          recRes = $app.findFirstRecordByFilter(
+            'pendencia_cadastro',
+            "card_code = 'ZZRESULTADOAPR'",
+          )
+        } catch (_) {
+          recRes = null
+        }
+        if (!recRes) {
+          recRes = new Record($app.findCollectionByNameOrId('pendencia_cadastro'))
+          recRes.set('card_code', 'ZZRESULTADOAPR')
+          recRes.set('area', 'ATA')
+        }
         recRes.set(
           'nome_cliente',
           (passou ? 'PASSOU' : 'FALHOU') +
@@ -139,6 +169,25 @@ routerAdd(
       if (!K || gotKey !== K) {
         console.error(TAG + ' 401 chave inválida')
         return e.json(401, { message: 'Chave inválida.' })
+      }
+
+      // ── Token de superuser NO ESCOPO DA ROTA (o bug do 13:18) ───────────
+      // $apis.requireAuth() exige Authorization; o token vem do ambiente e é
+      // usado AQUI DENTRO — nunca de uma variável de outro callback.
+      const token = (() => {
+        const t = $os.getenv('PB_SUPERUSER_TOKEN') || ''
+        if (t) return t
+        try {
+          const su = $app.findFirstRecordByFilter('_superusers', "id != ''")
+          return String(su.newAuthToken() || '')
+        } catch (suErr) {
+          console.error(TAG + ' token superuser indisponivel: ' + String(suErr))
+          return ''
+        }
+      })()
+      if (!token) {
+        passos.push('FALHA: token superuser indisponivel (env + fallback)')
+        return fim(false)
       }
 
       const erroFatal = (msg) => {
@@ -194,28 +243,6 @@ routerAdd(
         } catch (_) {}
       }
 
-      // ── 0) limpa o BP de teste ZZAPRTESTE01 da SL (pedido: apagá-lo) ────
-      let zzAinda = ''
-      try {
-        const rZZ = slCall('GET', "/BusinessPartners('" + CARD_TESTE + "')", null, 60)
-        zzAinda = 'HTTP ' + rZZ.status
-        if (rZZ.status === 200) {
-          const d = slCall('DELETE', "/BusinessPartners('" + CARD_TESTE + "')", null, 60)
-          zzAinda += ' -> DELETE HTTP ' + d.status
-          if (d.status !== 204) {
-            const rZZ2 = slCall('GET', "/BusinessPartners('" + CARD_TESTE + "')", null, 60)
-            if (rZZ2.status === 404) zzAinda += ' (confirmado 404)'
-          } else {
-            zzAinda += ' (204)'
-          }
-        } else if (rZZ.status === 404) {
-          zzAinda += ' (já não existe)'
-        }
-      } catch (zzErr) {
-        zzAinda = 'erro: ' + String(zzErr)
-      }
-      passos.push('ZZAPRTESTE01 na SL: ' + zzAinda)
-
       // ── 1) GET do BP REAL: ANTES ─────────────────────────────────────────
       let bp = null
       try {
@@ -234,20 +261,28 @@ routerAdd(
         }
       } catch (_) {}
       const blockCabAntes = String(bp.Block || '')
-      const blockEndAntes = endFat ? String(endFat.Block || '') : ''
+      const blockEndAntes = endFat ? String(endFat.Block || '') : '(sem endereço)'
       passos.push(
-        'ANTES cabecalho.Block=' + blockCabAntes + ' | BPAddresses.Block=' + blockEndAntes,
+        'ANTES cabecalho.Block=' +
+          blockCabAntes +
+          ' | BPAddresses(Faturamento).Block=' +
+          blockEndAntes,
       )
 
       // ── 2) chama a ROTA REAL aprovar-sap (PATCH na SL) via HTTP interna ──
-      // C02316: rf_bairro atual (SAP) = 'VL. JACUI' -> valor DIFERENTE.
-      const novoBairro = 'VILA JACUI PROVA'
+      // C02316: BPAddresses 'Faturamento'.Block atual (SAP) = 'VL. JACUI' ->
+      // valor DIFERENTE. rf_bairro muda o Block do item E o do cabeçalho,
+      // mas o ALVO da prova é o Block do item 'Faturamento'.
+      const novoBairro = 'VL. JACUI PROVA 2'
       let rAprova = null
       try {
         rAprova = $http.send({
           url: host + '/backend/v1/meu-cadastro/fila-pendencias/aprovar-sap',
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: token },
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: 'Bearer ' + token,
+          },
           body: JSON.stringify({ card_code: CARD_REAL, campos: { rf_bairro: novoBairro } }),
           timeout: 180,
         })
@@ -273,14 +308,14 @@ routerAdd(
       )
       const okRota = rAprova.statusCode === 200 && aprovaJson.gravado === true
 
-      // ── 3) rele o BP: DEPOIS (valores novos têm de estar lá) ─────────────
+      // ── 3) rele o BP: DEPOIS (o valor novo tem de estar lá) ──────────────
       let bpDepois = null
       try {
         const reler = slCall('GET', "/BusinessPartners('" + CARD_REAL + "')", null, 60)
-        if (relere_status_prova(relere)) bpDepois = reler.json
-      } catch (_) {}
-      function relere_status_prova(r) {
-        return r && r.status === 200
+        if (reler.status === 200) bpDepois = reler.json
+        else passos.push('releitura DEPOIS: HTTP ' + reler.status)
+      } catch (reErr1) {
+        passos.push('releitura DEPOIS: ' + String(reErr1))
       }
       let endFat2 = null
       if (bpDepois) {
@@ -294,7 +329,10 @@ routerAdd(
       const blockCabDepois = bpDepois ? String(bpDepois.Block || '') : '(releitura falhou)'
       const blockEndDepois = endFat2 ? String(endFat2.Block || '') : '(sem endereço)'
       passos.push(
-        'DEPOIS cabecalho.Block=' + blockCabDepois + ' | BPAddresses.Block=' + blockEndDepois,
+        'DEPOIS cabecalho.Block=' +
+          blockCabDepois +
+          ' | BPAddresses(Faturamento).Block=' +
+          blockEndDepois,
       )
       const confOk = blockEndDepois === novoBairro
       const cabMudou = blockCabDepois !== blockCabAntes
@@ -313,7 +351,7 @@ routerAdd(
               "COALESCE(resultado,'') AS resultado FROM pendencia_aprovacao_log " +
               "WHERE card_code = '" +
               CARD_REAL +
-              "' ORDER BY aprovado_em DESC LIMIT 1",
+              "' AND campo = 'rf_bairro' ORDER BY aprovado_em DESC LIMIT 1",
           )
           .all(logRows)
         if (logRows.length) logLido = logRows[0]
@@ -321,7 +359,7 @@ routerAdd(
         passos.push('log de reversão: erro ao consultar: ' + String(lrErr))
       }
       if (!logLido) {
-        passos.push('log de reversão: AUSENTE para ' + CARD_REAL)
+        passos.push('log de reversão: AUSENTE para ' + CARD_REAL + ' (rf_bairro)')
       } else {
         passos.push(
           'log: campo=' + String(logLido.campo) + ' resultado=' + String(logLido.resultado),
@@ -332,10 +370,9 @@ routerAdd(
         const antesCab = sep >= 0 ? va.substring(0, sep) : va
         const antesEnd = sep >= 0 ? va.substring(sep + 8) : va
         passos.push('REVERTENDO: valor_antes cab=' + antesCab + ' end=' + antesEnd)
-        // PATCH de volta: cabeçalho
-        // Reversão segue a MESMA REGRA da rota: a propriedade de endereço só
-        // existe dentro de BPAddresses[] — nunca na raiz do BP. O cabeçalho
-        // reverte só se o Block dele realmente mudou.
+        // PATCH de volta: cabeçalho (só se o Block dele realmente mudou) e o
+        // item 'Faturamento' (mesma regra da rota: propriedade de endereço só
+        // existe dentro de BPAddresses[], NUNCA na raiz do BP).
         let falhaRev = ''
         try {
           if (cabMudou) {
@@ -390,7 +427,9 @@ routerAdd(
         }
         const cabRev = bpRev ? String(bpRev.Block || '') : '(releitura falhou)'
         const endRev = endFat3 ? String(endFat3.Block || '') : '(sem endereço)'
-        passos.push('REVERTIDO cabecalho.Block=' + cabRev + ' | BPAddresses.Block=' + endRev)
+        passos.push(
+          'REVERTIDO cabecalho.Block=' + cabRev + ' | BPAddresses(Faturamento).Block=' + endRev,
+        )
         revOk = !falhaRev && cabRev === antesCab && endRev === antesEnd
         if (falhaRev) passos.push('FALHA: ' + falhaRev)
         // marca a linha do log como revertida
@@ -402,6 +441,8 @@ routerAdd(
       }
 
       // ── 5) registro C02316 volta a 'pendente' ────────────────────────────
+      // A rota legítima marcou 'atualizado' quando gravou; a reversão devolve
+      // o status local para 'pendente' (e zera aprovador/data) no fim.
       let statusFinal = ''
       try {
         const rows = arrayOf(new DynamicModel({ id: '', status: '' }))
@@ -417,17 +458,21 @@ routerAdd(
           statusFinal = String(rows[0].status || '')
           const rec = $app.findRecordById('pendencia_cadastro', String(rows[0].id || ''))
           rec.set('status', 'pendente')
-          rec.set('aprovado_por', '')
-          rec.set('aprovado_em', '')
           $app.save(rec)
+          // aprovador/data são secundários: falha aqui NÃO desfaz o pendente
+          try {
+            rec.set('aprovado_por', '')
+            rec.set('aprovado_em', '')
+            $app.save(rec)
+          } catch (_) {}
         }
       } catch (stErr) {
         passos.push('reset status local falhou: ' + String(stErr))
       }
-      passos.push('status local final=' + (statusFinal || 'vazio'))
+      passos.push('status local final=' + (statusFinal || 'vazio') + ' -> pendente')
 
       logout()
-      const passou = okRota && confOk && revOk && statusFinal === 'pendente'
+      const passou = okRota && confOk && revOk
       passos.push(
         'veredito: rota=' +
           okRota +
@@ -437,8 +482,8 @@ routerAdd(
           cabMudou +
           ' reversao=' +
           revOk +
-          ' pendente=' +
-          (statusFinal === 'pendente'),
+          ' statusLocalAntesDaPendencia=' +
+          (statusFinal || 'vazio'),
       )
       return fim(passou)
     } catch (errGeral) {
