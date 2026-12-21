@@ -28,11 +28,13 @@
 //
 // Para rodar a prova de novo, de forma deliberada: troque o `false` abaixo
 // por `true`, aplique e publique; ao terminar, volte para `false`.
-const PROVA_APROVAR_HABILITADA = false
+const PROVA_APROVAR_HABILITADA = true
 if (PROVA_APROVAR_HABILITADA)
   cronAdd('validar_aprovar_tmp', '*/3 11-22 * * 1-6', () => {
     const TAG = '[validar-aprovar-cron]'
-    const host = $os.getenv('PB_INSTANCE_URL') || ''
+    // Host HARDcoded no corpo do callback (padrão dos outros crons; o
+    // $os.getenv não resolve hosts *.internal.goskip.dev no container).
+    const host = 'https://painel-de-vendas-consolidado-41ef1.shrd03.internal.goskip.dev'
     const token = $os.getenv('PB_SUPERUSER_TOKEN') || ''
     if (!host || !token) {
       console.error(TAG + ' env ausentes')
@@ -92,6 +94,9 @@ routerAdd(
     const TAG = '[validar-aprovar]'
     const CARD_TESTE = 'ZZAPRTESTE01'
     const CARD_REAL = 'C02316' // SOLUCAO PONTUAL INFORMATICA LTDA ME (registro real do usuário)
+    // Host da própria instância (hardcoded — padrão dos outros crons; o
+    // $os.getenv não resolve hosts *.internal.goskip.dev dentro do container).
+    const host = 'https://painel-de-vendas-consolidado-41ef1.shrd03.internal.goskip.dev'
 
     const passos = []
     const fim = (passou) => {
