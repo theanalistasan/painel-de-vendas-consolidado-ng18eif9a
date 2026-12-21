@@ -111,6 +111,18 @@ export interface DisparoMassaResultado {
 
 export type OrdenacaoPendencias = 'recentes' | 'divergencias'
 
+/** Colunas ordenáveis pelos cabeçalhos clicáveis (whitelist do backend). */
+export type ColunaOrdenavel =
+  | 'card_code'
+  | 'cnpj'
+  | 'cliente'
+  | 'email'
+  | 'celular'
+  | 'status'
+  | 'tentativas'
+  | 'ultima_solicitacao'
+export type DirecaoOrdem = 'asc' | 'desc'
+
 /** Colunas sap_* RELIDAS do BP na Service Layer após o PATCH (gravado:true) —
  *  o drawer do olho usa para deixar de ser retrato da carga. */
 export interface SapRelido {
@@ -238,6 +250,11 @@ export async function fetchPendencias(opts: {
   status?: string
   canal?: string
   ordenacao?: OrdenacaoPendencias
+  /** Busca (CNPJ com/sem pontuação OU CardCode case-insensitive, trecho). */
+  q?: string
+  /** Cabeçalho clicável: coluna (whitelist do backend) + direção. */
+  ordenar_por?: ColunaOrdenavel | ''
+  ordem?: DirecaoOrdem
 }): Promise<PendenciasResult> {
   try {
     await ensureAuthToken()
@@ -249,6 +266,11 @@ export async function fetchPendencias(opts: {
     if (opts.status) query.status = opts.status
     if (opts.canal) query.canal = opts.canal
     if (opts.ordenacao) query.ordenacao = opts.ordenacao
+    if (opts.q) query.q = opts.q
+    if (opts.ordenar_por) {
+      query.ordenar_por = opts.ordenar_por
+      query.ordem = opts.ordem || 'asc'
+    }
     return await pb.send<PendenciasResult>(
       '/backend/v1/meu-cadastro/fila-pendencias?' + new URLSearchParams(query).toString(),
       {

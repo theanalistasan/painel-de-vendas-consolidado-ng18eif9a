@@ -185,58 +185,128 @@ routerAdd(
     } catch (_) {}
     const offset = (page - 1) * perPage
 
-    // Ordenação: padrão = última solicitação (mais recente primeiro); opção
-    // 'divergencias' = n_divergencias DESC (mais divergências primeiro).
+    // Ordenação:
+    //  - 'ordenacao' (seletor da UI): 'recentes' = última solicitação (mais
+    //    recente primeiro); 'divergencias' = n_divergencias DESC.
+    //  - 'ordenar_por'/'ordem' (cabeçalhos clicáveis): coluna whitelist +
+    //    asc/desc; 3º clique na UI = sem ordenar_por -> volta ao padrão
+    //    'recentes'. NULL/'' vai para o fim (COALESCE com fallback mínimo).
     let ordenacao = 'recentes'
+    let ordenarPor = ''
+    let ordem = ''
     try {
       const qOrd = e.requestInfo().query || {}
       ordenacao = String(qOrd.ordenacao || 'recentes').trim()
+      ordenarPor = String(qOrd.ordenar_por || '')
+        .trim()
+        .toLowerCase()
+      ordem = String(qOrd.ordem || '')
+        .trim()
+        .toLowerCase()
     } catch (_) {}
-    const orderBySql =
-      ordenacao === 'divergencias'
-        ? ' ORDER BY COALESCE(n_divergencias, 0) DESC, COALESCE(ultima_solicitacao, criado_em) DESC, id'
-        : ' ORDER BY COALESCE(ultima_solicitacao, criado_em) DESC, id'
+    // Whitelist de colunas clicáveis (CardCode, CNPJ, Cliente, E-mail,
+    // Celular, Status, Tentativas, Última solicitação).
+    const COLUNAS_ORDENAVEIS = {
+      card_code: "COALESCE(card_code, '')",
+      cnpj: "COALESCE(cnpj, '')",
+      cliente: "COALESCE(nome_cliente, '')",
+      email: "COALESCE(email, '')",
+      celular: "COALESCE(celular, '')",
+      status: "COALESCE(status, '')",
+      tentativas: 'COALESCE(tentativas, 0)',
+      ultima_solicitacao: 'COALESCE(ultima_solicitacao, criado_em)',
+    }
+    const exprColuna = COLUNAS_ORDENAVEIS[ordenarPor]
+    const direcao = ordem === 'desc' ? 'DESC' : 'ASC'
+    let orderBySql = ''
+    if (exprColuna) {
+      if (ordem === 'desc') {
+        // DESC: nulos/vazios por último — colunas texto ('' < não-vazio no
+        // ASC) ficam no fim com CASE; numérica usa NULLS fallback.
+        orderBySql =
+          ' ORDER BY CASE WHEN ' +
+          exprColuna +
+          ' IS NULL OR ' +
+          exprColuna +
+          " = '' THEN 1 ELSE 0 END, " +
+          exprColuna +
+          ' ' +
+          direcao +
+          ' , id'
+      } else {
+        orderBySql = ' ORDER BY ' + exprColuna + ' ' + direcao + ' , id'
+      }
+    } else if (ordenacao === 'divergencias') {
+      orderBySql =
+        ' ORDER BY COALESCE(n_divergencias, 0) DESC, COALESCE(ultima_solicitacao, criado_em) DESC, id'
+    } else {
+      orderBySql = ' ORDER BY COALESCE(ultima_solicitacao, criado_em) DESC, id'
+    }
 
     const esc = (v) => String(v || '').replace(/'/g, "''")
-    const where = []
+    // Condições MARCADAS por dimensão — os contadores (por área/status/canal)
+    // reutilizam a lista excluindo a própria dimensão, para refletir o resto
+    // dos filtros (busca incluída) sem colapsar no valor escolhido.
+    const conds = []
     if (areaFiltro) {
       if (areaFiltro === 'FINANCEIRO') {
         // Aba FINANCEIRO/OUTROS: área gravada como FINANCEIRO ou sem área.
-        where.push("(area = 'FINANCEIRO' OR area = '' OR area IS NULL)")
+        conds.push({ dim: 'area', sql: "(area = 'FINANCEIRO' OR area = '' OR area IS NULL)" })
       } else {
-        where.push("area = '" + esc(areaFiltro) + "'")
+        conds.push({ dim: 'area', sql: "area = '" + esc(areaFiltro) + "'" })
       }
     }
-    if (statusFiltro) where.push("COALESCE(status,'') = '" + esc(statusFiltro) + "'")
-    if (canalFiltro) where.push("COALESCE(canal,'') = '" + esc(canalFiltro) + "'")
-    // Busca textual opcional (busca): casa CardCode, nome e CNPJ. O CNPJ é
-    // comparado pelos DÍGITOS gravados: buscar com ou sem pontuação acha; os
-    // demais campos casam pelo termo cru (nome/card_code não têm pontuação a
-    // ignorar e o usuário pode buscar por nome parcial).
+    if (statusFiltro)
+      conds.push({ dim: 'status', sql: "COALESCE(status,'') = '" + esc(statusFiltro) + "'" })
+    if (canalFiltro)
+      conds.push({ dim: 'canal', sql: "COALESCE(canal,'') = '" + esc(canalFiltro) + "'" })
+    // Busca textual opcional (q | busca): casa CardCode (case-insensitive, um
+    // trecho — UPPER + LIKE) e CNPJ com ou sem pontuação. Quando o termo tem
+    // LETRA (ex. "C0762"), vale SÓ CardCode/nome — comparar contra os dígitos
+    // do CNPJ poluiria a lista (063-07622-0001/43 casaria com "C0762").
+    // Quando o termo é SÓ de dígitos/pontuação (um CNPJ), compara contra a
+    // versão só-dígitos da coluna (REPLACE encadeado) + o termo cru contra
+    // nome (nome nunca tem pontuação; dígitos de CNPJ em nome é raro e
+    // inofensivo — o CNPJ domina).
     let busca = ''
     let buscaDigitos = ''
+    let termoTemLetra = false
     try {
       const q2 = e.requestInfo().query || {}
       const termo = String(q2.busca || q2.q || '').trim()
       busca = termo
       buscaDigitos = soDigitos(termo)
+      termoTemLetra = /[A-ZÀ-Ÿ]/i.test(termo)
     } catch (_) {}
     if (busca) {
-      const escBusca = busca.replace(/'/g, "''")
+      const escBusca = busca.replace(/'/g, "''").toUpperCase()
       let cond =
-        "(COALESCE(card_code,'') LIKE '%" +
+        "(UPPER(COALESCE(card_code,'')) LIKE '%" +
         escBusca +
         "%'" +
-        " OR COALESCE(nome_cliente,'') LIKE '%" +
+        " OR UPPER(COALESCE(nome_cliente,'')) LIKE '%" +
         escBusca +
         "%')"
-      if (buscaDigitos) {
+      if (buscaDigitos && !termoTemLetra) {
         const escDig = buscaDigitos.replace(/'/g, "''")
-        cond += " OR COALESCE(cnpj,'') LIKE '%" + escDig + "%'"
+        // cnpj gravado pode vir com ou sem pontuação: compara contra a versão
+        // só-dígitos da coluna (REPLACE encadeado) — acha igual nos dois modos.
+        cond +=
+          " OR REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(cnpj,''),'.',''),'-',''),'/',''),' ','') LIKE '%" +
+          escDig +
+          "%'"
       }
-      where.push('(' + cond + ')')
+      conds.push({ dim: 'busca', sql: '(' + cond + ')' })
     }
-    const whereSql = where.length > 0 ? ' WHERE ' + where.join(' AND ') : ''
+    const whereCom = (dimExcluida) => {
+      const partes = []
+      for (let i = 0; i < conds.length; i++) {
+        if (dimExcluida && conds[i].dim === dimExcluida) continue
+        partes.push(conds[i].sql)
+      }
+      return partes.length > 0 ? ' WHERE ' + partes.join(' AND ') : ''
+    }
+    const whereSql = whereCom('')
 
     // ---------- lista paginada ----------
     let total = 0
@@ -404,13 +474,17 @@ routerAdd(
     }
 
     // ---------- contadores dinâmicos (GROUP BY, servidor) ----------
+    // CONTADORES REFLETEM OS FILTROS: cada grupo usa o WHERE do filtro
+    // EXCETO a própria dimensão (a área continua contando mesmo com q=...).
     const contadores = { porArea: {}, porStatus: {}, porCanal: {}, porStatusPorArea: {} }
     try {
       const rowsArea = arrayOf(new DynamicModel({ area: '', total: '' }))
       $app
         .db()
         .newQuery(
-          "SELECT COALESCE(area, '') AS area, COUNT(*) AS total FROM pendencia_cadastro GROUP BY area",
+          "SELECT COALESCE(area, '') AS area, COUNT(*) AS total FROM pendencia_cadastro" +
+            whereCom('area') +
+            ' GROUP BY area',
         )
         .all(rowsArea)
       for (let i = 0; i < rowsArea.length; i++) {
@@ -424,7 +498,9 @@ routerAdd(
       $app
         .db()
         .newQuery(
-          "SELECT COALESCE(status, '') AS status, COUNT(*) AS total FROM pendencia_cadastro GROUP BY status",
+          "SELECT COALESCE(status, '') AS status, COUNT(*) AS total FROM pendencia_cadastro" +
+            whereCom('status') +
+            ' GROUP BY status',
         )
         .all(rowsStatus)
       for (let i = 0; i < rowsStatus.length; i++) {
@@ -438,7 +514,9 @@ routerAdd(
       $app
         .db()
         .newQuery(
-          "SELECT COALESCE(canal, '') AS canal, COUNT(*) AS total FROM pendencia_cadastro GROUP BY canal",
+          "SELECT COALESCE(canal, '') AS canal, COUNT(*) AS total FROM pendencia_cadastro" +
+            whereCom('canal') +
+            ' GROUP BY canal',
         )
         .all(rowsCanal)
       for (let i = 0; i < rowsCanal.length; i++) {
@@ -455,7 +533,9 @@ routerAdd(
         .db()
         .newQuery(
           "SELECT COALESCE(area,'') AS area, COALESCE(status,'') AS status, COUNT(*) AS total " +
-            'FROM pendencia_cadastro GROUP BY area, status',
+            'FROM pendencia_cadastro' +
+            whereCom('status') +
+            ' GROUP BY area, status',
         )
         .all(rowsCross)
       for (let i = 0; i < rowsCross.length; i++) {

@@ -9,6 +9,9 @@ import {
   TriangleAlert,
   Users,
 } from 'lucide-react'
+import { CabecalhoOrdenavel } from '@/components/CabecalhoOrdenavel'
+import { FilaPendenciasBarraBusca } from '@/components/FilaPendenciasBarraBusca'
+import type { ColunaOrdenavel, DirecaoOrdem } from '@/services/filaPendencias'
 import { useToast } from '@/hooks/use-toast'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -131,6 +134,11 @@ export default function FilaPendencias() {
   const [statusFiltro, setStatusFiltro] = useState<string>('todos')
   const [canalFiltro, setCanalFiltro] = useState<string>('todos')
   const [ordenacao, setOrdenacao] = useState<OrdenacaoPendencias>('recentes')
+  // Ordenação por cabeçalho (server-side): '' = padrão (Mais recentes).
+  const [colunaOrden, setColunaOrden] = useState<ColunaOrdenavel | ''>('')
+  const [direcaoOrden, setDirecaoOrden] = useState<DirecaoOrdem>('asc')
+  // Busca (CNPJ com/sem pontuação ou CardCode) — aplicada NO SERVIDOR (q).
+  const [busca, setBusca] = useState('')
   const [comparacaoAberta, setComparacaoAberta] = useState<RegistroPendencia | null>(null)
   const [selecionados, setSelecionados] = useState<Set<string>>(new Set())
   const [disparoAberto, setDisparoAberto] = useState<RegistroPendencia | null>(null)
@@ -158,6 +166,9 @@ export default function FilaPendencias() {
         status: statusFiltro !== 'todos' ? statusFiltro : '',
         canal: canalFiltro !== 'todos' ? canalFiltro : '',
         ordenacao,
+        q: busca.trim(),
+        ordenar_por: colunaOrden,
+        ordem: colunaOrden ? direcaoOrden : 'asc',
       })
       setResultado(res)
     } catch (err) {
@@ -170,7 +181,17 @@ export default function FilaPendencias() {
     } finally {
       setCarregando(false)
     }
-  }, [page, areaAtiva, statusFiltro, canalFiltro, ordenacao, toast])
+  }, [
+    page,
+    areaAtiva,
+    statusFiltro,
+    canalFiltro,
+    ordenacao,
+    busca,
+    colunaOrden,
+    direcaoOrden,
+    toast,
+  ])
 
   useEffect(() => {
     carregar()
@@ -179,7 +200,20 @@ export default function FilaPendencias() {
   // Troca de aba/filtro volta para a página 1.
   useEffect(() => {
     setPage(1)
-  }, [areaAtiva, statusFiltro, canalFiltro, ordenacao])
+  }, [areaAtiva, statusFiltro, canalFiltro, ordenacao, busca, colunaOrden, direcaoOrden])
+
+  // Cabeçalho clicável: 1º clique asc, 2º inverte (desc), 3º volta ao padrão.
+  const alternarOrdenacaoColuna = (coluna: ColunaOrdenavel) => {
+    if (colunaOrden !== coluna) {
+      setColunaOrden(coluna)
+      setDirecaoOrden('asc')
+    } else if (direcaoOrden === 'asc') {
+      setDirecaoOrden('desc')
+    } else {
+      setColunaOrden('')
+      setDirecaoOrden('asc')
+    }
+  }
 
   const registros = resultado.registros
   const total = resultado.total || 0
@@ -363,6 +397,7 @@ export default function FilaPendencias() {
               </CardDescription>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              <FilaPendenciasBarraBusca valor={busca} onChange={setBusca} />
               <Select value={statusFiltro} onValueChange={setStatusFiltro}>
                 <SelectTrigger className="w-[170px] h-8 text-xs" aria-label="Filtrar por status">
                   <SelectValue />
@@ -457,15 +492,63 @@ export default function FilaPendencias() {
                         aria-label="Selecionar todos os registros visíveis"
                       />
                     </TableHead>
-                    <TableHead>CardCode</TableHead>
-                    <TableHead>CNPJ</TableHead>
-                    <TableHead>Cliente</TableHead>
-                    <TableHead>E-mail</TableHead>
-                    <TableHead>Celular</TableHead>
-                    <TableHead>Status</TableHead>
+                    <CabecalhoOrdenavel
+                      coluna="card_code"
+                      label="CardCode"
+                      colunaAtiva={colunaOrden}
+                      direcao={direcaoOrden}
+                      onOrdenar={alternarOrdenacaoColuna}
+                    />
+                    <CabecalhoOrdenavel
+                      coluna="cnpj"
+                      label="CNPJ"
+                      colunaAtiva={colunaOrden}
+                      direcao={direcaoOrden}
+                      onOrdenar={alternarOrdenacaoColuna}
+                    />
+                    <CabecalhoOrdenavel
+                      coluna="cliente"
+                      label="Cliente"
+                      colunaAtiva={colunaOrden}
+                      direcao={direcaoOrden}
+                      onOrdenar={alternarOrdenacaoColuna}
+                    />
+                    <CabecalhoOrdenavel
+                      coluna="email"
+                      label="E-mail"
+                      colunaAtiva={colunaOrden}
+                      direcao={direcaoOrden}
+                      onOrdenar={alternarOrdenacaoColuna}
+                    />
+                    <CabecalhoOrdenavel
+                      coluna="celular"
+                      label="Celular"
+                      colunaAtiva={colunaOrden}
+                      direcao={direcaoOrden}
+                      onOrdenar={alternarOrdenacaoColuna}
+                    />
+                    <CabecalhoOrdenavel
+                      coluna="status"
+                      label="Status"
+                      colunaAtiva={colunaOrden}
+                      direcao={direcaoOrden}
+                      onOrdenar={alternarOrdenacaoColuna}
+                    />
                     <TableHead>Canal</TableHead>
-                    <TableHead>Tentativas</TableHead>
-                    <TableHead>Última solicitação</TableHead>
+                    <CabecalhoOrdenavel
+                      coluna="tentativas"
+                      label="Tentativas"
+                      colunaAtiva={colunaOrden}
+                      direcao={direcaoOrden}
+                      onOrdenar={alternarOrdenacaoColuna}
+                    />
+                    <CabecalhoOrdenavel
+                      coluna="ultima_solicitacao"
+                      label="Última solicitação"
+                      colunaAtiva={colunaOrden}
+                      direcao={direcaoOrden}
+                      onOrdenar={alternarOrdenacaoColuna}
+                    />
                     <TableHead className="text-right">Ações</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -541,6 +624,15 @@ export default function FilaPendencias() {
           <div className="flex flex-wrap items-center justify-between gap-2 mt-3">
             <p className="text-xs text-slate-500">
               Página {page} de {totalPaginas} — {registros.length} linha(s) carregada(s)
+              {total > 0 ? ' de ' + total + ' no filtro' : ''}
+              {colunaOrden
+                ? ' · ordenado por ' +
+                  colunaOrden +
+                  ' (' +
+                  (direcaoOrden === 'asc' ? 'crescente' : 'decrescente') +
+                  ')'
+                : ''}
+              {busca.trim() ? ' · busca: "' + busca.trim() + '"' : ''}
             </p>
             <div className="flex items-center gap-1.5">
               <Button
