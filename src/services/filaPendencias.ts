@@ -114,7 +114,7 @@ export interface AprovarSapResultado {
   ok: boolean
   gravado: boolean
   card_code: string
-  /** rf_* gravados no SAP (só em gravado:true). */
+  /** rf_* + contato (email/telefone/celular) gravados no SAP (só em gravado:true). */
   campos?: string[]
   /** Status HTTP do último PATCH na Service Layer (só em gravado:true). */
   sap_status?: number
@@ -253,6 +253,7 @@ export async function fetchContadoresPendencias(): Promise<ContadoresPendencias>
 export async function aprovarPendenciaNoSap(
   cardCode: string,
   campos: Partial<Record<CampoAprovavel, string>>,
+  contato?: { email?: string; telefone?: string; celular?: string },
 ): Promise<AprovarSapResultado> {
   try {
     await ensureAuthToken()
@@ -260,7 +261,7 @@ export async function aprovarPendenciaNoSap(
       '/backend/v1/meu-cadastro/fila-pendencias/aprovar-sap',
       {
         method: 'POST',
-        body: JSON.stringify({ card_code: cardCode, campos }),
+        body: JSON.stringify({ card_code: cardCode, campos, contato }),
       },
     )
   } catch (err) {

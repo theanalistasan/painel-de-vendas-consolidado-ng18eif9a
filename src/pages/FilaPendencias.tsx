@@ -447,6 +447,9 @@ export default function FilaPendencias() {
               <Table>
                 <TableHeader className="sticky top-0 bg-white z-10">
                   <TableRow>
+                    <TableHead className="w-10" aria-label="Ver comparação">
+                      <Eye className="w-3.5 h-3.5 text-slate-400 mx-auto" aria-hidden="true" />
+                    </TableHead>
                     <TableHead className="w-10">
                       <Checkbox
                         checked={todosVisiveisMarcados}
@@ -469,6 +472,18 @@ export default function FilaPendencias() {
                 <TableBody>
                   {registros.map((r) => (
                     <TableRow key={r.id}>
+                      <TableCell className="px-1">
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          className="h-7 w-7"
+                          aria-label={'Comparar cadastro de ' + (r.nome_cliente || r.card_code)}
+                          title="Comparar cadastro (SAP x Receita)"
+                          onClick={() => setComparacaoAberta(r)}
+                        >
+                          <Eye className="w-4 h-4 text-[#0B6E99]" aria-hidden="true" />
+                        </Button>
+                      </TableCell>
                       <TableCell>
                         <Checkbox
                           checked={selecionados.has(r.id)}
@@ -495,16 +510,6 @@ export default function FilaPendencias() {
                       </TableCell>
                       <TableCell className="text-right">
                         <div className="flex items-center justify-end gap-1.5">
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            className="h-7 w-7 p-0"
-                            aria-label={'Comparar cadastro de ' + (r.nome_cliente || r.card_code)}
-                            title="Comparar cadastro (SAP x Receita)"
-                            onClick={() => setComparacaoAberta(r)}
-                          >
-                            <Eye className="w-4 h-4 text-[#0B6E99]" aria-hidden="true" />
-                          </Button>
                           <Button
                             size="sm"
                             variant="outline"

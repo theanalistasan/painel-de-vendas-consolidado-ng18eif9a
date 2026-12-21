@@ -144,11 +144,52 @@ routerAdd(
         aprovados[k] = v
       }
     }
+    // ---------- 2b) CONTATO editável do drawer (email/telefone/celular) ----------
+    // body.contato: { email, telefone, celular } — o vendedor corrige ali mesmo.
+    // E-mail precisa de @ e ponto; telefone/celular só 10 ou 11 dígitos
+    // (a formatação é limpa ANTES de gravar). Telefone -> Phone1,
+    // celular -> Cellular, e-mail -> EmailAddress (cabeçalho do BP, 204 provado).
+    const contatoIn =
+      body.contato && typeof body.contato === 'object' && !Array.isArray(body.contato)
+        ? body.contato
+        : null
+    if (contatoIn) {
+      const emailV = String(contatoIn.email || '').trim()
+      const telV = String(contatoIn.telefone || '').replace(/\D/g, '')
+      const celV = String(contatoIn.celular || '').replace(/\D/g, '')
+      if (emailV && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailV)) {
+        return e.json(400, {
+          message:
+            'E-mail inválido: precisa ter @ e ponto (ex.: nome@empresa.com.br). Nada foi gravado.',
+          card_code: cardCode,
+          gravado: false,
+        })
+      }
+      if (telV && (telV.length < 10 || telV.length > 11)) {
+        return e.json(400, {
+          message:
+            'Telefone inválido: use 10 ou 11 dígitos com DDD (ex.: 1140001234). Nada foi gravado.',
+          card_code: cardCode,
+          gravado: false,
+        })
+      }
+      if (celV && (celV.length < 10 || celV.length > 11)) {
+        return e.json(400, {
+          message:
+            'Celular inválido: use 10 ou 11 dígitos com DDD (ex.: 11999998888). Nada foi gravado.',
+          card_code: cardCode,
+          gravado: false,
+        })
+      }
+      if (emailV) aprovados['email'] = emailV
+      if (telV) aprovados['telefone'] = telV
+      if (celV) aprovados['celular'] = celV
+    }
     const camposGravados = Object.keys(aprovados)
     if (camposGravados.length === 0) {
       return e.json(400, {
         message:
-          'Nenhum campo válido informado. Envie body.campos com ao menos um campo rf_* não vazio (rf_logradouro, rf_numero, rf_bairro, rf_municipio, rf_uf, rf_cep, rf_telefone, rf_email).',
+          'Nenhum campo válido informado. Envie body.campos com ao menos um campo rf_* não vazio (rf_logradouro, rf_numero, rf_bairro, rf_municipio, rf_uf, rf_cep, rf_telefone, rf_email) e/ou body.contato (email, telefone, celular).',
         card_code: cardCode,
         gravado: false,
       })
@@ -363,8 +404,9 @@ routerAdd(
         if (campo === 'rf_bairro') return String(bp.Block || '')
         if (campo === 'rf_municipio') return String(bp.City || '')
         if (campo === 'rf_uf') return String(bp.BillToState || '')
-        if (campo === 'rf_telefone') return String(bp.Phone1 || '')
-        if (campo === 'rf_email') return String(bp.EmailAddress || '')
+        if (campo === 'rf_telefone' || campo === 'telefone') return String(bp.Phone1 || '')
+        if (campo === 'rf_email' || campo === 'email') return String(bp.EmailAddress || '')
+        if (campo === 'celular') return String(bp.Cellular || '')
         return ''
       }
       const valorAntesEnd = (campo) => {
@@ -378,10 +420,16 @@ routerAdd(
       }
       for (let i = 0; i < camposGravados.length; i++) {
         const campo = camposGravados[i]
+        // Contato do drawer (email/telefone/celular): valor simples, sem
+        // sufixo de endereço — o campo vive só no cabeçalho do BP.
+        const ehContato = campo === 'email' || campo === 'telefone' || campo === 'celular'
+        const antes = ehContato
+          ? valorAntesDe(campo)
+          : valorAntesDe(campo) + ' | end: ' + valorAntesEnd(campo)
         const recLog = new Record(colLog)
         recLog.set('card_code', cardCode)
         recLog.set('campo', campo)
-        recLog.set('valor_antes', valorAntesDe(campo) + ' | end: ' + valorAntesEnd(campo))
+        recLog.set('valor_antes', antes)
         recLog.set('valor_novo', aprovados[campo])
         recLog.set('aprovado_por', aprovador)
         recLog.set('aprovado_em', agora)
@@ -433,6 +481,10 @@ routerAdd(
     if (aprovados.rf_uf) cab.BillToState = aprovados.rf_uf
     if (aprovados.rf_telefone) cab.Phone1 = aprovados.rf_telefone
     if (aprovados.rf_email) cab.EmailAddress = aprovados.rf_email
+    // Contato editável do drawer (mesmo caminho provado 204 do cabeçalho):
+    if (aprovados.telefone) cab.Phone1 = aprovados.telefone
+    if (aprovados.email) cab.EmailAddress = aprovados.email
+    if (aprovados.celular) cab.Cellular = aprovados.celular
 
     // Endereço: campo rf_* -> propriedade do item de BPAddresses.
     const campoParaPropEnd = (campo) => {

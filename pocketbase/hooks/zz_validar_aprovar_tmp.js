@@ -35,7 +35,15 @@
 //
 // Para rodar a prova de novo, de forma deliberada: troque o `true` abaixo por
 // `false`, aplique e publique; ao terminar, volte se precisar de nova prova.
-const PROVA_APROVAR_HABILITADA = true
+const PROVA_APROVAR_HABILITADA = false
+if (!PROVA_APROVAR_HABILITADA) {
+  // Desarmada: limpa o resíduo da prova (registro de veredito ZZRESULTADOAPR,
+  // criado pelo validador em pendencia_cadastro — nunca dado real).
+  try {
+    const res = $app.findFirstRecordByFilter('pendencia_cadastro', "card_code = 'ZZRESULTADOAPR'")
+    if (res) $app.delete(res)
+  } catch (_) {}
+}
 if (PROVA_APROVAR_HABILITADA)
   cronAdd('validar_aprovar_tmp', '*/3 11-22 * * 1-6', () => {
     const TAG = '[validar-aprovar-cron]'
@@ -112,7 +120,7 @@ routerAdd(
   '/backend/v1/meu-cadastro/fila-pendencias/_validar-aprovar',
   (e) => {
     const TAG = '[validar-aprovar]'
-    const CARD_REAL = 'C02316' // SOLUCAO PONTUAL INFORMATICA LTDA ME (registro real do usuário)
+    const CARD_REAL = 'F01701' // cliente real da prova desta rodada (telefone)
     // Host da própria instância (hardcoded — padrão dos outros crons; o
     // $os.getenv não resolve hosts *.internal.goskip.dev dentro do container).
     const host = 'https://painel-de-vendas-consolidado-41ef1.shrd03.internal.goskip.dev'
@@ -253,27 +261,19 @@ routerAdd(
       } catch (gErr) {
         return erroFatal('GET BP real: ' + String(gErr))
       }
-      let endFat = null
-      try {
-        const arr = bp.BPAddresses || []
-        for (let i = 0; i < arr.length; i++) {
-          if (String(arr[i].AddressName || '') === 'Faturamento') endFat = arr[i]
-        }
-      } catch (_) {}
-      const blockCabAntes = String(bp.Block || '')
-      const blockEndAntes = endFat ? String(endFat.Block || '') : '(sem endereço)'
-      passos.push(
-        'ANTES cabecalho.Block=' +
-          blockCabAntes +
-          ' | BPAddresses(Faturamento).Block=' +
-          blockEndAntes,
-      )
+      const telAntes = String(bp.Phone1 || '')
+      passos.push('ANTES cabecalho.Phone1=' + telAntes)
 
       // ── 2) chama a ROTA REAL aprovar-sap (PATCH na SL) via HTTP interna ──
-      // C02316: BPAddresses 'Faturamento'.Block atual (SAP) = 'VL. JACUI' ->
-      // valor DIFERENTE. rf_bairro muda o Block do item E o do cabeçalho,
-      // mas o ALVO da prova é o Block do item 'Faturamento'.
-      const novoBairro = 'VL. JACUI PROVA 2'
+      // F01701: provamos o CAMPO DE CONTATO editável do drawer — body.contato
+      // { telefone: ... } -> Phone1 no cabeçalho do BP (caminho 204 provado).
+      // Valor DIFERENTE do atual; a rota limpa a formatação antes de gravar.
+      const digits = (v) => String(v || '').replace(/\D/g, '')
+      const novoTelComFmt =
+        digits(telAntes) === '1140009999'
+          ? '11 4001-8888' // se já estiver no valor de prova, usa outro
+          : '11 4000-9999'
+      const novoTel = digits(novoTelComFmt)
       let rAprova = null
       try {
         rAprova = $http.send({
@@ -283,7 +283,7 @@ routerAdd(
             'Content-Type': 'application/json',
             Authorization: 'Bearer ' + token,
           },
-          body: JSON.stringify({ card_code: CARD_REAL, campos: { rf_bairro: novoBairro } }),
+          body: JSON.stringify({ card_code: CARD_REAL, contato: { telefone: novoTelComFmt } }),
           timeout: 180,
         })
       } catch (apErr) {
@@ -317,25 +317,10 @@ routerAdd(
       } catch (reErr1) {
         passos.push('releitura DEPOIS: ' + String(reErr1))
       }
-      let endFat2 = null
-      if (bpDepois) {
-        try {
-          const arr = bpDepois.BPAddresses || []
-          for (let i = 0; i < arr.length; i++) {
-            if (String(arr[i].AddressName || '') === 'Faturamento') endFat2 = arr[i]
-          }
-        } catch (_) {}
-      }
-      const blockCabDepois = bpDepois ? String(bpDepois.Block || '') : '(releitura falhou)'
-      const blockEndDepois = endFat2 ? String(endFat2.Block || '') : '(sem endereço)'
-      passos.push(
-        'DEPOIS cabecalho.Block=' +
-          blockCabDepois +
-          ' | BPAddresses(Faturamento).Block=' +
-          blockEndDepois,
-      )
-      const confOk = blockEndDepois === novoBairro
-      const cabMudou = blockCabDepois !== blockCabAntes
+      const telDepois = bpDepois ? String(bpDepois.Phone1 || '') : '(releitura falhou)'
+      passos.push('DEPOIS cabecalho.Phone1=' + telDepois)
+      const confOk = telDepois === novoTel
+      const cabMudou = telDepois !== telAntes
 
       // ── 4) REVERSÃO: lê as linhas do log de reversão e PATCH de volta ────
       let revOk = false
@@ -351,7 +336,7 @@ routerAdd(
               "COALESCE(resultado,'') AS resultado FROM pendencia_aprovacao_log " +
               "WHERE card_code = '" +
               CARD_REAL +
-              "' AND campo = 'rf_bairro' ORDER BY aprovado_em DESC LIMIT 1",
+              "' AND campo = 'telefone' ORDER BY aprovado_em DESC LIMIT 1",
           )
           .all(logRows)
         if (logRows.length) logLido = logRows[0]
@@ -359,54 +344,30 @@ routerAdd(
         passos.push('log de reversão: erro ao consultar: ' + String(lrErr))
       }
       if (!logLido) {
-        passos.push('log de reversão: AUSENTE para ' + CARD_REAL + ' (rf_bairro)')
+        passos.push('log de reversão: AUSENTE para ' + CARD_REAL + ' (telefone)')
       } else {
         passos.push(
           'log: campo=' + String(logLido.campo) + ' resultado=' + String(logLido.resultado),
         )
-        // valor_antes = "<cab> | end: <end>"
-        const va = String(logLido.valor_antes || '')
-        const sep = va.indexOf(' | end: ')
-        const antesCab = sep >= 0 ? va.substring(0, sep) : va
-        const antesEnd = sep >= 0 ? va.substring(sep + 8) : va
-        passos.push('REVERTENDO: valor_antes cab=' + antesCab + ' end=' + antesEnd)
-        // PATCH de volta: cabeçalho (só se o Block dele realmente mudou) e o
-        // item 'Faturamento' (mesma regra da rota: propriedade de endereço só
-        // existe dentro de BPAddresses[], NUNCA na raiz do BP).
+        // valor_antes = telefone original (uma linha por campo — log simples)
+        const antesTel = String(logLido.valor_antes || '')
+        passos.push('REVERTENDO: valor_antes Phone1=' + antesTel)
+        // PATCH de volta: Phone1 no cabeçalho do BP (caminho provado 204),
+        // com o valor lido do LOG DE REVERSÃO (não da memória da rota).
         let falhaRev = ''
         try {
           if (cabMudou) {
             const rCab = slCall(
               'PATCH',
               "/BusinessPartners('" + CARD_REAL + "')",
-              { Block: antesCab },
+              { Phone1: antesTel },
               90,
             )
             if (rCab.status !== 200 && rCab.status !== 204)
-              falhaRev = 'PATCH reverso cab: HTTP ' + rCab.status + ' ' + rCab.raw.slice(0, 120)
+              falhaRev = 'PATCH reverso Phone1: HTTP ' + rCab.status + ' ' + rCab.raw.slice(0, 120)
+          } else {
+            falhaRev = 'Telefone não mudou no SAP; nada a reverter'
           }
-          const listaEnd = []
-          const origArr = (bpDepois && bpDepois.BPAddresses) || []
-          for (let i = 0; i < origArr.length; i++) {
-            const it = origArr[i] || {}
-            const copia = {}
-            const chavesIt = Object.keys(it)
-            for (let j = 0; j < chavesIt.length; j++) copia[chavesIt[j]] = it[chavesIt[j]]
-            if (String(it.AddressName || '') === 'Faturamento') copia.Block = antesEnd
-            listaEnd.push(copia)
-          }
-          const rEnd = slCall(
-            'PATCH',
-            "/BusinessPartners('" + CARD_REAL + "')",
-            { BPAddresses: listaEnd },
-            90,
-          )
-          if (rEnd.status !== 200 && rEnd.status !== 204)
-            falhaRev +=
-              ' PATCH reverso BPAddresses (lista): HTTP ' +
-              rEnd.status +
-              ' ' +
-              rEnd.raw.slice(0, 120)
         } catch (revErr) {
           falhaRev = 'PATCH reverso: ' + String(revErr)
         }
@@ -416,21 +377,9 @@ routerAdd(
           const rFinal = slCall('GET', "/BusinessPartners('" + CARD_REAL + "')", null, 60)
           if (rFinal.status === 200) bpRev = rFinal.json
         } catch (_) {}
-        let endFat3 = null
-        if (bpRev) {
-          try {
-            const arr = bpRev.BPAddresses || []
-            for (let i = 0; i < arr.length; i++) {
-              if (String(arr[i].AddressName || '') === 'Faturamento') endFat3 = arr[i]
-            }
-          } catch (_) {}
-        }
-        const cabRev = bpRev ? String(bpRev.Block || '') : '(releitura falhou)'
-        const endRev = endFat3 ? String(endFat3.Block || '') : '(sem endereço)'
-        passos.push(
-          'REVERTIDO cabecalho.Block=' + cabRev + ' | BPAddresses(Faturamento).Block=' + endRev,
-        )
-        revOk = !falhaRev && cabRev === antesCab && endRev === antesEnd
+        const telRev = bpRev ? String(bpRev.Phone1 || '') : '(releitura falhou)'
+        passos.push('REVERTIDO cabecalho.Phone1=' + telRev)
+        revOk = !falhaRev && telRev === antesTel
         if (falhaRev) passos.push('FALHA: ' + falhaRev)
         // marca a linha do log como revertida
         try {
@@ -483,7 +432,8 @@ routerAdd(
           ' reversao=' +
           revOk +
           ' statusLocalAntesDaPendencia=' +
-          (statusFinal || 'vazio'),
+          (statusFinal || 'vazio') +
+          ' F01701-telefone',
       )
       return fim(passou)
     } catch (errGeral) {

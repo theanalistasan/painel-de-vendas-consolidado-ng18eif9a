@@ -6,6 +6,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, X, Eye, Loader2, Undo2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
 import { Separator } from '@/components/ui/separator'
 import { cn } from '@/lib/utils'
@@ -156,6 +157,68 @@ function LinhaCampo(props: {
   )
 }
 
+/** Rótulo dos campos de contato aprovados (resposta do aprovar-sap). */
+const LABEL_CAMPO_APROVADO: Record<string, string> = {
+  email: 'E-mail',
+  telefone: 'Telefone',
+  celular: 'Celular',
+}
+
+/** Linha de contato EDITÁVEL: lado esquerdo = SAP, direito = input livre
+ *  (o vendedor corrige ali mesmo; vai ao aprovar-sap como email/telefone/celular). */
+function LinhaContatoEditavel(props: {
+  id: string
+  label: string
+  esquerda: string
+  valor: string
+  tipo: 'email' | 'tel'
+  desabilitado: boolean
+  placeholder: string
+  onChange: (v: string) => void
+}) {
+  const { id, label, esquerda, valor, tipo, desabilitado, placeholder, onChange } = props
+  const estado: EstadoCampo = esquerda ? 'so_num_lado' : 'vazio'
+  const mar = estado === 'vazio' ? null : MARCACAO[estado]
+  return (
+    <div className="grid grid-cols-[1fr_auto_1fr] gap-2 items-start py-1.5 border-b border-slate-50 last:border-0">
+      <p
+        className={cn(
+          'text-[11px] break-words min-h-[1rem]',
+          esquerda ? 'text-slate-800' : 'text-slate-300 italic',
+        )}
+        title={esquerda || undefined}
+      >
+        {esquerda || '—'}
+      </p>
+      <div className="flex flex-col items-center gap-0.5 min-w-[92px]">
+        {mar ? (
+          <Badge variant="outline" className={cn('text-[9px] font-bold px-1.5 py-0', mar.cls)}>
+            {mar.label}
+          </Badge>
+        ) : (
+          <span className="text-[9px] text-slate-300">—</span>
+        )}
+        <span id={id + '-lbl'} className="text-[9px] text-slate-400 text-center leading-tight">
+          {label} (editável)
+        </span>
+      </div>
+      <div className="flex justify-end">
+        <Input
+          id={id}
+          type={tipo}
+          value={valor}
+          placeholder={placeholder}
+          disabled={desabilitado}
+          autoComplete="off"
+          aria-labelledby={id + '-lbl'}
+          onChange={(e) => onChange(e.target.value)}
+          className="h-7 w-full max-w-[230px] text-[11px] text-right"
+        />
+      </div>
+    </div>
+  )
+}
+
 /** Campos da Receita que podem ser escolhidos para gravar no SAP (Opção B). */
 const CAMPOS_APROVAVEIS: { campo: CampoAprovavel; label: string }[] = [
   { campo: 'rf_logradouro', label: 'Logradouro' },
@@ -172,6 +235,23 @@ export function ComparacaoDrawer({ registro, open, onClose, onAprovado }: Compar
   const [aprovando, setAprovando] = useState(false)
   const [erroAprovar, setErroAprovar] = useState('')
   const [msgSucesso, setMsgSucesso] = useState('')
+  // Contato editável: pré-preenchido com o lado SAP (e-mail/telefone) e VAZIO
+  // no celular (a Receita não devolve celular — caso de uso principal).
+  const [email, setEmail] = useState('')
+  const [telefone, setTelefone] = useState('')
+  const [celular, setCelular] = useState('')
+
+  // Reseta os campos editáveis quando abre/ troca de registro.
+  useEffect(() => {
+    if (open && registro) {
+      setEmail(valorExibicao(registro, 'sap_email'))
+      setTelefone(valorExibicao(registro, 'sap_telefone'))
+      setCelular(valorExibicao(registro, 'sap_celular'))
+      setErroAprovar('')
+      setMsgSucesso('')
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, registro?.id])
   const [selecionados, setSelecionados] = useState<Record<CampoAprovavel, boolean>>({
     rf_logradouro: true,
     rf_numero: true,
@@ -217,15 +297,49 @@ export function ComparacaoDrawer({ registro, open, onClose, onAprovado }: Compar
       const v = String(registro[campo] ?? '').trim()
       if (v) campos[campo] = v
     })
+    // Contatos editáveis do drawer (livres) — validação client-side espelha a do backend.
+    const contato: { email?: string; telefone?: string; celular?: string } = {}
+    const emailV = email.trim()
+    const telV = telefone.replace(/\D/g, '')
+    const celV = celular.replace(/\D/g, '')
+    if (emailV) {
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailV)) {
+        setErroAprovar('E-mail inválido — precisa ter @ e ponto (ex.: nome@empresa.com.br).')
+        setAprovando(false)
+        return
+      }
+      contato.email = emailV
+    }
+    if (telV) {
+      if (telV.length < 10 || telV.length > 11) {
+        setErroAprovar('Telefone inválido — use 10 ou 11 dígitos, com DDD (ex.: 1140001234).')
+        setAprovando(false)
+        return
+      }
+      contato.telefone = telV
+    }
+    if (celV) {
+      if (celV.length < 10 || celV.length > 11) {
+        setErroAprovar('Celular inválido — use 10 ou 11 dígitos, com DDD (ex.: 11999998888).')
+        setAprovando(false)
+        return
+      }
+      contato.celular = celV
+    }
     try {
-      const r = await aprovarPendenciaNoSap(registro.card_code, campos)
+      const r = await aprovarPendenciaNoSap(registro.card_code, campos, contato)
       if (r.gravado) {
         setMsgSucesso(
           'Gravado no SAP' +
             (r.campos && r.campos.length
               ? ' (' +
                 r.campos
-                  .map((c) => CAMPOS_APROVAVEIS.find((x) => x.campo === c)?.label || c)
+                  .map(
+                    (c) =>
+                      CAMPOS_APROVAVEIS.find((x) => x.campo === c)?.label ||
+                      LABEL_CAMPO_APROVADO[c] ||
+                      c,
+                  )
                   .join(', ') +
                 ')'
               : ''),
@@ -364,24 +478,37 @@ export function ComparacaoDrawer({ registro, open, onClose, onAprovado }: Compar
             )
           })}
 
-          {/* Contatos SAP x Receita/Correios */}
-          <LinhaCampo
+          {/* Contatos SAP x editáveis (o vendedor corrige ali mesmo; em
+              desabilitado=true volta ao SAP x Receita original). */}
+          <LinhaContatoEditavel
+            id="edt-telefone"
             label="Telefone"
             esquerda={valorExibicao(registro, 'sap_telefone')}
-            direita={valorExibicao(registro, 'rf_telefone')}
-            estado={estadoPar(registro, 'sap_telefone', 'rf_telefone')}
+            valor={telefone}
+            tipo="tel"
+            placeholder="Somente dígitos, com DDD"
+            desabilitado={aprovando}
+            onChange={setTelefone}
           />
-          <LinhaCampo
+          <LinhaContatoEditavel
+            id="edt-celular"
             label="Celular"
             esquerda={valorExibicao(registro, 'sap_celular')}
-            direita="—"
-            estado={valorExibicao(registro, 'sap_celular') ? 'so_num_lado' : 'vazio'}
+            valor={celular}
+            tipo="tel"
+            placeholder="A Receita não devolve — preencha se souber"
+            desabilitado={aprovando}
+            onChange={setCelular}
           />
-          <LinhaCampo
+          <LinhaContatoEditavel
+            id="edt-email"
             label="E-mail"
             esquerda={valorExibicao(registro, 'sap_email')}
-            direita={valorExibicao(registro, 'rf_email')}
-            estado={estadoPar(registro, 'sap_email', 'rf_email')}
+            valor={email}
+            tipo="email"
+            placeholder="nome@empresa.com.br"
+            desabilitado={aprovando}
+            onChange={setEmail}
           />
 
           {/* Dados exclusivos da Receita (sem par SAP) */}
@@ -424,8 +551,9 @@ export function ComparacaoDrawer({ registro, open, onClose, onAprovado }: Compar
           ) : (
             <>
               <p className="text-[11px] text-slate-500 mb-2">
-                Selecione os campos da Receita (coluna direita) a gravar no SAP. O PATCH só sai para
-                os marcados com valor; o snapshot para reversão é guardado automaticamente.
+                Corrija E-mail, Telefone ou Celular (campos editáveis) e/ou selecione os campos da
+                Receita (coluna direita) a gravar no SAP. O PATCH só sai para os preenchidos ou
+                marcados com valor; o snapshot para reversão é guardado automaticamente.
               </p>
               <div className="flex flex-wrap gap-x-4 gap-y-1 mb-2.5">
                 {CAMPOS_APROVAVEIS.map(({ campo, label }) => {
