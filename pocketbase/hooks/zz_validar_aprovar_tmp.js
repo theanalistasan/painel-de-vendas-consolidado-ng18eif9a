@@ -19,60 +19,71 @@
 // BLINDAGEM: TODO o corpo vive dentro de try/catch — exceção não tratada é
 // logada como FALHOU em vez de matar a rota em silêncio.
 
-cronAdd('validar_aprovar_tmp', '*/3 11-22 * * 1-6', () => {
-  const TAG = '[validar-aprovar-cron]'
-  const host = $os.getenv('PB_INSTANCE_URL') || ''
-  const token = $os.getenv('PB_SUPERUSER_TOKEN') || ''
-  if (!host || !token) {
-    console.error(TAG + ' env ausentes')
-    return
-  }
-  // Veredito existente? -> remove o registro de resultado e se desarma.
-  try {
-    const rows = arrayOf(new DynamicModel({ id: '', nome_cliente: '' }))
-    $app
-      .db()
-      .newQuery(
-        "SELECT id, COALESCE(nome_cliente,'') AS nome_cliente FROM pendencia_cadastro WHERE card_code = 'ZZRESULTADOAPR'",
-      )
-      .all(rows)
-    if (rows.length) {
-      const v = String(rows[0].nome_cliente || '')
-      if (v.indexOf('PASSOU') !== -1 || v.indexOf('FALHOU') !== -1) {
-        try {
-          $app.delete($app.findRecordById('pendencia_cadastro', String(rows[0].id || '')))
-        } catch (_) {}
-        cronRemove('validar_aprovar_tmp')
-        console.log(TAG + ' encerrado (' + v + ')')
-        return
-      }
+// ── CRON DESARMADO (21/12/2026) ──────────────────────────────────────────
+// ATENCAO: esta rodada de prova mira um CLIENTE REAL (C02316) e faz PATCH de
+// verdade na Service Layer. O cron se desarmou sozinho ao ver o veredito
+// FALHOU (log de 21/12 12:57), mas o arquivo continuava com o cronAdd ativo:
+// qualquer novo publish REARMARIA o teste e voltaria a bater no cliente real
+// de 3 em 3 minutos. Por isso o disparo automatico fica neutralizado aqui.
+//
+// Para rodar a prova de novo, de forma deliberada: troque o `false` abaixo
+// por `true`, aplique e publique; ao terminar, volte para `false`.
+const PROVA_APROVAR_HABILITADA = false
+if (PROVA_APROVAR_HABILITADA)
+  cronAdd('validar_aprovar_tmp', '*/3 11-22 * * 1-6', () => {
+    const TAG = '[validar-aprovar-cron]'
+    const host = $os.getenv('PB_INSTANCE_URL') || ''
+    const token = $os.getenv('PB_SUPERUSER_TOKEN') || ''
+    if (!host || !token) {
+      console.error(TAG + ' env ausentes')
+      return
     }
-  } catch (chkErr) {
-    console.warn(TAG + ' checagem veredito: ' + String(chkErr))
-  }
-  let corpo = ''
-  let statusHttp = 0
-  try {
-    const r = $http.send({
-      url: host + '/backend/v1/meu-cadastro/fila-pendencias/_validar-aprovar',
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: token,
-        'X-Sap-Sync-Key': $secrets.get('SAP_SYNC_KEY') || '',
-      },
-      body: '{}',
-      timeout: 300,
-    })
-    statusHttp = r.statusCode
+    // Veredito existente? -> remove o registro de resultado e se desarma.
     try {
-      corpo = String(r.raw || '').slice(0, 900)
-    } catch (_) {}
-  } catch (errCall) {
-    corpo = 'EXCECAO: ' + String(errCall)
-  }
-  console.log(TAG + ' HTTP ' + statusHttp + ' :: ' + corpo)
-})
+      const rows = arrayOf(new DynamicModel({ id: '', nome_cliente: '' }))
+      $app
+        .db()
+        .newQuery(
+          "SELECT id, COALESCE(nome_cliente,'') AS nome_cliente FROM pendencia_cadastro WHERE card_code = 'ZZRESULTADOAPR'",
+        )
+        .all(rows)
+      if (rows.length) {
+        const v = String(rows[0].nome_cliente || '')
+        if (v.indexOf('PASSOU') !== -1 || v.indexOf('FALHOU') !== -1) {
+          try {
+            $app.delete($app.findRecordById('pendencia_cadastro', String(rows[0].id || '')))
+          } catch (_) {}
+          cronRemove('validar_aprovar_tmp')
+          console.log(TAG + ' encerrado (' + v + ')')
+          return
+        }
+      }
+    } catch (chkErr) {
+      console.warn(TAG + ' checagem veredito: ' + String(chkErr))
+    }
+    let corpo = ''
+    let statusHttp = 0
+    try {
+      const r = $http.send({
+        url: host + '/backend/v1/meu-cadastro/fila-pendencias/_validar-aprovar',
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: token,
+          'X-Sap-Sync-Key': $secrets.get('SAP_SYNC_KEY') || '',
+        },
+        body: '{}',
+        timeout: 300,
+      })
+      statusHttp = r.statusCode
+      try {
+        corpo = String(r.raw || '').slice(0, 900)
+      } catch (_) {}
+    } catch (errCall) {
+      corpo = 'EXCECAO: ' + String(errCall)
+    }
+    console.log(TAG + ' HTTP ' + statusHttp + ' :: ' + corpo)
+  })
 
 routerAdd(
   'POST',
