@@ -14,9 +14,9 @@ import {
   aprovarPendenciaNoSap,
   formatarCnpj,
   formatarDataPendencia,
-  type AprovarSapResultado,
   type CampoAprovavel,
   type RegistroPendencia,
+  type SapRelido,
 } from '@/services/filaPendencias'
 
 export interface ComparacaoDrawerProps {
@@ -224,7 +224,7 @@ function LinhaContatoEditavel(props: {
           autoComplete="off"
           aria-labelledby={id + '-lbl'}
           onChange={(e) => onChange(e.target.value)}
-          className="h-7 w-full max-w-[230px] text-[11px] text-right"
+          className="h-7 w-full max-w-[230px] text-[11px] text-right border-input bg-white"
         />
       </div>
     </div>
@@ -242,6 +242,43 @@ const CAMPOS_APROVAVEIS: { campo: CampoAprovavel; label: string }[] = [
   { campo: 'rf_telefone', label: 'Telefone' },
   { campo: 'rf_email', label: 'E-mail' },
 ]
+
+/** Campo SAP que é o par de cada rf_* aprovável. */
+const SAP_PAR: Record<CampoAprovavel, keyof RegistroPendencia> = {
+  rf_logradouro: 'sap_logradouro',
+  rf_numero: 'sap_numero',
+  rf_bairro: 'sap_bairro',
+  rf_municipio: 'sap_municipio',
+  rf_uf: 'sap_uf',
+  rf_cep: 'sap_cep',
+  rf_telefone: 'sap_telefone',
+  rf_email: 'sap_email',
+}
+
+/** Normaliza endereço/texto: maiúsculas, sem acento, espaços colapsados. */
+function normTexto(s: string): string {
+  return String(s || '')
+    .trim()
+    .toUpperCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+}
+
+/** O campo está DIFERENTE do SAP? (estado inicial da checkbox: marcada só
+ *  quando diferente). Igual por valor — não pela flag div_* da carga, que fica
+ *  velha depois da releitura do BP. Case/acentos/dígitos conforme o campo:
+ *  'Rua Renato Eleuterio Diniz' × 'RUA RENATO ELEUTERIO DINIZ' = DIFERENTE. */
+function campoDiferente(reg: RegistroPendencia, campo: CampoAprovavel): boolean {
+  const rf = String(reg[campo] ?? '').trim()
+  if (!rf) return false // Receita vazia → nunca nasce marcada
+  const sap = String(reg[SAP_PAR[campo]] ?? '').trim()
+  if (!sap) return true // SÓ NUM LADO: Receita tem valor e SAP não → divergência
+  if (campo === 'rf_telefone' || campo === 'rf_cep')
+    return rf.replace(/\D/g, '') !== sap.replace(/\D/g, '')
+  if (campo === 'rf_email') return rf.toLowerCase() !== sap.toLowerCase()
+  return normTexto(rf) !== normTexto(sap)
+}
 
 export function ComparacaoDrawer({ registro, open, onClose, onAprovado }: ComparacaoDrawerProps) {
   const [aprovando, setAprovando] = useState(false)
@@ -276,17 +313,18 @@ export function ComparacaoDrawer({ registro, open, onClose, onAprovado }: Compar
 
   // Após o 204, o SAP relido substitui o registro vivo e os três inputs de
   // contato re-sincronizam com ele — a comparação sai coerente com o IGUAL.
-  const aplicarSapRelido = (r: AprovarSapResultado) => {
-    const rel = r.sap_relido
-    if (!rel) return
+  const aplicarSapRelido = (
+    rel: SapRelido,
+    extras?: { status?: string; aprovado_por?: string; aprovado_em?: string },
+  ) => {
     setRegistroVivo((atual) => {
       if (!atual) return atual
       return {
         ...atual,
         ...rel,
-        status: (r.status as RegistroPendencia['status']) || atual.status,
-        aprovado_por: r.aprovado_por || atual.aprovado_por,
-        aprovado_em: r.aprovado_em || atual.aprovado_em,
+        status: (extras?.status as RegistroPendencia['status']) || atual.status,
+        aprovado_por: extras?.aprovado_por || atual.aprovado_por,
+        aprovado_em: extras?.aprovado_em || atual.aprovado_em,
         n_divergencias: Number(rel.n_divergencias ?? atual.n_divergencias ?? 0),
       }
     })
@@ -295,16 +333,32 @@ export function ComparacaoDrawer({ registro, open, onClose, onAprovado }: Compar
     setCelular(String(rel.sap_celular || '').trim())
   }
 
+  // Checkboxes nascem MARCADAS só nos campos DIFERENTES do SAP; iguais →
+  // desmarcadas (não regrava valor já igual, não suja o log). Reavaliadas
+  // quando o registro vivo muda (abertura do drawer e releitura do SAP).
   const [selecionados, setSelecionados] = useState<Record<CampoAprovavel, boolean>>({
-    rf_logradouro: true,
-    rf_numero: true,
-    rf_bairro: true,
-    rf_municipio: true,
-    rf_uf: true,
-    rf_cep: true,
-    rf_telefone: true,
-    rf_email: true,
+    rf_logradouro: false,
+    rf_numero: false,
+    rf_bairro: false,
+    rf_municipio: false,
+    rf_uf: false,
+    rf_cep: false,
+    rf_telefone: false,
+    rf_email: false,
   })
+  useEffect(() => {
+    if (!open) return
+    const alvo = registroVivo || registro
+    if (!alvo) return
+    setSelecionados(() => {
+      const novo = {} as Record<CampoAprovavel, boolean>
+      CAMPOS_APROVAVEIS.forEach(({ campo }) => {
+        novo[campo] = campoDiferente(alvo, campo)
+      })
+      return novo
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, registroVivo, registro?.id])
   const botaoFecharRef = useRef<HTMLButtonElement | null>(null)
   const gatilhoRef = useRef<HTMLElement | null>(null)
 
@@ -337,21 +391,30 @@ export function ComparacaoDrawer({ registro, open, onClose, onAprovado }: Compar
     const campos: Partial<Record<CampoAprovavel, string>> = {}
     CAMPOS_APROVAVEIS.forEach(({ campo }) => {
       if (!selecionados[campo]) return
-      const v = String(registro[campo] ?? '').trim()
+      const v = String(reg[campo] ?? '').trim()
       if (v) campos[campo] = v
     })
-    // Contatos editáveis do drawer (livres) — validação client-side espelha a do backend.
+    // Contatos editáveis do drawer (livres) — validação client-side espelha a
+    // do backend. Valor IGUAL ao SAP NÃO vai (não regrava, não suja o log);
+    // valor DIFERENTE do SAP (ou SAP vazio preenchido) SEMPRE vai, mesmo com
+    // a checkbox da Receita desmarcada.
     const contato: { email?: string; telefone?: string; celular?: string } = {}
     const emailV = email.trim()
     const telV = telefone.replace(/\D/g, '')
     const celV = celular.replace(/\D/g, '')
+    const sapTel = String(reg.sap_telefone ?? '').replace(/\D/g, '')
+    const sapCel = String(reg.sap_celular ?? '').replace(/\D/g, '')
+    const sapEmail = String(reg.sap_email ?? '').trim()
+    const telDif = telV !== sapTel
+    const celDif = celV !== sapCel
+    const emailDif = emailV.toLowerCase() !== sapEmail.toLowerCase()
     if (emailV) {
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailV)) {
         setErroAprovar('E-mail inválido — precisa ter @ e ponto (ex.: nome@empresa.com.br).')
         setAprovando(false)
         return
       }
-      contato.email = emailV
+      if (emailDif) contato.email = emailV
     }
     if (telV) {
       if (telV.length < 10 || telV.length > 11) {
@@ -359,7 +422,7 @@ export function ComparacaoDrawer({ registro, open, onClose, onAprovado }: Compar
         setAprovando(false)
         return
       }
-      contato.telefone = telV
+      if (telDif) contato.telefone = telV
     }
     if (celV) {
       if (celV.length < 10 || celV.length > 11) {
@@ -367,12 +430,17 @@ export function ComparacaoDrawer({ registro, open, onClose, onAprovado }: Compar
         setAprovando(false)
         return
       }
-      contato.celular = celV
+      if (celDif) contato.celular = celV
     }
     try {
       const r = await aprovarPendenciaNoSap(registro.card_code, campos, contato)
       if (r.gravado) {
-        if (r.sap_relido) aplicarSapRelido(r.sap_relido)
+        if (r.sap_relido)
+          aplicarSapRelido(r.sap_relido, {
+            status: r.status,
+            aprovado_por: r.aprovado_por,
+            aprovado_em: r.aprovado_em,
+          })
         setMsgSucesso(
           'Gravado no SAP' +
             (r.campos && r.campos.length

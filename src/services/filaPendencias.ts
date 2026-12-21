@@ -39,6 +39,7 @@ export interface RegistroPendencia {
   ultima_solicitacao: string
   criado_em: string
   // Lado SAP (importado nos lotes — não lido ao vivo da Service Layer).
+  sap_razao?: string
   sap_logradouro?: string
   sap_numero?: string
   sap_bairro?: string
