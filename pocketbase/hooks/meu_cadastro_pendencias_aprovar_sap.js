@@ -49,12 +49,6 @@
 // 0/0.0 no shape). NENHUMA migration: coleção de log criada via Collections API
 // (mesma garantia de campos por PRAGMA do padrão do projeto).
 
-// Marcador de boot: este texto aparece no log do pod a cada recarga de hooks.
-// Serve para provar QUAL versão do arquivo o backend em execução carregou —
-// sem ele não há como distinguir "hook velho no pod" de "hook novo falhando".
-// Muda de texto a cada correção; não tem efeito nenhum em request.
-console.log('[aprovar-sap] BOOT hook rodada3-cobranca 0.0.890 carregado')
-
 routerAdd(
   'POST',
   '/backend/v1/meu-cadastro/fila-pendencias/aprovar-sap',
