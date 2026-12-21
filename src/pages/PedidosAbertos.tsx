@@ -25,6 +25,7 @@ import {
   UserCheck,
 } from 'lucide-react'
 import { fetchPedidosAbertosList, fetchPedidosAbertosStats } from '@/services/pedidosAbertos'
+import { getCountsSummary } from '@/services/sales'
 import {
   fetchTiposClienteOptions,
   fetchTiposClienteMap,
@@ -537,6 +538,10 @@ export default function PedidosAbertos() {
 
   const [statsLoading, setStatsLoading] = useState(false)
 
+  // Data/hora da última coleta de Pedidos em Aberto (vem de /stats/counts).
+  // Exibida junto ao resumo do recorte para o usuário saber a idade do dado.
+  const [ultimaAtualizacaoPedidos, setUltimaAtualizacaoPedidos] = useState<string | null>(null)
+
   // Resolução resiliente dos campos de Tipo de Cliente a partir do código do cliente e mapa em memória
   const resolveClienteInfo = useCallback(
     (item: {
@@ -886,6 +891,25 @@ export default function PedidosAbertos() {
 
   useEffect(() => {
     loadTiposClienteData()
+  }, [])
+
+  // Busca o carimbo da última coleta de Pedidos em Aberto (independente dos filtros).
+  useEffect(() => {
+    let cancelado = false
+    const carregarUltimaAtualizacao = async () => {
+      try {
+        const resumo = await getCountsSummary()
+        if (!cancelado) {
+          setUltimaAtualizacaoPedidos(resumo.ultimaCargaPedidosAbertos || null)
+        }
+      } catch (err) {
+        console.warn('Erro ao carregar data da última atualização de Pedidos em Aberto:', err)
+      }
+    }
+    void carregarUltimaAtualizacao()
+    return () => {
+      cancelado = true
+    }
   }, [])
 
   // Carrega opções de canais e KPIs de pedidos abertos
@@ -2537,6 +2561,24 @@ export default function PedidosAbertos() {
                 Total acumulado no recorte: {formatCurrency(totalValor)} ({formatNumber(totalQtd)}{' '}
                 unidades pendentes)
               </CardDescription>
+              {ultimaAtualizacaoPedidos && (
+                <p className="text-[11px] text-slate-400 mt-1 flex items-center gap-1">
+                  <Clock className="w-3 h-3 shrink-0" />
+                  <span>
+                    Última atualização da coleta:{' '}
+                    <span className="font-semibold text-slate-500">
+                      {new Date(ultimaAtualizacaoPedidos).toLocaleString('pt-BR', {
+                        timeZone: 'America/Sao_Paulo',
+                        day: '2-digit',
+                        month: '2-digit',
+                        year: 'numeric',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </span>
+                  </span>
+                </p>
+              )}
             </div>
 
             {/* Controles: Busca rápida e Agrupamento por Cliente */}
