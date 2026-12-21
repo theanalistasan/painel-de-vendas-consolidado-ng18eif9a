@@ -4,7 +4,7 @@
 //   POST /backend/v1/meu-cadastro/fila-pendencias/aprovar-sap
 //   body: { "card_code": "C02316", "campos": { "rf_logradouro": "RUA ...", ... } }
 //   resp 200: { ok, gravado:true, card_code, campos:[...], sap_status, status:'atualizado',
-//               aprovado_por, aprovado_em, log_id }
+//               aprovado_por, aprovado_em, log_ids:[...] }
 //   resp 200: { ok, gravado:false, card_code, erro:'...', sap_status:NNN, campo_erro? }
 //   resp 4xx: { message } (card_code ausente, campos vazios, pendência não achada)
 //
@@ -14,14 +14,18 @@
 //   2) Valida os campos escolhidos (whitelist rf_* da coluna Receita).
 //      SEM campos -> 400 e NEM CHAMA a Service Layer.
 //   3) GET do BusinessPartner na Service Layer (mesmos segredos/HTTP dos crons
-//      de coleta — nada de autenticação nova) e MONTA O SNAPSHOT do que está
-//      no SAP AGORA (cabeçalho + BPAddresses 'Faturamento') na coleção
-//      pendencia_aprovacao_log, ANTES de qualquer PATCH.
-//   4) PATCH do cabeçalho (Address/ZipCode/Block/City/BillToState/Phone1/
+//      de coleta — nada de autenticação nova).
+//   4) LOG DE REVERSÃO POR CAMPO: UMA LINHA na coleção
+//      pendencia_aprovacao_log para CADA campo aprovado, só
+//      {card_code, campo, valor_antes, valor_novo, aprovador, data} +
+//      resultado. NUNCA o objeto inteiro do BusinessPartner — o 500
+//      "sap_antes_cab: Must be no more than 5000 character(s)" era isto.
+//      Cada linha é pequena por natureza e nunca estoura o limite.
+//   5) PATCH do cabeçalho (Address/ZipCode/Block/City/BillToState/Phone1/
 //      EmailAddress) quando algum desses campos foi aprovado.
-//   5) PATCH do BPAddresses (Street/StreetNo/Block/ZipCode/City/State) do item
+//   6) PATCH do BPAddresses (Street/StreetNo/Block/ZipCode/City/State) do item
 //      AddressName='Faturamento' quando algum desses campos foi aprovado.
-//   6) 200/204 nos dois -> status='atualizado' + aprovador/data. Qualquer erro
+//   7) 200/204 nos dois -> status='atualizado' + aprovador/data. Qualquer erro
 //      -> status permanece 'pendente' e devolve a mensagem do SAP.
 //
 // CAMPOS (lado Receita -> SAP):
@@ -39,11 +43,34 @@ routerAdd(
   'POST',
   '/backend/v1/meu-cadastro/fila-pendencias/aprovar-sap',
   (e) => {
-    const toNum = (v) => {
-      const n = parseFloat(v)
-      return isNaN(n) ? 0 : n
-    }
     const esc = (v) => String(v || '').replace(/'/g, "''")
+
+    // ── Janela SAP (regra do Silvio, 13/12/2026) ────────────────────────
+    // Conversar com a Service Layer SOMENTE de segunda a sábado, 08:00-20:00
+    // BRT (UTC-3 fixo) = 11:00-22:59 UTC, dias 1-6. Domingo fica fora.
+    //
+    // POR QUE ESTA ROTA PRECISAVA DISSO (fechado em 21/12/2026): era a ÚLTIMA
+    // rota que faz PATCH REAL em BusinessPartner e não tinha checagem nenhuma
+    // — podia alterar o cadastro de um cliente no SAP a qualquer hora, domingo
+    // incluído. O consumidor dela é o validador temporário zz_validar_aprovar_tmp,
+    // que rodava de 3 em 3 minutos; os testes de 21/12 provaram que o validador
+    // chegou a mirar um cliente REAL (C02316), e só não gravou porque o SAP
+    // recusou o PATCH por um campo inválido.
+    //
+    // Efeito colateral assumido: aprovação de cadastro fora da janela devolve
+    // 409 com a mensagem — a ação fica para o próximo dia útil, como as demais
+    // conversas com a SL. É a regra do Silvio aplicada por inteiro.
+    {
+      const agoraJanela = new Date()
+      const hJanela = agoraJanela.getUTCHours()
+      const dowJanela = agoraJanela.getUTCDay()
+      if (dowJanela < 1 || dowJanela > 6 || hJanela < 11 || hJanela >= 23) {
+        return e.json(409, {
+          error: 'Fora da janela do SAP (seg-sáb, 08:00-20:00 BRT). Tente em horário comercial.',
+          janela: 'seg-sab 08:00-20:00 BRT',
+        })
+      }
+    }
 
     let body = {}
     try {
@@ -143,6 +170,7 @@ routerAdd(
       })
     }
 
+    let sid = ''
     const slCall = (method, path, bodyReq, timeout) => {
       const headers = { 'Content-Type': 'application/json' }
       if (sid) headers.Cookie = 'B1SESSION=' + sid
@@ -174,7 +202,6 @@ routerAdd(
     }
 
     // LOGIN (mesmo padrão dos crons sap_coleta_*)
-    let sid = ''
     try {
       const loginRes = $http.send({
         url: SAP_URL + '/Login',
@@ -206,19 +233,6 @@ routerAdd(
       }
     }
 
-    // Atualiza o log de reversão (definido cedo: os caminhos de erro abaixo
-    // também precisam fechar o log, deixando-o em 'falhou').
-    const gravaLog = (campo, valor) => {
-      if (!logId) return
-      try {
-        const rl = $app.findRecordById('pendencia_aprovacao_log', logId)
-        rl.set(campo, valor)
-        $app.save(rl)
-      } catch (errL) {
-        console.warn('[aprovar-sap] gravaLog ' + campo + ': ' + String(errL))
-      }
-    }
-
     // ---------- 4) GET do BP (cabeçalho + BPAddresses 'Faturamento') ----------
     let bp = null
     try {
@@ -230,8 +244,6 @@ routerAdd(
       )
       if (res.status !== 200) {
         logout()
-        gravaLog('resultado', 'falhou')
-        gravaLog('erro', mensagemSap(res, 'GET BusinessPartners'))
         return e.json(200, {
           ok: true,
           gravado: false,
@@ -244,8 +256,6 @@ routerAdd(
     } catch (getErr) {
       logout()
       const msgGet = 'Falha ao ler o BusinessPartner: ' + String(getErr.message || getErr)
-      gravaLog('resultado', 'falhou')
-      gravaLog('erro', msgGet)
       return e.json(200, {
         ok: true,
         gravado: false,
@@ -266,12 +276,14 @@ routerAdd(
       }
     } catch (_) {}
     if (!bpAddress) {
-      // Não existe ainda: o PATCH de endereço usará o endereço em branco.
+      // Não existe ainda: o PATCH de endereço criará o endereço em branco.
       bpAddress = { AddressName: nomeFaturamento }
     }
 
-    // ---------- 5) SNAPSHOT ANTES DO PATCH -> coleção de log de reversão ----------
-    let logId = ''
+    // ---------- 5) LOG DE REVERSÃO POR CAMPO (uma linha por campo, curto) ----------
+    // Cada linha guarda SÓ {card_code, campo, valor_antes, valor_novo,
+    // aprovador, data} — nada do objeto do BP. valor_antes vem do GET acima.
+    let logIds = []
     try {
       let colLog = null
       try {
@@ -306,18 +318,17 @@ routerAdd(
         console.warn('[aprovar-sap] pragma log: ' + String(errPragma))
         existentes = {}
       }
+      // Campos novos por campo (o fix desta rodada — NENHUMA migration).
       const nomesCampos = [
         'card_code',
         'aprovado_por',
         'aprovado_em',
         'acao',
         'resultado',
-        'campos_gravados',
-        'sap_antes_cab',
-        'sap_antes_end',
-        'sap_depois_cab',
-        'sap_depois_end',
         'erro',
+        'campo',
+        'valor_antes',
+        'valor_novo',
       ]
       let mudou = false
       for (let i = 0; i < nomesCampos.length; i++) {
@@ -325,9 +336,6 @@ routerAdd(
         try {
           if (nomesCampos[i] === 'aprovado_em') {
             colLog.fields.add(new DateField({ name: nomesCampos[i] }))
-          } else if (nomesCampos[i].indexOf('sap_') === 0) {
-            // snapshots do BP podem ser JSON grandes — sem limite de 100 chars
-            colLog.fields.add(new TextField({ name: nomesCampos[i], max: 500000 }))
           } else {
             colLog.fields.add(new TextField({ name: nomesCampos[i], max: 2000 }))
           }
@@ -338,17 +346,43 @@ routerAdd(
       }
       if (mudou) $app.save(colLog)
 
-      const recLog = new Record(colLog)
-      recLog.set('card_code', cardCode)
-      recLog.set('aprovado_por', aprovador)
-      recLog.set('aprovado_em', agora)
-      recLog.set('acao', 'gravar_sap')
-      recLog.set('resultado', 'em_andamento')
-      recLog.set('campos_gravados', camposGravados.join(','))
-      recLog.set('sap_antes_cab', JSON.stringify(bp || {}))
-      recLog.set('sap_antes_end', JSON.stringify(bpAddress || {}))
-      $app.save(recLog)
-      logId = String(recLog.id || '')
+      // UMA LINHA POR CAMPO — o snapshot do BP inteiro não entra mais aqui.
+      const valorAntesDe = (campo) => {
+        if (campo === 'rf_logradouro') return String(bp.Address || '')
+        if (campo === 'rf_cep') return String(bp.ZipCode || '')
+        if (campo === 'rf_bairro') return String(bp.Block || '')
+        if (campo === 'rf_municipio') return String(bp.City || '')
+        if (campo === 'rf_uf') return String(bp.BillToState || '')
+        if (campo === 'rf_telefone') return String(bp.Phone1 || '')
+        if (campo === 'rf_email') return String(bp.EmailAddress || '')
+        return ''
+      }
+      const valorAntesEnd = (campo) => {
+        if (campo === 'rf_logradouro') return String(bpAddress.Street || '')
+        if (campo === 'rf_numero') return String(bpAddress.StreetNo || '')
+        if (campo === 'rf_bairro') return String(bpAddress.Block || '')
+        if (campo === 'rf_cep') return String(bpAddress.ZipCode || '')
+        if (campo === 'rf_municipio') return String(bpAddress.City || '')
+        if (campo === 'rf_uf') return String(bpAddress.State || '')
+        return ''
+      }
+      for (let i = 0; i < camposGravados.length; i++) {
+        const campo = camposGravados[i]
+        const recLog = new Record(colLog)
+        recLog.set('card_code', cardCode)
+        recLog.set('campo', campo)
+        recLog.set('valor_antes', valorAntesDe(campo) + ' | end: ' + valorAntesEnd(campo))
+        recLog.set('valor_novo', aprovados[campo])
+        recLog.set('aprovado_por', aprovador)
+        recLog.set('aprovado_em', agora)
+        recLog.set('acao', 'gravar_sap')
+        recLog.set('resultado', 'em_andamento')
+        $app.save(recLog)
+        logIds.push(String(recLog.id || ''))
+      }
+      console.log(
+        '[aprovar-sap] log de reversão: ' + logIds.length + ' linha(s) por campo para ' + cardCode,
+      )
     } catch (errLog) {
       // Sem snapshot não há como desfazer: aborta ANTES do PATCH.
       logout()
@@ -358,6 +392,19 @@ routerAdd(
         card_code: cardCode,
         erro: 'Falha ao gravar o log de reversão (PATCH abortado): ' + String(errLog),
       })
+    }
+
+    // Marca em todos os logs o resultado de cada passo (campos curtos só).
+    const marcaLogs = (campo, valor) => {
+      for (let i = 0; i < logIds.length; i++) {
+        try {
+          const rl = $app.findRecordById('pendencia_aprovacao_log', logIds[i])
+          rl.set(campo, valor)
+          $app.save(rl)
+        } catch (errL) {
+          console.warn('[aprovar-sap] marcaLogs ' + campo + ': ' + String(errL))
+        }
+      }
     }
 
     // ---------- 6) PATCH cabeçalho e BPAddresses ----------
@@ -370,7 +417,9 @@ routerAdd(
     if (aprovados.rf_telefone) cab.Phone1 = aprovados.rf_telefone
     if (aprovados.rf_email) cab.EmailAddress = aprovados.rf_email
 
-    const end = { AddressName: nomeFaturamento } // BPAddresses 'Faturamento'
+    // BPAddresses 'Faturamento': o item é identificado pela URL — AddressName no
+    // body faz o SAP devolver 400 ("Property 'AddressName' ... is invalid").
+    const end = {}
     if (aprovados.rf_logradouro) end.Street = aprovados.rf_logradouro
     if (aprovados.rf_numero) end.StreetNo = aprovados.rf_numero
     if (aprovados.rf_bairro) end.Block = aprovados.rf_bairro
@@ -393,14 +442,14 @@ routerAdd(
         sapStatus = rCab.status
         if (rCab.status !== 200 && rCab.status !== 204) {
           falhou = mensagemSap(rCab, 'PATCH cabeçalho')
-          gravaLog('sap_depois_cab', 'ERRO: ' + falhou)
+          marcaLogs('erro', 'PATCH cabeçalho: ' + falhou)
         }
       }
       // PATCH /BusinessPartners('...')/BPAddresses('Faturamento') — só quando há
       // campo de endereço; a chave AddressName identifica a linha.
       if (!falhou) {
         const chavesEnd = Object.keys(end)
-        if (chavesEnd.length > 1) {
+        if (chavesEnd.length > 0) {
           const rEnd = slCall(
             'PATCH',
             "/BusinessPartners('" +
@@ -414,26 +463,20 @@ routerAdd(
           if (!sapStatus || rEnd.status > 204) sapStatus = rEnd.status
           if (rEnd.status !== 200 && rEnd.status !== 204) {
             falhou = mensagemSap(rEnd, 'PATCH BPAddresses')
-            gravaLog('sap_depois_end', 'ERRO: ' + falhou)
+            marcaLogs('erro', 'PATCH BPAddresses: ' + falhou)
           }
         }
       }
     } catch (patchErr) {
       falhou = 'Falha de rede na Service Layer: ' + String(patchErr.message || patchErr)
+      marcaLogs('erro', falhou)
     }
 
     // ---------- 7) resultado ----------
     logout()
     if (falhou) {
       // Mantém status 'pendente'; devolve a mensagem do SAP.
-      try {
-        const rl = $app.findRecordById('pendencia_aprovacao_log', logId)
-        rl.set('resultado', 'falhou')
-        rl.set('erro', falhou)
-        $app.save(rl)
-      } catch (errL2) {
-        console.warn('[aprovar-sap] log resultado falhou: ' + String(errL2))
-      }
+      marcaLogs('resultado', 'falhou')
       console.log('[aprovar-sap] FALHOU ' + cardCode + ' — ' + falhou + ' — por ' + aprovador)
       return e.json(200, {
         ok: true,
@@ -441,19 +484,12 @@ routerAdd(
         card_code: cardCode,
         erro: falhou,
         sap_status: sapStatus,
+        log_ids: logIds,
       })
     }
 
-    // Sucesso (200/204 nos PATCHs feitos): grava sap_depois no log e marca atualizado.
-    try {
-      const rl = $app.findRecordById('pendencia_aprovacao_log', logId)
-      rl.set('resultado', 'gravado')
-      rl.set('sap_depois_cab', JSON.stringify(cab))
-      rl.set('sap_depois_end', JSON.stringify(end))
-      $app.save(rl)
-    } catch (errL3) {
-      console.warn('[aprovar-sap] log resultado gravado: ' + String(errL3))
-    }
+    // Sucesso (200/204 nos PATCHs feitos): marca o resultado nos logs por campo.
+    marcaLogs('resultado', 'gravado')
     try {
       record.set('status', 'atualizado')
       record.set('aprovado_por', aprovador)
@@ -465,6 +501,7 @@ routerAdd(
         gravado: false,
         card_code: cardCode,
         erro: 'PATCH gravou no SAP mas falhou ao marcar a pendência local: ' + String(errSt),
+        log_ids: logIds,
       })
     }
     console.log(
@@ -484,7 +521,7 @@ routerAdd(
       status: 'atualizado',
       aprovado_por: aprovador,
       aprovado_em: agora,
-      log_id: logId,
+      log_ids: logIds,
     })
   },
   $apis.requireAuth(),

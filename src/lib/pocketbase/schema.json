@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-19T20:23:04.235Z",
+  "generatedAt": "2026-12-21T12:47:52.423Z",
   "collections": [
     {
       "name": "users",
@@ -2902,6 +2902,86 @@
         },
         {
           "name": "aprovado_em",
+          "type": "text",
+          "required": false,
+          "system": false
+        }
+      ],
+      "indexes": []
+    },
+    {
+      "name": "pendencia_aprovacao_log",
+      "type": "base",
+      "apiRules": {
+        "list": null,
+        "view": null,
+        "create": null,
+        "update": null,
+        "delete": null
+      },
+      "fields": [
+        {
+          "name": "card_code",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "aprovado_por",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "aprovado_em",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "acao",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "resultado",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "campos_gravados",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "sap_antes_cab",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "sap_antes_end",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "sap_depois_cab",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "sap_depois_end",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "erro",
           "type": "text",
           "required": false,
           "system": false
