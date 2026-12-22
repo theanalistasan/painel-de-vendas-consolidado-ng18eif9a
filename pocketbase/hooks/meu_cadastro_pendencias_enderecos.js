@@ -369,10 +369,21 @@ routerAdd(
     const nomeShip = String(bp.ShipToDefault || '').trim()
     const alvoBill = acharEm(arr, nomeBill, 'bo_BillTo')
     const alvoShip = acharEm(arr, nomeShip, 'bo_ShipTo')
-    // Índice de cada alvo na LISTA (comparar objeto por identidade não funciona:
-    // a cada leitura o JSVM devolve outro objeto).
-    const idxBill = alvoBill ? arr.indexOf(alvoBill) : -1
-    const idxShip = alvoShip ? arr.indexOf(alvoShip) : -1
+    // Alvo de cada endereço identificado por NOME + TIPO (comparar objeto por
+    // identidade ou índice não funciona: a cada leitura o JSVM devolve outro
+    // objeto).
+    const idxDe = (alvo) => {
+      if (!alvo) return -1
+      const n = String(alvo.AddressName || '').trim()
+      const t = String(alvo.AddressType || '')
+      for (let i = 0; i < arr.length; i++) {
+        const x = arr[i] || {}
+        if (String(x.AddressName || '').trim() === n && String(x.AddressType || '') === t) return i
+      }
+      return -1
+    }
+    const idxBill = idxDe(alvoBill)
+    const idxShip = idxDe(alvoShip)
 
     if (!alvoBill) {
       logout()
