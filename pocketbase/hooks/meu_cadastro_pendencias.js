@@ -339,8 +339,12 @@ routerAdd(
     // CONTADORES usam whereCom(dim) — o filtroCnpj está nos DOIS caminhos, de
     // modo que registros sem CNPJ nunca entram em aba nem em contador.
     const registros = []
+    // `rows` fica no escopo do handler: o `const` de dentro do try NAO existe
+    // depois do catch — e o bloco de normalizacao por CEP usa `rows` mais
+    // abaixo, o que dava ReferenceError (400 em toda chamada do GET).
+    let rows = []
     try {
-      const rows = arrayOf(
+      rows = arrayOf(
         new DynamicModel({
           id: '',
           card_code: '',
@@ -573,6 +577,7 @@ routerAdd(
     // CEP: ViaCEP e, em falha, BrasilAPI. Se NÃO resolver, fica vazio como
     // estava — NUNCA inventar dado. O que resolve é GRAVADO no registro
     // (a próxima leitura já vem pronta e o custo da API é pago uma vez).
+    let normalizadosCep = 0
     try {
       const cepLimpo = (v) => {
         const d = String(v || '').replace(/\D/g, '')
@@ -627,7 +632,6 @@ routerAdd(
         }
         return null
       }
-      let normalizados = 0
       for (let i = 0; i < rows.length; i++) {
         const row = rows[i]
         if (
@@ -662,7 +666,7 @@ routerAdd(
           }
           if (gravou) {
             $app.save(rec)
-            normalizados++
+            normalizadosCep++
             // Reflete NO MESMO response (o usuário não precisa recarregar).
             for (let j = 0; j < registros.length; j++) {
               if (registros[j].id === String(row.id || '')) {
@@ -686,10 +690,10 @@ routerAdd(
           )
         }
       }
-      if (normalizados > 0)
+      if (normalizadosCep > 0)
         console.log(
           '[meu-cadastro-pendencias] normalização por CEP: ' +
-            String(normalizados) +
+            String(normalizadosCep) +
             ' registro(s) preenchido(s) (ViaCEP/BrasilAPI, só o que estava vazio)',
         )
     } catch (errCep) {
@@ -705,7 +709,7 @@ routerAdd(
         ' pagina=' +
         String(registros.length) +
         ' cepNormalizados=' +
-        String(normalizados) +
+        String(normalizadosCep) +
         ' (filtroCnpj+cep ativos nesta build)',
     )
 
