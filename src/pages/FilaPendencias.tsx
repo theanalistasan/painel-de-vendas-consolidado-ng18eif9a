@@ -667,9 +667,9 @@ export default function FilaPendencias() {
         onClose={() => setComparacaoAberta(null)}
         onAprovado={() => {
           toast({
-            title: 'Pendência aprovada',
+            title: 'Cadastro enviado ao SAP',
             description:
-              'Marcada como atualizada com aprovador/data. A gravação real no SAP é integração de ciclo posterior.',
+              'A gravação foi confirmada pela releitura do BusinessPartner e a fila foi atualizada.',
           })
           carregar()
         }}

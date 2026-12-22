@@ -140,6 +140,56 @@ export interface SapRelido {
   n_divergencias?: number
 }
 
+/** Um item de BPAddresses do SAP (cobrança ou entrega). */
+export interface EnderecoSapBloco {
+  nome: string
+  tipo: string
+  logradouro: string
+  numero: string
+  bairro: string
+  municipio: string
+  uf: string
+  cep: string
+}
+
+/** GET /fila-pendencias/enderecos-sap — lê o BP AO VIVO na Service Layer. */
+export interface EnderecosSapResultado {
+  ok: boolean
+  card_code: string
+  billto_default?: string
+  shipto_default?: string
+  /** Endereço principal = cobrança (BilltoDefault / primeiro bo_BillTo). */
+  principal?: EnderecoSapBloco | null
+  /** Endereço de entrega (ShipToDefault / primeiro bo_ShipTo). */
+  entrega?: EnderecoSapBloco | null
+  /** true = sem registro ShipTo OU ShipTo sem nenhum campo preenchido. */
+  entrega_vazia?: boolean
+  tem_registro_shipto?: boolean
+  total_enderecos?: number
+  sap_status?: number
+  erro?: string
+}
+
+/** POST /fila-pendencias/enderecos/transferir — entrega vazia recebe o
+ *  endereço divergente do SAP e o principal recebe o da Receita. */
+export interface TransferirEnderecoResultado {
+  ok: boolean
+  gravado: boolean
+  card_code: string
+  erro?: string
+  sap_status?: number
+  status?: string
+  aprovado_por?: string
+  aprovado_em?: string
+  principal?: EnderecoSapBloco
+  entrega?: EnderecoSapBloco
+  entrega_vazia?: boolean
+  shipto_default?: string
+  billto_default?: string
+  sap_relido?: SapRelido
+  log_ids?: string[]
+}
+
 export interface AprovarSapResultado {
   ok: boolean
   gravado: boolean
@@ -308,6 +358,40 @@ export async function aprovarPendenciaNoSap(
     )
   } catch (err) {
     tratarErro(err, 'Falha ao aprovar a pendência')
+  }
+}
+
+/** Endereços do BP AO VIVO (Service Layer): cobrança (principal) e entrega
+ *  (bo_ShipTo/ShipToDefault), com entrega_vazia para o botão de transferência. */
+export async function fetchEnderecosSap(cardCode: string): Promise<EnderecosSapResultado> {
+  try {
+    await ensureAuthToken()
+    return await pb.send<EnderecosSapResultado>(
+      '/backend/v1/meu-cadastro/fila-pendencias/enderecos-sap?card_code=' +
+        encodeURIComponent(cardCode),
+      { method: 'GET' },
+    )
+  } catch (err) {
+    tratarErro(err, 'Falha ao ler os endereços no SAP')
+  }
+}
+
+/** Transfere: passa o endereço divergente do SAP para a entrega (vazia) e
+ *  grava o da Receita no principal. O backend relê o BP e confere. */
+export async function transferirEnderecoParaEntrega(
+  cardCode: string,
+): Promise<TransferirEnderecoResultado> {
+  try {
+    await ensureAuthToken()
+    return await pb.send<TransferirEnderecoResultado>(
+      '/backend/v1/meu-cadastro/fila-pendencias/enderecos/transferir',
+      {
+        method: 'POST',
+        body: JSON.stringify({ card_code: cardCode }),
+      },
+    )
+  } catch (err) {
+    tratarErro(err, 'Falha ao transferir o endereço para a entrega')
   }
 }
 
