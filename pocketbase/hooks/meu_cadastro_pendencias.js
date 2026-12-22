@@ -649,8 +649,8 @@ routerAdd(
             'SUM(CASE WHEN ' +
             condTelIgual +
             ' THEN 1 ELSE 0 END) AS tel_igual, ' +
-            "SUM(CASE WHEN TRIM(COALESCE(rf_telefone,'')) = '' THEN 1 ELSE 0 END) AS rf_sem_tel, " +
-            "SUM(CASE WHEN TRIM(COALESCE(sap_telefone,'')) = '' THEN 1 ELSE 0 END) AS sap_sem_tel, " +
+            "SUM(CASE WHEN TRIM(COALESCE(rf_telefone,'')) = '' AND TRIM(COALESCE(sap_telefone,'')) <> '' THEN 1 ELSE 0 END) AS rf_sem_tel, " +
+            "SUM(CASE WHEN TRIM(COALESCE(sap_telefone,'')) = '' AND TRIM(COALESCE(rf_telefone,'')) <> '' THEN 1 ELSE 0 END) AS sap_sem_tel, " +
             'SUM(CASE WHEN ' +
             condEmailDiferente +
             ' THEN 1 ELSE 0 END) AS email_dif, ' +
