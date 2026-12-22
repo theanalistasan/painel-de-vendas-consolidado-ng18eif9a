@@ -84,7 +84,19 @@ export interface ContadoresPendencias {
   porStatus: Record<string, number>
   porCanal: Record<string, number>
   porStatusPorArea: Record<string, Record<string, number>>
+  /** Contador do filtro de contato (telefone/e-mail SAP x Receita). */
+  porContato?: {
+    telefoneDiferente: number
+    telefoneIgual: number
+    receitaSemTelefone: number
+    sapSemTelefone: number
+    emailDiferente: number
+    contatoDiferente: number
+  }
 }
+
+/** Filtro de contato da fila: telefone (ou e-mail) diferente/igual à Receita. */
+export type FiltroContato = '' | 'diferente' | 'igual' | 'sem_receita'
 
 export interface PendenciasResult {
   registros: RegistroPendencia[]
@@ -305,6 +317,8 @@ export async function fetchPendencias(opts: {
   /** Cabeçalho clicável: coluna (whitelist do backend) + direção. */
   ordenar_por?: ColunaOrdenavel | ''
   ordem?: DirecaoOrdem
+  /** Só quem tem telefone (ou e-mail) diferente/igual à Receita. */
+  contato?: FiltroContato
 }): Promise<PendenciasResult> {
   try {
     await ensureAuthToken()
@@ -317,6 +331,7 @@ export async function fetchPendencias(opts: {
     if (opts.canal) query.canal = opts.canal
     if (opts.ordenacao) query.ordenacao = opts.ordenacao
     if (opts.q) query.q = opts.q
+    if (opts.contato) query.contato = opts.contato
     if (opts.ordenar_por) {
       query.ordenar_por = opts.ordenar_por
       query.ordem = opts.ordem || 'asc'

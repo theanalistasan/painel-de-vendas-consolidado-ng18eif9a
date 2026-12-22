@@ -46,6 +46,7 @@ import { cn } from '@/lib/utils'
 import {
   AREAS,
   DATA_MEDICAO_PENDENCIAS,
+  type FiltroContato,
   fetchPendencias,
   formatarCnpj,
   formatarDataPendencia,
@@ -74,6 +75,13 @@ const FILTROS_CANAL = [
   { id: 'todos', label: 'Todos os canais' },
   { id: 'email', label: 'E-mail' },
   { id: 'whatsapp', label: 'WhatsApp' },
+] as const
+
+const FILTROS_CONTATO = [
+  { id: 'todos', label: 'Contato: todos' },
+  { id: 'diferente', label: 'Telefone diferente da Receita' },
+  { id: 'igual', label: 'Telefone igual à Receita' },
+  { id: 'sem_receita', label: 'Receita sem telefone' },
 ] as const
 
 const FILTROS_ORDENACAO = [
@@ -133,7 +141,7 @@ export default function FilaPendencias() {
   const [page, setPage] = useState(1)
   const [statusFiltro, setStatusFiltro] = useState<string>('todos')
   const [canalFiltro, setCanalFiltro] = useState<string>('todos')
-  const [ordenacao, setOrdenacao] = useState<OrdenacaoPendencias>('recentes')
+  const [contatoFiltro, setContatoFiltro] = useState<string>('todos')
   // Ordenação por cabeçalho (server-side): '' = padrão (Mais recentes).
   const [colunaOrden, setColunaOrden] = useState<ColunaOrdenavel | ''>('')
   const [direcaoOrden, setDirecaoOrden] = useState<DirecaoOrdem>('asc')
@@ -165,6 +173,7 @@ export default function FilaPendencias() {
         area: areaAtiva,
         status: statusFiltro !== 'todos' ? statusFiltro : '',
         canal: canalFiltro !== 'todos' ? canalFiltro : '',
+        contato: (contatoFiltro !== 'todos' ? contatoFiltro : '') as FiltroContato,
         ordenacao,
         q: busca.trim(),
         ordenar_por: colunaOrden,
@@ -186,7 +195,7 @@ export default function FilaPendencias() {
     areaAtiva,
     statusFiltro,
     canalFiltro,
-    ordenacao,
+    contatoFiltro,
     busca,
     colunaOrden,
     direcaoOrden,
@@ -200,7 +209,7 @@ export default function FilaPendencias() {
   // Troca de aba/filtro volta para a página 1.
   useEffect(() => {
     setPage(1)
-  }, [areaAtiva, statusFiltro, canalFiltro, ordenacao, busca, colunaOrden, direcaoOrden])
+  }, [areaAtiva, statusFiltro, canalFiltro, contatoFiltro, busca, colunaOrden, direcaoOrden])
 
   // Cabeçalho clicável: 1º clique asc, 2º inverte (desc), 3º volta ao padrão.
   const alternarOrdenacaoColuna = (coluna: ColunaOrdenavel) => {
@@ -298,6 +307,7 @@ export default function FilaPendencias() {
 
   // Cartões: medição fixa (Silvio 18/12) + contadores DA COLEÇÃO da aba ativa
   // (porStatusPorArea — GROUP BY no servidor, sem carregar 13 mil linhas).
+  const contadoresContato = resultado.contadores.porContato
   const contadoresArea = resultado.contadores.porStatusPorArea?.[areaAtiva] || {}
   const cartoes: CartaoDef[] = [
     { chave: 'total', label: 'Total na área (medição)', valor: MEDICAO_POR_AREA[areaAtiva] },
@@ -418,6 +428,23 @@ export default function FilaPendencias() {
                   {FILTROS_CANAL.map((f) => (
                     <SelectItem key={f.id} value={f.id}>
                       {f.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Select value={contatoFiltro} onValueChange={setContatoFiltro}>
+                <SelectTrigger
+                  className="w-[230px] h-8 text-xs"
+                  aria-label="Filtrar por contato (telefone SAP x Receita)"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {FILTROS_CONTATO.map((f) => (
+                    <SelectItem key={f.id} value={f.id}>
+                      {f.id === 'diferente' && contadoresContato
+                        ? f.label + ' (' + contadoresContato.telefoneDiferente + ')'
+                        : f.label}
                     </SelectItem>
                   ))}
                 </SelectContent>

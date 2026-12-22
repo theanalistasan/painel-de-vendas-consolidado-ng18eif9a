@@ -175,24 +175,30 @@ function LinhaContatoEditavel(props: {
   id: string
   label: string
   esquerda: string
+  receita: string
   valor: string
   tipo: 'email' | 'tel'
   desabilitado: boolean
   placeholder: string
   onChange: (v: string) => void
 }) {
-  const { id, label, esquerda, valor, tipo, desabilitado, placeholder, onChange } = props
-  // Comparação VIVA: o lado SAP (esquerda) contra o valor ATUAL do input —
-  // nunca fixo 'SÓ NUM LADO' (era o bug: o badge ignorava o que foi digitado).
-  // Telefone/celular comparam SÓ DÍGITOS ((98) 3302-5126 == 9833025126);
-  // e-mail compara em texto, sem maiúsculas/minúsculas e sem espaços.
+  const { id, label, esquerda, receita, valor, tipo, desabilitado, placeholder, onChange } = props
+  // Badge REAL: lado SAP (esquerda) contra o lado RECEITA (receita) — antes o
+  // estado comparava o SAP com o próprio input, que nasce preenchido com o
+  // sap_telefone/sap_email → sempre IGUAL e a Receita nem aparecia.
+  // O campo editável continua guardando o que o operador digitar (vai ao
+  // aprovar-sap como email/telefone/celular).
+  // Telefone compara SÓ DÍGITOS ((98) 3302-5126 == 9833025126); e-mail
+  // compara em texto, sem maiúsculas/minúsculas.
   const estado: EstadoCampo = (() => {
-    if (!esquerda && !valor.trim()) return 'vazio'
-    if (!esquerda || !valor.trim()) return 'so_num_lado'
+    const sap = esquerda.trim()
+    const rf = receita.trim()
+    if (!sap && !rf) return 'vazio'
+    if (!sap || !rf) return 'so_num_lado'
     if (tipo === 'tel') {
-      return esquerda.replace(/\D/g, '') === valor.replace(/\D/g, '') ? 'igual' : 'diferente'
+      return esquerda.replace(/\D/g, '') === receita.replace(/\D/g, '') ? 'igual' : 'diferente'
     }
-    return esquerda.trim().toLowerCase() === valor.trim().toLowerCase() ? 'igual' : 'diferente'
+    return sap.toLowerCase() === rf.toLowerCase() ? 'igual' : 'diferente'
   })()
   const mar = estado === 'vazio' ? null : MARCACAO[estado]
   return (
@@ -218,7 +224,16 @@ function LinhaContatoEditavel(props: {
           {label} (editável)
         </span>
       </div>
-      <div className="flex justify-end">
+      <div className="flex flex-col items-end gap-1">
+        <p
+          className={cn(
+            'text-[11px] break-words min-h-[1rem] text-right',
+            receita ? 'text-slate-800' : 'text-slate-300 italic',
+          )}
+          title={receita || undefined}
+        >
+          {receita || '—'}
+        </p>
         <Input
           id={id}
           type={tipo}
@@ -918,6 +933,7 @@ export function ComparacaoDrawer({ registro, open, onClose, onAprovado }: Compar
             id="edt-telefone"
             label="Telefone"
             esquerda={valorExibicao(reg, 'sap_telefone')}
+            receita={valorExibicao(reg, 'rf_telefone')}
             valor={telefone}
             tipo="tel"
             placeholder="Somente dígitos, com DDD"
@@ -928,6 +944,7 @@ export function ComparacaoDrawer({ registro, open, onClose, onAprovado }: Compar
             id="edt-celular"
             label="Celular"
             esquerda={valorExibicao(reg, 'sap_celular')}
+            receita=""
             valor={celular}
             tipo="tel"
             placeholder="A Receita não devolve — preencha se souber"
@@ -938,6 +955,7 @@ export function ComparacaoDrawer({ registro, open, onClose, onAprovado }: Compar
             id="edt-email"
             label="E-mail"
             esquerda={valorExibicao(reg, 'sap_email')}
+            receita={valorExibicao(reg, 'rf_email')}
             valor={email}
             tipo="email"
             placeholder="nome@empresa.com.br"

@@ -82,8 +82,11 @@ const ETAPAS_MEDICAO: EtapaReal[] = [
     numero: 5,
     nome: 'Normalizar com nota e semelhança >= 0,90',
     status: 'Pendente',
-    valorMedido: '1.809 com nota emitida e semelhança ≥ 0,90',
-    detalhes: [],
+    valorMedido: '725 com divergência',
+    detalhes: [
+      '1.824 com nota e semelhança ≥ 0,90',
+      '1.099 já normalizados · 643 com telefone diferente',
+    ],
   },
   {
     numero: 6,

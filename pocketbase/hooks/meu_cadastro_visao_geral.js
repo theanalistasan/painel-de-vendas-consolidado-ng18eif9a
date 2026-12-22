@@ -226,6 +226,122 @@ routerAdd(
       })
     }
 
+    // ETAPA 5 — dinâmica (pedido Matrix, 22/12/2026): antes era a lista fixa
+    // de 16/12 (1.809). Agora mede a própria fila: registros COM NOTA emitida
+    // (existe venda em `vendas` para o CardCode) e semelhança >= 0,90 entre
+    // nome_cliente e rf_razao (Jaro-Winkler sobre texto normalizado: maiúsculas,
+    // sem acento, sem pontuação). Só quem tem rf_razao (os sem retorno são a
+    // etapa 6). Valor = quantos ainda têm divergência (n_divergencias >= 1);
+    // detalhe = já normalizados (n_div = 0) e quantos destes têm telefone
+    // diferente da Receita.
+    let e5Total = 0
+    let e5Div = 0
+    let e5Limpos = 0
+    let e5TelDifLimpos = 0
+    try {
+      const normTxt = (s) =>
+        String(s || '')
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .toUpperCase()
+          .replace(/[^A-Z0-9]+/g, ' ')
+          .trim()
+      const soDig = (s) => String(s || '').replace(/\D/g, '')
+      const jw = (a, b) => {
+        if (a === b) return 1
+        const la = a.length
+        const lb = b.length
+        if (!la || !lb) return 0
+        const md = Math.max(0, Math.floor(Math.max(la, lb) / 2) - 1)
+        const ma = []
+        const mb = []
+        for (let i = 0; i < la; i++) ma.push(false)
+        for (let j = 0; j < lb; j++) mb.push(false)
+        let m = 0
+        for (let i = 0; i < la; i++) {
+          const lo = Math.max(0, i - md)
+          const hi = Math.min(i + md + 1, lb)
+          for (let j = lo; j < hi; j++) {
+            if (!mb[j] && a.charCodeAt(i) === b.charCodeAt(j)) {
+              ma[i] = true
+              mb[j] = true
+              m++
+              break
+            }
+          }
+        }
+        if (!m) return 0
+        let t = 0
+        let k = 0
+        for (let i = 0; i < la; i++) {
+          if (ma[i]) {
+            while (!mb[k]) k++
+            if (a.charCodeAt(i) !== b.charCodeAt(k)) t++
+            k++
+          }
+        }
+        const jaro = (m / la + m / lb + (m - t / 2) / m) / 3
+        let p = 0
+        const lim = Math.min(4, la, lb)
+        for (let i = 0; i < lim; i++) {
+          if (a.charCodeAt(i) === b.charCodeAt(i)) p++
+          else break
+        }
+        return jaro + p * 0.1 * (1 - jaro)
+      }
+      const rowsE5 = arrayOf(
+        new DynamicModel({
+          card_code: '',
+          nome_cliente: '',
+          rf_razao: '',
+          n_divergencias: '',
+          sap_telefone: '',
+          rf_telefone: '',
+        }),
+      )
+      $app
+        .db()
+        .newQuery(
+          "SELECT COALESCE(card_code,'') AS card_code, COALESCE(nome_cliente,'') AS nome_cliente, " +
+            "COALESCE(rf_razao,'') AS rf_razao, COALESCE(n_divergencias,'') AS n_divergencias, " +
+            "COALESCE(sap_telefone,'') AS sap_telefone, COALESCE(rf_telefone,'') AS rf_telefone " +
+            'FROM pendencia_cadastro WHERE ' +
+            filtroBase +
+            " AND TRIM(COALESCE(rf_razao,'')) <> ''" +
+            ' AND EXISTS (SELECT 1 FROM vendas v WHERE v.codigo_cliente = pendencia_cadastro.card_code)',
+        )
+        .all(rowsE5)
+      for (let i = 0; i < rowsE5.length; i++) {
+        const r = rowsE5[i]
+        const a = normTxt(r.nome_cliente)
+        const b = normTxt(r.rf_razao)
+        if (!a || !b) continue
+        if (jw(a, b) < 0.9) continue
+        e5Total++
+        const nd = toNum(r.n_divergencias)
+        if (nd >= 1) {
+          e5Div++
+        } else {
+          e5Limpos++
+          const st = soDig(r.sap_telefone)
+          const rt = soDig(r.rf_telefone)
+          if (st && rt && st !== rt) e5TelDifLimpos++
+        }
+      }
+      console.log(
+        '[meu-cadastro-visao-geral] etapa5: total=' +
+          e5Total +
+          ' div=' +
+          e5Div +
+          ' limpos=' +
+          e5Limpos +
+          ' telDifLimpos=' +
+          e5TelDifLimpos,
+      )
+    } catch (errE5) {
+      console.warn('[meu-cadastro-visao-geral] etapa 5: ' + String(errE5))
+    }
+
     // Base SAP (tipos_cliente): Cliente ativo (cCustomer) e Cliente potencial
     // ativo (cLid) — os mesmos dois números do cartão "Clientes ativos".
     let clientesAtivos = 0
@@ -335,8 +451,11 @@ routerAdd(
         numero: 5,
         nome: 'Normalizar com nota e semelhança >= 0,90',
         executada: false,
-        valorMedido: '1.809 com nota emitida e semelhança ≥ 0,90',
-        detalhes: [],
+        valorMedido: fmt(e5Div) + ' com divergência',
+        detalhes: [
+          fmt(e5Total) + ' com nota e semelhança ≥ 0,90',
+          fmt(e5Limpos) + ' já normalizados · ' + fmt(e5TelDifLimpos) + ' com telefone diferente',
+        ],
       },
       {
         numero: 6,

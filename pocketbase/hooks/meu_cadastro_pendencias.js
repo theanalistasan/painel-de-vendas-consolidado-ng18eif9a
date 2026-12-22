@@ -168,6 +168,9 @@ routerAdd(
     let areaFiltro = ''
     let statusFiltro = ''
     let canalFiltro = ''
+    // Filtro de CONTATO (pedido Matrix, 22/12/2026): ?contato=diferente traz
+    // quem tem telefone diferente da Receita (ou e-mail, quando houver).
+    let contatoFiltro = ''
     let incluirFornecedor = false
     let incluirPf = false
     let page = 1
@@ -179,6 +182,9 @@ routerAdd(
         .toUpperCase()
       statusFiltro = String(q.status || '').trim()
       canalFiltro = String(q.canal || '').trim()
+      contatoFiltro = String(q.contato || '')
+        .trim()
+        .toLowerCase()
       const flagVerdadeira = (v) => {
         const s = String(v || '')
           .trim()
@@ -289,6 +295,34 @@ routerAdd(
     const filtroBaseSql = filtrosBase.join(' AND ')
 
     const esc = (v) => String(v || '').replace(/'/g, "''")
+    // Só DÍGITOS de um telefone (SQL): tira () - espaço . / + (os únicos
+    // separadores presentes em pendencia_cadastro) para comparar SAP x Receita.
+    const digSql = (col) =>
+      'TRIM(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(' +
+      col +
+      ",''),'(',''),')',''),'-',''),' ',''),'.',''),'/',''),'+',''))"
+    // Telefone DIFERENTE: os dois lados têm telefone e os dígitos diferem.
+    // E-mail DIFERENTE: a Receita tem e-mail e difere do SAP (rf_email está
+    // vazio em toda a base hoje, então o telefone é o que decide na prática).
+    const condTelDiferente =
+      digSql('sap_telefone') +
+      " <> '' AND " +
+      digSql('rf_telefone') +
+      " <> '' AND " +
+      digSql('sap_telefone') +
+      ' <> ' +
+      digSql('rf_telefone')
+    const condEmailDiferente =
+      "TRIM(COALESCE(rf_email,'')) <> '' AND UPPER(TRIM(COALESCE(sap_email,''))) <> UPPER(TRIM(COALESCE(rf_email,'')))"
+    const condContatoDiferente = '(' + condTelDiferente + ' OR ' + condEmailDiferente + ')'
+    const condTelIgual =
+      digSql('sap_telefone') +
+      " <> '' AND " +
+      digSql('rf_telefone') +
+      " <> '' AND " +
+      digSql('sap_telefone') +
+      ' = ' +
+      digSql('rf_telefone')
     // Condições MARCADAS por dimensão — os contadores (por área/status/canal)
     // reutilizam a lista excluindo a própria dimensão, para refletir o resto
     // dos filtros (busca incluída) sem colapsar no valor escolhido.
@@ -305,6 +339,13 @@ routerAdd(
       conds.push({ dim: 'status', sql: "COALESCE(status,'') = '" + esc(statusFiltro) + "'" })
     if (canalFiltro)
       conds.push({ dim: 'canal', sql: "COALESCE(canal,'') = '" + esc(canalFiltro) + "'" })
+    if (contatoFiltro === 'diferente') {
+      conds.push({ dim: 'contato', sql: condContatoDiferente })
+    } else if (contatoFiltro === 'igual') {
+      conds.push({ dim: 'contato', sql: condTelIgual })
+    } else if (contatoFiltro === 'sem_receita') {
+      conds.push({ dim: 'contato', sql: "TRIM(COALESCE(rf_telefone,'')) = ''" })
+    }
     // Busca textual opcional (q | busca): casa CardCode (case-insensitive, um
     // trecho — UPPER + LIKE) e CNPJ com ou sem pontuação. Quando o termo tem
     // LETRA (ex. "C0762"), vale SÓ CardCode/nome — comparar contra os dígitos
@@ -583,6 +624,56 @@ routerAdd(
     } catch (errCanal) {
       console.warn('[meu-cadastro-pendencias] contadores por canal: ' + String(errCanal))
     }
+    // porContato: contador do filtro de contato (respeita os demais filtros,
+    // ignora a própria dimensão `contato`). Números de 22/12/2026 na base
+    // filtrada (7.818): telefone diferente 3.837 · igual 2.022 · Receita sem
+    // telefone 1.776 · SAP sem telefone 113.
+    try {
+      const rowsContato = arrayOf(
+        new DynamicModel({
+          tel_dif: '',
+          tel_igual: '',
+          rf_sem_tel: '',
+          sap_sem_tel: '',
+          email_dif: '',
+          com_contato_dif: '',
+        }),
+      )
+      $app
+        .db()
+        .newQuery(
+          'SELECT ' +
+            'SUM(CASE WHEN ' +
+            condTelDiferente +
+            ' THEN 1 ELSE 0 END) AS tel_dif, ' +
+            'SUM(CASE WHEN ' +
+            condTelIgual +
+            ' THEN 1 ELSE 0 END) AS tel_igual, ' +
+            "SUM(CASE WHEN TRIM(COALESCE(rf_telefone,'')) = '' THEN 1 ELSE 0 END) AS rf_sem_tel, " +
+            "SUM(CASE WHEN TRIM(COALESCE(sap_telefone,'')) = '' THEN 1 ELSE 0 END) AS sap_sem_tel, " +
+            'SUM(CASE WHEN ' +
+            condEmailDiferente +
+            ' THEN 1 ELSE 0 END) AS email_dif, ' +
+            'SUM(CASE WHEN ' +
+            condContatoDiferente +
+            ' THEN 1 ELSE 0 END) AS com_contato_dif ' +
+            'FROM pendencia_cadastro' +
+            whereCom('contato'),
+        )
+        .all(rowsContato)
+      if (rowsContato.length > 0) {
+        contadores.porContato = {
+          telefoneDiferente: toNum(rowsContato[0].tel_dif),
+          telefoneIgual: toNum(rowsContato[0].tel_igual),
+          receitaSemTelefone: toNum(rowsContato[0].rf_sem_tel),
+          sapSemTelefone: toNum(rowsContato[0].sap_sem_tel),
+          emailDiferente: toNum(rowsContato[0].email_dif),
+          contatoDiferente: toNum(rowsContato[0].com_contato_dif),
+        }
+      }
+    } catch (errContato) {
+      console.warn('[meu-cadastro-pendencias] contador de contato: ' + String(errContato))
+    }
     // porStatusPorArea: alimenta os cartões pendentes/solicitados/atualizados
     // da aba ativa, contando a coleção no servidor (sem carregar 13 mil linhas).
     try {
@@ -749,6 +840,8 @@ routerAdd(
         String(normalizadosCep) +
         ' fornecedor=' +
         (incluirFornecedor ? 'incluido' : 'excluido') +
+        ' contato=' +
+        (contatoFiltro || 'todos') +
         ' pf=' +
         (incluirPf ? 'incluida' : 'excluida') +
         ' (filtroCnpj+fornecedor+pf ativos nesta build)',
