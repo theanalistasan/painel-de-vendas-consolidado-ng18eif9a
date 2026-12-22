@@ -80,11 +80,17 @@ routerAdd(
     const filtroNaoPf = "UPPER(TRIM(COALESCE(card_code,''))) NOT IN (" + listaPfSql + ')'
     const filtroBase = filtroCnpj + ' AND ' + filtroNaoFornecedor + ' AND ' + filtroNaoPf
 
-    // Dígitos de um telefone (SQL): tira (), -, espaço e ponto.
-    const dig = (col) =>
-      'LENGTH(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(' +
-      col +
-      ",''),'(',''),')',''),'-',''),' ',''),'.',''))"
+    // Qtd de DÍGITOS de um telefone (SQL): conta as ocorrências de 0..9 e
+    // ignora qualquer outro caractere (espaço, (), -, ponto, +, /, unicode).
+    // Antes só tira (), -, espaço e ponto — 5 celulares com '+' ou '/' entravam
+    // com 12 caracteres e ficavam fora da contagem (7.589 em vez de 7.594).
+    const dig = (col) => {
+      let e = 'LENGTH(COALESCE(' + col + ",''))"
+      for (let d = 0; d <= 9; d++) {
+        e += ' - LENGTH(REPLACE(COALESCE(' + col + ",''),'" + d + "',''))"
+      }
+      return '(' + e + ')'
+    }
 
     // Tipo do registro pelo primeiro caractere do CardCode: 'C...' = cliente,
     // 'F...' = fornecedor (base SAP da fila).
