@@ -574,7 +574,7 @@ export default function FiltrosGlobais() {
           comparáveis entre si no mesmo eixo), logo abaixo dos dashs existentes */}
       <ChartCard
         title="Valores Consolidados (KPIs das Visões)"
-        description={`${TITULO_VALOR_TOTAL_BRUTO}, ${TITULO_VALOR_LIQUIDO_NET}, ${TITULO_VALOR_TOTAL_SEM_FRETE}, ${TITULO_VALOR_MERCADORIA} e ${TITULO_CUSTO_TOTAL} — no período/filtros ativos (mesmos títulos e valores do quadro do JP-Class)`}
+        description={`Valores do período/filtros ativos — mesmos títulos e valores do quadro do JP-Class. Os três últimos (${TITULO_FRETE}, ${TITULO_IPI} e ${TITULO_ICMS_ST}) são tributos e custos que a nota SOMA ao valor e que a fórmula do Líquido NÃO desconta: por isso têm barra própria e não entram em ${TITULO_IMPOSTOS_TOTAL}.`}
         icon={DollarSign}
         iconColor="text-[#0B6E99]"
       >
