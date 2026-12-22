@@ -168,6 +168,8 @@ routerAdd(
     let areaFiltro = ''
     let statusFiltro = ''
     let canalFiltro = ''
+    let incluirFornecedor = false
+    let incluirPf = false
     let page = 1
     let perPage = 50
     try {
@@ -177,6 +179,14 @@ routerAdd(
         .toUpperCase()
       statusFiltro = String(q.status || '').trim()
       canalFiltro = String(q.canal || '').trim()
+      const flagVerdadeira = (v) => {
+        const s = String(v || '')
+          .trim()
+          .toLowerCase()
+        return s === '1' || s === 'true' || s === 'sim' || s === 's'
+      }
+      incluirFornecedor = flagVerdadeira(q.incluir_fornecedor)
+      incluirPf = flagVerdadeira(q.incluir_pf)
       page = parseInt(String(q.page || '1'), 10)
       perPage = parseInt(String(q.perPage || '50'), 10)
       if (isNaN(page) || page < 1) page = 1
@@ -251,6 +261,33 @@ routerAdd(
     const filtroCnpj =
       "LENGTH(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(cnpj,''),'.',''),'-',''),'/',''),' ','')) = 14"
 
+    // REGRA DE NEGÓCIO (pedido Silvio, 22/12/2026): a fila IGNORA fornecedor
+    // (CardCode começando com F) e pessoa física (U_Pessoa='F' no SAP) —
+    // ficam FORA da listagem e de TODOS os contadores, sem apagar a linha da
+    // coleção. Medição de 22/12/2026: 7.819 C + 2.440 F = 10.259; a única PF
+    // da fila é C00140 (aba FINANCEIRO), marcada U_Pessoa='F' no SAP.
+    //
+    // U_Pessoa é campo do BusinessPartner no SAP e NÃO existe na coleção
+    // pendencia_cadastro — por isso a PF entra por lista fixa (PF_CARD_CODES).
+    // Para atualizar: no SAP, SELECT "CardCode" FROM OCRD WHERE "U_Pessoa"='F'
+    // e ponha aqui os CardCodes que apareçam na fila.
+    //
+    // Parâmetros (padrão = excluir): ?incluir_fornecedor=1 inclui os F;
+    // ?incluir_pf=1 inclui a(s) pessoa(s) física(s). ?incluir_fornecedor=1
+    // sozinho devolve os F mas continua sem a PF.
+    const PF_CARD_CODES = ['C00140']
+    const filtroNaoFornecedor = "UPPER(SUBSTR(TRIM(COALESCE(card_code,'')),1,1)) <> 'F'"
+    let listaPfSql = ''
+    for (let i = 0; i < PF_CARD_CODES.length; i++) {
+      if (i > 0) listaPfSql += ','
+      listaPfSql += "'" + String(PF_CARD_CODES[i]).replace(/'/g, "''").toUpperCase() + "'"
+    }
+    const filtroNaoPf = "UPPER(TRIM(COALESCE(card_code,''))) NOT IN (" + listaPfSql + ')'
+    const filtrosBase = [filtroCnpj]
+    if (!incluirFornecedor) filtrosBase.push(filtroNaoFornecedor)
+    if (!incluirPf) filtrosBase.push(filtroNaoPf)
+    const filtroBaseSql = filtrosBase.join(' AND ')
+
     const esc = (v) => String(v || '').replace(/'/g, "''")
     // Condições MARCADAS por dimensão — os contadores (por área/status/canal)
     // reutilizam a lista excluindo a própria dimensão, para refletir o resto
@@ -309,7 +346,7 @@ routerAdd(
       conds.push({ dim: 'busca', sql: '(' + cond + ')' })
     }
     const whereCom = (dimExcluida) => {
-      const partes = [filtroCnpj]
+      const partes = [filtroBaseSql]
       for (let i = 0; i < conds.length; i++) {
         if (dimExcluida && conds[i].dim === dimExcluida) continue
         partes.push(conds[i].sql)
@@ -326,7 +363,7 @@ routerAdd(
         .db()
         .newQuery(
           'SELECT COUNT(*) AS total FROM pendencia_cadastro WHERE ' +
-            filtroCnpj +
+            filtroBaseSql +
             (conds.length > 0 ? ' AND ' + conds.map((c) => c.sql).join(' AND ') : ''),
         )
         .all(rowsTotal)
@@ -710,7 +747,11 @@ routerAdd(
         String(registros.length) +
         ' cepNormalizados=' +
         String(normalizadosCep) +
-        ' (filtroCnpj+cep ativos nesta build)',
+        ' fornecedor=' +
+        (incluirFornecedor ? 'incluido' : 'excluido') +
+        ' pf=' +
+        (incluirPf ? 'incluida' : 'excluida') +
+        ' (filtroCnpj+fornecedor+pf ativos nesta build)',
     )
 
     return e.json(200, {
