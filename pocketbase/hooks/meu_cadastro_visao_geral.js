@@ -63,6 +63,23 @@ routerAdd(
     const filtroCnpj =
       "LENGTH(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(cnpj,''),'.',''),'-',''),'/',''),' ','')) = 14"
 
+    // MESMA BASE DA FILA (0.0.908, pedido Silvio 22/12/2026): a Visão geral
+    // também ignora fornecedor (CardCode começando com F) e pessoa física
+    // (U_Pessoa='F' no SAP) — sem apagar linha da coleção. U_Pessoa é campo
+    // do BusinessPartner no SAP e não existe em pendencia_cadastro, então a PF
+    // entra por lista fixa (PF_CARD_CODES), igual ao GET /fila-pendencias.
+    // Para atualizar: no SAP, SELECT "CardCode" FROM OCRD WHERE "U_Pessoa"='F'
+    // e ponha aqui os CardCodes que estejam na fila.
+    const PF_CARD_CODES = ['C00140']
+    const filtroNaoFornecedor = "UPPER(SUBSTR(TRIM(COALESCE(card_code,'')),1,1)) <> 'F'"
+    let listaPfSql = ''
+    for (let i = 0; i < PF_CARD_CODES.length; i++) {
+      if (i > 0) listaPfSql += ','
+      listaPfSql += "'" + String(PF_CARD_CODES[i]).replace(/'/g, "''").toUpperCase() + "'"
+    }
+    const filtroNaoPf = "UPPER(TRIM(COALESCE(card_code,''))) NOT IN (" + listaPfSql + ')'
+    const filtroBase = filtroCnpj + ' AND ' + filtroNaoFornecedor + ' AND ' + filtroNaoPf
+
     // Dígitos de um telefone (SQL): tira (), -, espaço e ponto.
     const dig = (col) =>
       'LENGTH(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(' +
@@ -163,7 +180,7 @@ routerAdd(
             ' IN (10, 11) THEN 1 ELSE 0 END) AS cel_ddd, ' +
             "SUM(CASE WHEN TRIM(COALESCE(email,'')) = '' AND TRIM(COALESCE(celular,'')) = '' AND TRIM(COALESCE(sap_telefone,'')) = '' AND TRIM(COALESCE(sap_celular,'')) = '' AND TRIM(COALESCE(rf_telefone,'')) = '' THEN 1 ELSE 0 END) AS sem_contato " +
             'FROM pendencia_cadastro WHERE ' +
-            filtroCnpj,
+            filtroBase,
         )
         .all(rows)
       if (rows.length > 0) {
@@ -238,9 +255,9 @@ routerAdd(
         valor: fmt(irregular),
         detalhe:
           fmt(irregularC) +
-          ' clientes + ' +
-          fmt(irregularF) +
-          ' fornecedores · ' +
+          ' clientes' +
+          (irregularF > 0 ? ' + ' + fmt(irregularF) + ' fornecedores' : '') +
+          ' · ' +
           fmt(semRetorno) +
           ' sem retorno da Receita',
       },
@@ -275,7 +292,9 @@ routerAdd(
         valorMedido: fmt(total) + ' na fila',
         detalhes: [
           'ATA ' + fmt(aata) + ' · REVENDA ' + fmt(revenda) + ' · FINANCEIRO ' + fmt(financeiro),
-          fmt(clientes) + ' clientes · ' + fmt(fornecedores) + ' fornecedores',
+          fmt(clientes) +
+            ' clientes' +
+            (fornecedores > 0 ? ' · ' + fmt(fornecedores) + ' fornecedores' : ''),
         ],
       },
       {
@@ -303,7 +322,7 @@ routerAdd(
         numero: 5,
         nome: 'Normalizar com nota e semelhança >= 0,90',
         executada: false,
-        valorMedido: '1.810 com nota emitida e semelhança ≥ 0,90',
+        valorMedido: '1.809 com nota emitida e semelhança ≥ 0,90',
         detalhes: [],
       },
       {
@@ -324,8 +343,8 @@ routerAdd(
         numero: 8,
         nome: 'Normalizar endereço por CEP',
         executada: true,
-        valorMedido: '4.501 endereços (17/12) + 1.284 (22/12)',
-        detalhes: ['logradouro 1.117, bairro 196, CEP 154, número 23'],
+        valorMedido: '4.501 endereços (17/12) + 2.047 (22/12)',
+        detalhes: ['logradouro 1.860, bairro 223, CEP 155, número 25'],
       },
       {
         numero: 9,
@@ -368,7 +387,7 @@ routerAdd(
     }
 
     console.log(
-      '[meu-cadastro-visao-geral] indicadores: total=' +
+      '[meu-cadastro-visao-geral] indicadores: filtro=base-fila(F excluido, PF excluida) total=' +
         total +
         ' clientes=' +
         clientes +

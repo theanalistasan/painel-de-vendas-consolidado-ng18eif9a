@@ -31,7 +31,8 @@ import {
  * GET /backend/v1/meu-cadastro/visao-geral/indicadores (hook
  * meu_cadastro_visao_geral.js). A tela consome a rota no carregamento e no
  * botão "Atualizar"; os valores fixos abaixo são só o RETRATO DA ÚLTIMA
- * MEDIÇÃO CONHECIDA (17/12/2026), usados enquanto a rota não respondeu ou
+ * MEDIÇÃO CONHECIDA (22/12/2026, base da fila JÁ FILTRADA — sem fornecedor
+ * CardCode F e sem a PF C00140), usados enquanto a rota não respondeu ou
  * quando ela falha — nesse caso o erro aparece e os valores antigos ficam.
  */
 
@@ -45,16 +46,16 @@ interface EtapaReal {
   detalhes: string[]
 }
 
-const DATA_MEDICAO = '17/12/2026'
+const DATA_MEDICAO = '22/12/2026'
 
-/** Retrato da medição de 17/12/2026 — fallback até a rota responder. */
+/** Retrato da medição de 22/12/2026 (fila filtrada) — fallback até a rota responder. */
 const ETAPAS_MEDICAO: EtapaReal[] = [
   {
     numero: 1,
     nome: 'Ignorar inativos e fornecedores',
     status: 'Concluída',
-    valorMedido: '10.259 na fila',
-    detalhes: ['ATA 70 · REVENDA 133 · FINANCEIRO 10.056', '7.819 clientes · 2.440 fornecedores'],
+    valorMedido: '7.818 na fila',
+    detalhes: ['ATA 64 · REVENDA 129 · FINANCEIRO 7.625', '7.818 clientes'],
   },
   {
     numero: 2,
@@ -81,29 +82,29 @@ const ETAPAS_MEDICAO: EtapaReal[] = [
     numero: 5,
     nome: 'Normalizar com nota e semelhança >= 0,90',
     status: 'Pendente',
-    valorMedido: '1.810 com nota emitida e semelhança ≥ 0,90',
+    valorMedido: '1.809 com nota emitida e semelhança ≥ 0,90',
     detalhes: [],
   },
   {
     numero: 6,
     nome: 'Sinalizar não normalizáveis com pedido aberto',
     status: 'Pendente',
-    valorMedido: '1 cliente',
-    detalhes: [],
+    valorMedido: '90 sem retorno da Receita',
+    detalhes: ['rf_situacao vazia'],
   },
   {
     numero: 7,
     nome: 'Sinalizar não normalizáveis / divergentes',
     status: 'Pendente',
-    valorMedido: '841 clientes',
-    detalhes: [],
+    valorMedido: '4.782 com divergência',
+    detalhes: ['n_divergencias >= 1'],
   },
   {
     numero: 8,
     nome: 'Normalizar endereço por CEP',
     status: 'Concluída',
-    valorMedido: '4.501 endereços (17/12) + 1.284 (22/12)',
-    detalhes: ['logradouro 1.117, bairro 196, CEP 154, número 23'],
+    valorMedido: '4.501 endereços (17/12) + 2.047 (22/12)',
+    detalhes: ['logradouro 1.860, bairro 223, CEP 155, número 25'],
   },
   {
     numero: 9,
@@ -116,19 +117,19 @@ const ETAPAS_MEDICAO: EtapaReal[] = [
     numero: 10,
     nome: 'Sinalizar contato vazio ou não normalizável',
     status: 'Pendente',
-    valorMedido: '1.371 clientes',
-    detalhes: [],
+    valorMedido: '6 sem contato algum',
+    detalhes: ['48 sem e-mail e sem celular'],
   },
   {
     numero: 11,
     nome: 'Outros',
     status: 'Pendente',
-    valorMedido: '568 CNPJ cliente e fornecedor; 265 CPF no nome; 916 com telefone compartilhado',
-    detalhes: [],
+    valorMedido: '3.036 sem divergência',
+    detalhes: ['n_divergencias = 0'],
   },
 ]
 
-/** Números de situação do topo — medição de 17/12/2026 (fallback). */
+/** Números de situação do topo — medição de 22/12/2026, fila filtrada (fallback). */
 const SITUACAO_MEDICAO: {
   chave: string
   icone: React.ElementType
@@ -145,16 +146,16 @@ const SITUACAO_MEDICAO: {
     chave: 'cnpj_irregular',
     icone: AlertTriangle,
     label: 'CNPJ irregular ativo',
-    valor: '481',
+    valor: '265',
   },
   {
     chave: 'endereco_cep',
     icone: MapPin,
     label: 'Endereço conferido por CEP',
-    valor: '7.371',
+    valor: '6.761',
   },
-  { chave: 'telefone_ddd', icone: Phone, label: 'Telefone com DDD', valor: '8.808' },
-  { chave: 'celular_ddd', icone: Smartphone, label: 'Celular com DDD', valor: '8.924' },
+  { chave: 'telefone_ddd', icone: Phone, label: 'Telefone com DDD', valor: '7.494' },
+  { chave: 'celular_ddd', icone: Smartphone, label: 'Celular com DDD', valor: '7.594' },
 ]
 
 const ICONES: Record<string, React.ElementType> = {
