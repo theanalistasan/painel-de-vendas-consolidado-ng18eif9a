@@ -604,6 +604,9 @@ export interface DashboardStatsResult {
     ipiTotal?: number
     /** ICMS-ST (imp_13): tributo somado ao valor da nota, não descontado do líquido */
     icmsStTotal?: number
+    /** Quebra do total de impostos por código do SAP (imp_10, imp_13, ...).
+     *  Só os códigos com valor; alimenta a barra empilhada dos Filtros Globais. */
+    impostosPorCodigo?: Record<string, number>
     itensVendidos: number
     documentos: number
     devolucoes: number

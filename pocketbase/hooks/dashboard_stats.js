@@ -1241,15 +1241,21 @@ var __dashboardStatsHandler = (e) => {
       const somaCodigos = codigosImposto
         .map((c) => 'COALESCE(SUM(COALESCE(imp_' + c + ',0)),0)')
         .join(' + ')
+      const porCodigoSql = codigosImposto
+        .map((c, qi) => 'COALESCE(SUM(COALESCE(imp_' + c + ',0)),0) AS q' + qi)
+        .join(', ')
       const impSql =
         'SELECT ' +
         somaCodigos +
         ' AS k, ' +
         'COALESCE(SUM(COALESCE(imp_16,0)),0) AS i, ' +
-        'COALESCE(SUM(COALESCE(imp_13,0)),0) AS j ' +
-        'FROM vendas WHERE ' +
+        'COALESCE(SUM(COALESCE(imp_13,0)),0) AS j, ' +
+        porCodigoSql +
+        ' FROM vendas WHERE ' +
         sqlWhereVendas
-      const impRows = arrayOf(new DynamicModel({ k: '', i: '', j: '' }))
+      const impFields = { k: '', i: '', j: '' }
+      for (let qi = 0; qi < codigosImposto.length; qi++) impFields['q' + qi] = ''
+      const impRows = arrayOf(new DynamicModel(impFields))
       try {
         $app.db().newQuery(impSql).all(impRows)
       } catch (impQueryErr) {
@@ -1259,6 +1265,12 @@ var __dashboardStatsHandler = (e) => {
         kpis.impostosTotal = Math.round(toNum(impRows[0].k) * 100) / 100
         kpis.ipiTotal = toNum(impRows[0].i)
         kpis.icmsStTotal = toNum(impRows[0].j)
+        const porCodigo = {}
+        for (let qi = 0; qi < codigosImposto.length; qi++) {
+          const val = toNum(impRows[0]['q' + qi])
+          if (val) porCodigo['imp_' + codigosImposto[qi]] = Math.round(val * 100) / 100
+        }
+        kpis.impostosPorCodigo = porCodigo
       }
     } catch (impErr) {
       console.warn('dashboard_stats: kpi impostos warning:', impErr)

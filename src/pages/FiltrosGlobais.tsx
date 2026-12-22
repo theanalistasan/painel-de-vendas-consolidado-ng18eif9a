@@ -296,6 +296,38 @@ export default function FiltrosGlobais() {
     ]
   }, [optionsData])
 
+  // Quebra de Impostos Apurados por código do SAP (pedido do Silvio, 22/12/2026).
+  // Uma fatia por código com valor; o total da barra é a soma das fatias.
+  const impostosCodigo = useMemo(() => {
+    const porCodigo = optionsData?.kpis?.impostosPorCodigo || {}
+    const rotulos: Record<string, string> = {
+      imp_10: 'ICMS',
+      imp_13: 'ICMS-ST',
+      imp_16: 'IPI',
+      imp_19: 'PIS',
+      imp_21: 'COFINS',
+    }
+    const cores: Record<string, string> = {
+      imp_10: '#0B6E99',
+      imp_21: '#0D9488',
+      imp_16: '#7C3AED',
+      imp_19: '#F59E0B',
+      imp_13: '#BE123C',
+    }
+    const fatias = Object.keys(porCodigo)
+      .map((k) => ({
+        codigo: k,
+        nome: rotulos[k] || 'Imposto ' + k.replace('imp_', ''),
+        valor: Number(porCodigo[k]) || 0,
+        fill: cores[k] || '#94A3B8',
+      }))
+      .filter((f) => f.valor > 0)
+      .sort((a, b) => b.valor - a.valor)
+    const linha: Record<string, number> = {}
+    for (let i = 0; i < fatias.length; i++) linha[fatias[i].nome] = fatias[i].valor
+    return { fatias, linha }
+  }, [optionsData])
+
   // Multi-ano: quando a seleção de Ano (ou a janela dataDe→dataAte) cobre 2+ anos,
   // o card "Valores Consolidados" troca as barras por métrica por barras VERTICAIS
   // POR ANO (uma barra por ano, uma série cor por métrica), com o MESMO critério
@@ -574,7 +606,7 @@ export default function FiltrosGlobais() {
           comparáveis entre si no mesmo eixo), logo abaixo dos dashs existentes */}
       <ChartCard
         title="Valores Consolidados (KPIs das Visões)"
-        description={`Valores do período/filtros ativos — mesmos títulos e valores do quadro do JP-Class. Os três últimos (${TITULO_FRETE}, ${TITULO_IPI} e ${TITULO_ICMS_ST}) são tributos e custos que a nota SOMA ao valor e que a fórmula do Líquido NÃO desconta: por isso têm barra própria e não entram em ${TITULO_IMPOSTOS_TOTAL}.`}
+        description={`Valores do período/filtros ativos — mesmos títulos e valores do quadro do JP-Class. ${TITULO_FRETE} é custo que a nota soma ao valor e a fórmula do Líquido não desconta; ${TITULO_IPI} e ${TITULO_ICMS_ST} JÁ ESTÃO dentro de ${TITULO_IMPOSTOS_TOTAL} (são dois dos códigos que a nota soma e o Líquido desconta, por isso aparecem lá e aqui).`}
         icon={DollarSign}
         iconColor="text-[#0B6E99]"
       >
@@ -711,6 +743,96 @@ export default function FiltrosGlobais() {
           </ResponsiveContainer>
         )}
       </ChartCard>
+
+      {/* Impostos Apurados quebrados por código do SAP (pedido do Silvio,
+          22/12/2026): uma barra empilhada com uma cor por tributo, mais a
+          tabela com o valor de cada faixa. As fatias vêm de kpis.impostosPorCodigo
+          e somam o total de Impostos Apurados. */}
+      {impostosCodigo.fatias.length > 0 && (
+        <ChartCard
+          title="Impostos Apurados por tributo"
+          description="Composição do total de Impostos Apurados: uma faixa por código de tributo do SAP com valor no período. A soma das faixas é o total da barra Impostos Apurados (Total)."
+          icon={DollarSign}
+          iconColor="text-[#DC2626]"
+        >
+          <div className="h-40 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart
+                data={[impostosCodigo.linha]}
+                layout="vertical"
+                margin={{ top: 10, right: 16, left: 10, bottom: 10 }}
+                barCategoryGap="25%"
+              >
+                <CartesianGrid strokeDasharray="3 3" stroke="#F1F5F9" horizontal={false} />
+                <XAxis
+                  type="number"
+                  tickLine={false}
+                  axisLine={{ stroke: '#E2E8F0' }}
+                  tick={{ fill: '#64748B', fontSize: 11 }}
+                  tickFormatter={(val) => {
+                    const n = Number(val)
+                    if (Math.abs(n) >= 1_000_000) return `R$ ${(n / 1_000_000).toFixed(1)}M`
+                    if (Math.abs(n) >= 1_000) return `R$ ${(n / 1_000).toFixed(0)}k`
+                    return `R$ ${n}`
+                  }}
+                />
+                <YAxis type="category" dataKey="name" hide />
+                <Tooltip
+                  cursor={{ fill: 'rgba(148, 163, 184, 0.15)' }}
+                  formatter={(val: number | string | undefined, name: string) => [
+                    formatCurrency(Number(val) || 0),
+                    String(name),
+                  ]}
+                  contentStyle={tooltipContentStyle}
+                />
+                <Legend wrapperStyle={{ fontSize: 11, fontWeight: 600 }} />
+                {impostosCodigo.fatias.map((f) => (
+                  <Bar
+                    key={f.codigo}
+                    dataKey={f.nome}
+                    stackId="impostos"
+                    fill={f.fill}
+                    maxBarSize={48}
+                  />
+                ))}
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+          <div className="mt-3 overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="text-slate-500">
+                  <th className="text-left font-semibold py-1">Tributo</th>
+                  <th className="text-right font-semibold py-1">Valor (R$)</th>
+                  <th className="text-right font-semibold py-1">% do total</th>
+                </tr>
+              </thead>
+              <tbody>
+                {impostosCodigo.fatias.map((f) => {
+                  const total = impostosCodigo.fatias.reduce((s, x) => s + x.valor, 0)
+                  return (
+                    <tr key={f.codigo} className="border-t border-slate-100">
+                      <td className="py-1 flex items-center gap-2">
+                        <span
+                          className="inline-block h-2 w-2 rounded-full shrink-0"
+                          style={{ backgroundColor: f.fill }}
+                        />
+                        {f.nome}
+                      </td>
+                      <td className="py-1 text-right tabular-nums">{formatCurrency(f.valor)}</td>
+                      <td className="py-1 text-right tabular-nums">
+                        {total > 0
+                          ? ((f.valor / total) * 100).toFixed(1).replace('.', ',') + '%'
+                          : '—'}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        </ChartCard>
+      )}
     </div>
   )
 }
