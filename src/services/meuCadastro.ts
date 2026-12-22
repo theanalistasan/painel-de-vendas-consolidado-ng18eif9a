@@ -1,5 +1,41 @@
 import pb from '@/lib/pocketbase/client'
-import { safeAuthRefresh, withAuthRetry } from '@/lib/pocketbase/auth-session'
+import { ensureAuthToken, safeAuthRefresh, withAuthRetry } from '@/lib/pocketbase/auth-session'
+
+/** Indicadores da Visão geral calculados no servidor (hook). */
+export interface IndicadorCartao {
+  chave: string
+  label: string
+  valor: string
+  detalhe?: string
+}
+
+export interface IndicadorEtapaCalculada {
+  numero: number
+  nome: string
+  status: 'Concluída' | 'Pendente'
+  valorMedido: string
+  detalhes: string[]
+}
+
+export interface VisaoGeralIndicadores {
+  calculado_em: string
+  cartoes: IndicadorCartao[]
+  etapas: IndicadorEtapaCalculada[]
+  totais: { concluidas: number; pendentes: number }
+  base?: { total: number; porArea: Record<string, number> }
+}
+
+/**
+ * GET /backend/v1/meu-cadastro/visao-geral/indicadores — o servidor calcula os
+ * 5 cartões e as 11 etapas a partir das coleções reais (pendencia_cadastro -
+ * que responde 403 no REST -, tipos_cliente). O frontend não calcula nada.
+ */
+export async function fetchVisaoGeralIndicadores(): Promise<VisaoGeralIndicadores> {
+  await ensureAuthToken()
+  return await pb.send<VisaoGeralIndicadores>('/backend/v1/meu-cadastro/visao-geral/indicadores', {
+    method: 'GET',
+  })
+}
 
 /**
  * Meu Cadastro Roland — Camada de dados (Ciclo 1).

@@ -1,7 +1,8 @@
-import React from 'react'
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import {
   ClipboardCheck,
   Inbox,
@@ -14,17 +15,24 @@ import {
   Phone,
   Smartphone,
   Database,
+  RefreshCw,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import {
+  fetchVisaoGeralIndicadores,
+  type IndicadorCartao,
+  type IndicadorEtapaCalculada,
+} from '@/services/meuCadastro'
 
 /**
  * Meu Cadastro Roland — Visão geral.
  *
- * Exibe as 11 ETAPAS REAIS do plano de reconciliação cadastral com os valores
- * da medição real de 17/12/2026 — fixos no código, conforme decisão explícita
- * do Silvio ("Estes valores são a medição real de 17/12/2026 e podem estar no
- * código — não recalcule nem invente número"). A tela não lê de coleção e não
- * recalcula nada.
+ * Exibe as 11 ETAPAS e os 5 CARTÕES calculados NO SERVIDOR por
+ * GET /backend/v1/meu-cadastro/visao-geral/indicadores (hook
+ * meu_cadastro_visao_geral.js). A tela consome a rota no carregamento e no
+ * botão "Atualizar"; os valores fixos abaixo são só o RETRATO DA ÚLTIMA
+ * MEDIÇÃO CONHECIDA (17/12/2026), usados enquanto a rota não respondeu ou
+ * quando ela falha — nesse caso o erro aparece e os valores antigos ficam.
  */
 
 type StatusEtapa = 'Concluída' | 'Pendente'
@@ -39,7 +47,8 @@ interface EtapaReal {
 
 const DATA_MEDICAO = '17/12/2026'
 
-const ETAPAS: EtapaReal[] = [
+/** Retrato da medição de 17/12/2026 — fallback até a rota responder. */
+const ETAPAS_MEDICAO: EtapaReal[] = [
   {
     numero: 1,
     nome: 'Ignorar inativos e fornecedores',
@@ -119,17 +128,50 @@ const ETAPAS: EtapaReal[] = [
   },
 ]
 
-/** Números de situação do topo — medição de 17/12/2026. */
-const SITUACAO = [
-  { icone: Users, label: 'Clientes ativos', valor: '6.848 cCustomer + 3.435 cLid' },
-  { icone: AlertTriangle, label: 'CNPJ irregular ativo', valor: '131' },
-  { icone: MapPin, label: 'Endereço conferido por CEP', valor: '5.422' },
-  { icone: Phone, label: 'Telefone com DDD', valor: '10.194' },
-  { icone: Smartphone, label: 'Celular com DDD', valor: '4.723' },
+/** Números de situação do topo — medição de 17/12/2026 (fallback). */
+const SITUACAO_MEDICAO: {
+  chave: string
+  icone: React.ElementType
+  label: string
+  valor: string
+}[] = [
+  {
+    chave: 'clientes_ativos',
+    icone: Users,
+    label: 'Clientes ativos',
+    valor: '6.848 cCustomer + 3.435 cLid',
+  },
+  { chave: 'cnpj_irregular', icone: AlertTriangle, label: 'CNPJ irregular ativo', valor: '131' },
+  { chave: 'endereco_cep', icone: MapPin, label: 'Endereço conferido por CEP', valor: '5.422' },
+  { chave: 'telefone_ddd', icone: Phone, label: 'Telefone com DDD', valor: '10.194' },
+  { chave: 'celular_ddd', icone: Smartphone, label: 'Celular com DDD', valor: '4.723' },
 ]
 
-const etapasConcluidas = ETAPAS.filter((e) => e.status === 'Concluída')
-const etapasPendentes = ETAPAS.filter((e) => e.status === 'Pendente')
+const ICONES: Record<string, React.ElementType> = {
+  clientes_ativos: Users,
+  cnpj_irregular: AlertTriangle,
+  endereco_cep: MapPin,
+  telefone_ddd: Phone,
+  celular_ddd: Smartphone,
+}
+
+/** Formata ISO do cálculo para dd/mm/aaaa hh:mm (pt-BR, hora local). */
+function formatarCalculadoEm(iso: string): string {
+  const d = new Date(iso)
+  if (isNaN(d.getTime())) return iso
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return (
+    pad(d.getDate()) +
+    '/' +
+    pad(d.getMonth() + 1) +
+    '/' +
+    d.getFullYear() +
+    ' ' +
+    pad(d.getHours()) +
+    ':' +
+    pad(d.getMinutes())
+  )
+}
 
 const StatusBadge: React.FC<{ status: StatusEtapa }> = ({ status }) => {
   const concluida = status === 'Concluída'
@@ -187,6 +229,72 @@ const PAGINAS_FUTURAS = [
 ]
 
 const MeuCadastroVisaoGeral: React.FC = () => {
+  // Valores exibidos: começam no retrato da medição e são substituídos pelo
+  // que a rota devolver. Se a rota falhar, os valores anteriores ficam.
+  const [cartoes, setCartoes] = useState<IndicadorCartao[]>(
+    SITUACAO_MEDICAO.map((s) => ({ chave: s.chave, label: s.label, valor: s.valor })),
+  )
+  const [etapas, setEtapas] = useState<EtapaReal[]>(ETAPAS_MEDICAO)
+  const [calculadoEm, setCalculadoEm] = useState<string>('')
+  const [carregando, setCarregando] = useState<boolean>(false)
+  const [erro, setErro] = useState<string>('')
+  const [jaCalculou, setJaCalculou] = useState<boolean>(false)
+
+  const atualizar = useCallback(async () => {
+    setCarregando(true)
+    setErro('')
+    try {
+      const r = await fetchVisaoGeralIndicadores()
+      if (Array.isArray(r.cartoes) && r.cartoes.length > 0) {
+        setCartoes(r.cartoes)
+      }
+      if (Array.isArray(r.etapas) && r.etapas.length > 0) {
+        setEtapas(
+          r.etapas.map((e: IndicadorEtapaCalculada) => ({
+            numero: e.numero,
+            nome: e.nome,
+            status: e.status,
+            valorMedido: e.valorMedido,
+            detalhes: Array.isArray(e.detalhes) ? e.detalhes : [],
+          })),
+        )
+      }
+      if (r.calculado_em) setCalculadoEm(r.calculado_em)
+      setJaCalculou(true)
+    } catch (err: unknown) {
+      const msg =
+        err && typeof err === 'object' && 'message' in err
+          ? String((err as { message?: string }).message || '')
+          : ''
+      setErro(
+        msg || 'Não foi possível atualizar os indicadores. Os valores anteriores foram mantidos.',
+      )
+    } finally {
+      setCarregando(false)
+    }
+  }, [])
+
+  // Consome a rota no carregamento da tela.
+  useEffect(() => {
+    void atualizar()
+  }, [atualizar])
+
+  const cartoesExibicao = useMemo(
+    () =>
+      cartoes.map((c) => ({
+        ...c,
+        icone: ICONES[c.chave] || Database,
+      })),
+    [cartoes],
+  )
+
+  const etapasConcluidas = etapas.filter((e) => e.status === 'Concluída')
+  const etapasPendentes = etapas.filter((e) => e.status === 'Pendente')
+
+  const dataLabel = calculadoEm
+    ? 'Cálculo de ' + formatarCalculadoEm(calculadoEm)
+    : 'Medição de ' + DATA_MEDICAO
+
   return (
     <div className="space-y-6 w-full min-w-0 overflow-x-hidden">
       {/* Cabeçalho */}
@@ -201,16 +309,38 @@ const MeuCadastroVisaoGeral: React.FC = () => {
             className="text-[11px] font-bold bg-slate-50 text-slate-600 border-slate-200 gap-1.5"
           >
             <CalendarDays className="w-3.5 h-3.5" aria-hidden="true" />
-            Medição de {DATA_MEDICAO}
+            {dataLabel}
           </Badge>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => void atualizar()}
+            disabled={carregando}
+            className="h-7 gap-1.5 text-xs font-semibold"
+          >
+            <RefreshCw
+              className={cn('w-3.5 h-3.5', carregando && 'animate-spin')}
+              aria-hidden="true"
+            />
+            {carregando ? 'Atualizando…' : 'Atualizar'}
+          </Button>
         </div>
         <p className="text-sm text-slate-500 max-w-3xl">
-          Painel das 11 etapas reais do plano de reconciliação cadastral, com os valores da medição
-          de {DATA_MEDICAO}.
+          Painel das 11 etapas do plano de reconciliação cadastral, calculado no servidor a partir
+          das coleções reais (fila de pendências e base de tipos de cliente).
         </p>
+        {erro && (
+          <div
+            role="alert"
+            className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700"
+          >
+            {erro}
+          </div>
+        )}
       </div>
 
-      {/* Situação atual — 5 números da medição */}
+      {/* Situação atual — 5 números */}
       <Card className="rounded-xl border border-gray-200 bg-white">
         <CardHeader className="pb-2">
           <CardTitle className="text-sm font-extrabold text-slate-900 flex items-center gap-2 tracking-tight">
@@ -218,14 +348,15 @@ const MeuCadastroVisaoGeral: React.FC = () => {
             Situação da base cadastral
           </CardTitle>
           <CardDescription className="text-xs text-slate-500">
-            Medição de {DATA_MEDICAO} — plano de reconciliação cadastral.
+            {jaCalculou ? 'Calculado no servidor' : 'Retrato da medição de ' + DATA_MEDICAO}
+            {calculadoEm ? ' em ' + formatarCalculadoEm(calculadoEm) : ''}.
           </CardDescription>
         </CardHeader>
         <CardContent className="pt-0">
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3">
-            {SITUACAO.map(({ icone: Icone, label, valor }) => (
+            {cartoesExibicao.map(({ chave, icone: Icone, label, valor, detalhe }) => (
               <div
-                key={label}
+                key={chave}
                 className="rounded-xl border border-slate-100 bg-slate-50/60 px-3.5 py-3"
               >
                 <div className="flex items-center gap-1.5 mb-1">
@@ -235,6 +366,7 @@ const MeuCadastroVisaoGeral: React.FC = () => {
                   </p>
                 </div>
                 <p className="text-sm font-extrabold text-[#0B6E99] break-words">{valor}</p>
+                {detalhe && <p className="text-[10px] text-slate-400 mt-0.5">{detalhe}</p>}
               </div>
             ))}
           </div>
