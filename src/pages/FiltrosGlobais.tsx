@@ -306,6 +306,13 @@ export default function FiltrosGlobais() {
       imp_16: 'IPI',
       imp_19: 'PIS',
       imp_21: 'COFINS',
+      imp_24: 'ISS',
+      imp_25: 'ICMS Operação Interestadual',
+      imp_26: 'ICMS Remetente',
+      imp_27: 'ICMS Destinatário',
+      imp_40: 'CBS',
+      imp_41: 'IBS-UF',
+      imp_42: 'IBS-Municipal',
     }
     const cores: Record<string, string> = {
       imp_10: '#0B6E99',
@@ -313,6 +320,10 @@ export default function FiltrosGlobais() {
       imp_16: '#7C3AED',
       imp_19: '#F59E0B',
       imp_13: '#BE123C',
+      imp_25: '#0369A1',
+      imp_26: '#0284C7',
+      imp_27: '#0EA5E9',
+      imp_24: '#64748B',
     }
     const fatias = Object.keys(porCodigo)
       .map((k) => ({
