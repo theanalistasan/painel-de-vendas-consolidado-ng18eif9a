@@ -709,11 +709,25 @@ export default function DashboardCanais() {
         const temLiquido =
           row.valor_liquido !== null && row.valor_liquido !== undefined && row.valor_liquido !== ''
         const liq = Number(row.valor_liquido)
+        // Despesas acessórias: resíduo entre o Sem Frete e a mercadoria, já
+        // descontados os tributos que a nota soma por fora (IPI e ICMS-ST).
+        // Devolve '' quando falta algum dos valores, em vez de gravar 0 falso.
+        const calcularDespesas = () => {
+          const merc = Number(row.total_linha)
+          const ipi = Number(row.imp_16)
+          const st = Number(row.imp_13)
+          if (!temValores || isNaN(semFrete) || isNaN(merc)) return ''
+          return semFrete - merc - (isNaN(ipi) ? 0 : ipi) - (isNaN(st) ? 0 : st)
+        }
         return {
           ...row,
           frete_calculado: temValores && !isNaN(novo) && !isNaN(semFrete) ? novo - semFrete : '',
           impostos_total:
             temValores && temLiquido && !isNaN(semFrete) && !isNaN(liq) ? semFrete - liq : '',
+          // Despesas acessórias: o resíduo que a nota cobra fora da mercadoria
+          // e dos tributos. Sem Frete − Mercadoria − IPI − ICMS-ST. No XML
+          // isso corresponde ao vOutro (ex.: NF 88476 tem vOutro 385,59).
+          despesas_acessorias: calcularDespesas(),
         }
       })
 

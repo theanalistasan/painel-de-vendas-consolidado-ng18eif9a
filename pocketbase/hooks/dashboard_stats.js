@@ -1108,6 +1108,9 @@ var __dashboardStatsHandler = (e) => {
       totalNfNovo: 0,
       custoTotal: 0,
       impostosTotal: 0,
+      freteTotal: 0,
+      ipiTotal: 0,
+      icmsStTotal: 0,
       itensVendidos: 0,
       documentos: 0,
       devolucoes: 0,
@@ -1173,11 +1176,15 @@ var __dashboardStatsHandler = (e) => {
       if (nfRows.length > 0) {
         kpis.totalNfSemFrete = toNum(nfRows[0].f)
         kpis.totalNfNovo = toNum(nfRows[0].g)
+        // Frete = Bruto - Sem Frete. O total_nf_novo (vNF) soma o vFrete e o
+        // total_nf_sem_frete nao, entao a diferenca e o frete rateado por linha.
+        kpis.freteTotal = Math.round((kpis.totalNfNovo - kpis.totalNfSemFrete) * 100) / 100
         // Total de impostos apurados = Sem Frete - Liquido (pedido do Silvio,
         // 05/12/2026: barra de TOTAIS DE IMPOSTOS nos Filtros Globais, e NAO
         // de IBS/CBS). E' a mesma derivacao do relatorio: a formula do liquido
-        // subtrai exatamente ICMS+IPI+PIS+COFINS (o <vTotTrib> do XML), entao
-        // a diferenca e o total apurado.
+        // subtrai exatamente os codigos imp_10..imp_39, entao a diferenca e o
+        // total apurado. LIMITACAO CONHECIDA: linha com imp_* zerado e
+        // valor_liquido = 0 entra aqui com o sem-frete inteiro como imposto.
         kpis.impostosTotal = Math.round((kpis.totalNfSemFrete - kpis.valorLiquido) * 100) / 100
       }
     } catch (nfErr) {
@@ -1203,6 +1210,58 @@ var __dashboardStatsHandler = (e) => {
       }
     } catch (custoErr) {
       console.warn('dashboard_stats: kpi custo_total warning:', custoErr)
+    }
+
+    // Impostos apurados, IPI e ICMS-ST saem dos CODIGOS do SAP (imp_*), nao
+    // da diferenca Sem Frete - Liquido. Silvio confirmou em 22/12/2026 que o
+    // codigo 13 e ICMS-ST; a formula do liquido subtrai imp_10..imp_39 e deixa
+    // 40/41/42 (IBS/CBS) de fora — mesma regra do netsales_backfill_impostos.
+    // Por que trocar a conta: `sem_frete - liquido` somava como imposto o
+    // sem-frete INTEIRO das linhas que tem imp_* zerado e valor_liquido = 0
+    // (478 linhas, R$ 630.998,31 em 2026). Somando os codigos, linha sem
+    // tributo apurado contribui 0 em vez de inflar a barra.
+    // Cobertura atual mede 86% das linhas de NF de 2026 — o resto entra como 0.
+    // try/catch defensivo: se a coluna faltar, o KPI fica 0 sem derrubar nada.
+    try {
+      const codigosImposto = [
+        '10',
+        '13',
+        '16',
+        '19',
+        '21',
+        '24',
+        '25',
+        '26',
+        '27',
+        '28',
+        '29',
+        '30',
+        '39',
+      ]
+      const somaCodigos = codigosImposto
+        .map((c) => 'COALESCE(SUM(COALESCE(imp_' + c + ',0)),0)')
+        .join(' + ')
+      const impSql =
+        'SELECT ' +
+        somaCodigos +
+        ' AS k, ' +
+        'COALESCE(SUM(COALESCE(imp_16,0)),0) AS i, ' +
+        'COALESCE(SUM(COALESCE(imp_13,0)),0) AS j ' +
+        'FROM vendas WHERE ' +
+        sqlWhereVendas
+      const impRows = arrayOf(new DynamicModel({ k: '', i: '', j: '' }))
+      try {
+        $app.db().newQuery(impSql).all(impRows)
+      } catch (impQueryErr) {
+        console.error('dashboard_stats: kpi impostos por codigo falhou:', impQueryErr)
+      }
+      if (impRows.length > 0) {
+        kpis.impostosTotal = Math.round(toNum(impRows[0].k) * 100) / 100
+        kpis.ipiTotal = toNum(impRows[0].i)
+        kpis.icmsStTotal = toNum(impRows[0].j)
+      }
+    } catch (impErr) {
+      console.warn('dashboard_stats: kpi impostos warning:', impErr)
     }
 
     // ============================================================
@@ -1317,6 +1376,22 @@ var __dashboardStatsHandler = (e) => {
           )
           .all(nfRowsAno)
 
+        // IPI (imp_16) e ICMS-ST (imp_13) por ano: tributos "por fora",
+        // barra propria em cada ano. De-para confirmado em 22/12/2026.
+        // Impostos por CODIGO do SAP no ano: inclui ICMS/IPI/PIS/COFINS/ST etc,
+        // sem os codigos 40/41/42 (IBS/CBS) — mesma regra do backfill.
+        // IPI (imp_16) e ICMS-ST (imp_13) saem tambem soltos para as barras.
+        const impRowsAno = arrayOf(new DynamicModel({ k: '', i: '', j: '' }))
+        $app
+          .db()
+          .newQuery(
+            'SELECT COALESCE(SUM(COALESCE(imp_10,0)+COALESCE(imp_13,0)+COALESCE(imp_16,0)+COALESCE(imp_19,0)+COALESCE(imp_21,0)+COALESCE(imp_24,0)+COALESCE(imp_25,0)+COALESCE(imp_26,0)+COALESCE(imp_27,0)+COALESCE(imp_28,0)+COALESCE(imp_29,0)+COALESCE(imp_30,0)+COALESCE(imp_39,0)),0) AS k, ' +
+              'COALESCE(SUM(COALESCE(imp_16,0)),0) AS i, ' +
+              'COALESCE(SUM(COALESCE(imp_13,0)),0) AS j FROM vendas WHERE ' +
+              whereAno,
+          )
+          .all(impRowsAno)
+
         porAno.push({
           ano: String(y),
           valor_total_mercadorias: linhaRowsAno.length > 0 ? toNum(linhaRowsAno[0].a) : 0,
@@ -1324,6 +1399,14 @@ var __dashboardStatsHandler = (e) => {
           total_nf_sem_frete: nfRowsAno.length > 0 ? toNum(nfRowsAno[0].f) : 0,
           total_nf_novo: nfRowsAno.length > 0 ? toNum(nfRowsAno[0].g) : 0,
           custo_total: linhaRowsAno.length > 0 ? toNum(linhaRowsAno[0].c) : 0,
+          frete_total:
+            nfRowsAno.length > 0
+              ? Math.round((toNum(nfRowsAno[0].g) - toNum(nfRowsAno[0].f)) * 100) / 100
+              : 0,
+          ipi_total: impRowsAno.length > 0 ? toNum(impRowsAno[0].i) : 0,
+          icms_st_total: impRowsAno.length > 0 ? toNum(impRowsAno[0].j) : 0,
+          impostos_total:
+            impRowsAno.length > 0 ? Math.round(toNum(impRowsAno[0].k) * 100) / 100 : 0,
         })
       }
     } catch (porAnoErr) {

@@ -207,9 +207,19 @@ export const RELATORIO_COLUMNS: ColumnDef[] = [
   // Por isso as duas colunas abaixo: a diferença entre elas é o frete.
   {
     key: 'frete_calculado',
-    label: 'Frete / Desp. Acessórias',
+    label: 'Frete',
     type: 'currency',
     sortKey: 'frete_calculado',
+    align: 'right',
+  },
+  // Despesas acessórias da NF: o que o fornecedor cobra na nota e não é
+  // mercadoria nem tributo (vOutro do XML). Sem campo na base — derivado na
+  // linha como Sem Frete − Mercadoria − IPI − ICMS-ST, que é o resíduo real.
+  {
+    key: 'despesas_acessorias',
+    label: 'Despesas Acessórias',
+    type: 'currency',
+    sortKey: 'despesas_acessorias',
     align: 'right',
   },
   // ── Demais colunas da base que ainda não saíam no relatório ──

@@ -598,6 +598,12 @@ export interface DashboardStatsResult {
     custoTotal: number
     /** Total de impostos apurados = Sem Frete − Líquido (NÃO inclui IBS/CBS) */
     impostosTotal: number
+    /** Frete = Valor Total (Bruto) − Valor Total (Sem Frete) */
+    freteTotal?: number
+    /** IPI (imp_16): tributo somado ao valor da nota, não descontado do líquido */
+    ipiTotal?: number
+    /** ICMS-ST (imp_13): tributo somado ao valor da nota, não descontado do líquido */
+    icmsStTotal?: number
     itensVendidos: number
     documentos: number
     devolucoes: number

@@ -140,6 +140,9 @@ export interface VendaConsolidada extends RecordModel {
   /** Derivado no export: Valor Total (Sem Frete) − Valor Líquido (NET).
    *  É o total de impostos apurados na nota. */
   impostos_total?: number | string
+  /** Derivado no export: Sem Frete − Mercadoria − IPI − ICMS-ST. É o resíduo
+   *  que a nota cobra fora da mercadoria e dos tributos (vOutro do XML). */
+  despesas_acessorias?: number | string
 }
 
 export interface FilterState {
@@ -178,7 +181,7 @@ export interface VendaGrupoMensal {
   grupos: Array<{ grupo: string; total: number }>
 }
 
-/** Breakdown por ano dos 5 KPIs de valor (resposta de /backend/v1/dashboard/stats) */
+/** Breakdown por ano dos KPIs de valor (resposta de /backend/v1/dashboard/stats) */
 export interface DashboardPorAnoItem {
   ano: string
   valor_total_mercadorias: number
@@ -186,6 +189,12 @@ export interface DashboardPorAnoItem {
   total_nf_sem_frete: number
   total_nf_novo: number
   custo_total: number
+  /** Frete do ano = total_nf_novo − total_nf_sem_frete */
+  frete_total?: number
+  /** IPI do ano (imp_16) */
+  ipi_total?: number
+  /** ICMS-ST do ano (imp_13) */
+  icms_st_total?: number
 }
 
 export interface VendaHistoricoPeriodo {

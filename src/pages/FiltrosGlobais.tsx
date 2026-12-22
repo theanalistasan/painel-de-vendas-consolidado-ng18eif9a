@@ -19,6 +19,9 @@ import {
   TITULO_VALOR_MERCADORIA,
   TITULO_CUSTO_TOTAL,
   TITULO_IMPOSTOS_TOTAL,
+  TITULO_FRETE,
+  TITULO_IPI,
+  TITULO_ICMS_ST,
 } from '@/lib/valor-titulos'
 import {
   ResponsiveContainer,
@@ -272,6 +275,24 @@ export default function FiltrosGlobais() {
         value: Number(kpis.impostosTotal) || 0,
         fill: '#DC2626',
       },
+      // Tributos "por fora" e frete: nao entram em Impostos Apurados porque a
+      // nota os SOMA ao valor (vNF = vProd + vIPI + vST + vFrete + vOutro - vDesc)
+      // e a formula do Liquido nao os desconta. Pedido do Silvio 21-22/12/2026.
+      {
+        name: TITULO_FRETE,
+        value: Number(kpis.freteTotal) || 0,
+        fill: '#0891B2',
+      },
+      {
+        name: TITULO_IPI,
+        value: Number(kpis.ipiTotal) || 0,
+        fill: '#7C3AED',
+      },
+      {
+        name: TITULO_ICMS_ST,
+        value: Number(kpis.icmsStTotal) || 0,
+        fill: '#BE123C',
+      },
     ]
   }, [optionsData])
 
@@ -301,6 +322,9 @@ export default function FiltrosGlobais() {
         [TITULO_VALOR_TOTAL_SEM_FRETE]: Number(item.total_nf_sem_frete) || 0,
         [TITULO_VALOR_TOTAL_BRUTO]: Number(item.total_nf_novo) || 0,
         [TITULO_CUSTO_TOTAL]: Number(item.custo_total) || 0,
+        [TITULO_FRETE]: Number(item.frete_total) || 0,
+        [TITULO_IPI]: Number(item.ipi_total) || 0,
+        [TITULO_ICMS_ST]: Number(item.icms_st_total) || 0,
       }))
       .sort((a, b) => Number(a.ano) - Number(b.ano))
   }, [optionsData])
@@ -622,6 +646,15 @@ export default function FiltrosGlobais() {
                 radius={[4, 4, 0, 0]}
                 maxBarSize={32}
               />
+              <Bar
+                dataKey={TITULO_IMPOSTOS_TOTAL}
+                fill="#DC2626"
+                radius={[4, 4, 0, 0]}
+                maxBarSize={32}
+              />
+              <Bar dataKey={TITULO_FRETE} fill="#0891B2" radius={[4, 4, 0, 0]} maxBarSize={32} />
+              <Bar dataKey={TITULO_IPI} fill="#7C3AED" radius={[4, 4, 0, 0]} maxBarSize={32} />
+              <Bar dataKey={TITULO_ICMS_ST} fill="#BE123C" radius={[4, 4, 0, 0]} maxBarSize={32} />
             </BarChart>
           </ResponsiveContainer>
         ) : (
