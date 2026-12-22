@@ -317,7 +317,7 @@ export default function FiltrosGlobais() {
     const fatias = Object.keys(porCodigo)
       .map((k) => ({
         codigo: k,
-        nome: rotulos[k] || 'Imposto ' + k.replace('imp_', ''),
+        nome: rotulos[k] || k.replace('imp_', ''),
         valor: Number(porCodigo[k]) || 0,
         fill: cores[k] || '#94A3B8',
       }))
