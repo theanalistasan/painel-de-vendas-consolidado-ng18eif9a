@@ -19,15 +19,23 @@
 // DynamicModel: shape explícito, campos numéricos inicializados como '' e
 // convertidos em JS (toNum) — nunca 0/0.0 no shape (int64 no Go).
 //
-// Semântica de cada indicador (documentada no próprio retorno, em `detalhe`):
+// RÉGUA DAS ETAPAS (corrigida em 22/12/2026, pedido Silvio/Matrix):
+//   status 'Concluída' = etapa JÁ EXECUTADA, com o valor medido do que foi
+//   feito (resultado da execução, não condição derivada da fila). As 6
+//   executadas são 1, 2, 3, 4, 8 e 9 — os valores abaixo vêm das execuções
+//   (17/12 e 22/12/2026). As pendentes (5, 6, 7, 10, 11) continuam medindo a
+//   fila atual. Antes o status saía de "pendencias > 0", o que derrubava
+//   E2/E3/E4/E8/E9 para Pendente.
+//
+// Semântica dos cartões (documentada no próprio retorno, em `detalhe`):
 //   - Clientes ativos ........ tipos_cliente com status_cadastro Ativo:
 //                               tipo_pn 'Cliente' + 'Cliente potencial'
-//   - CNPJ irregular ativo .... rf_situacao em BAIXADA / INAPTA / SUSPENSA
+//   - CNPJ irregular ativo .... rf_situacao em BAIXADA / INAPTA / SUSPENSA,
+//                               separado por tipo de CardCode:
+//                               'C...' = cliente, 'F...' = fornecedor
 //   - Endereço conferido por CEP  div_cep = 'N' (CEP SAP confere com a Receita)
 //   - Telefone com DDD ........ sap_telefone com 10 ou 11 dígitos
 //   - Celular com DDD ......... campo celular com 10 ou 11 dígitos
-// Etapas: cada uma tem um valor medido e um número de pendências; status =
-// 'Concluída' quando não há pendência (0) e 'Pendente' quando há.
 
 routerAdd(
   'GET',
@@ -61,11 +69,19 @@ routerAdd(
       col +
       ",''),'(',''),')',''),'-',''),' ',''),'.',''))"
 
+    // Tipo do registro pelo primeiro caractere do CardCode: 'C...' = cliente,
+    // 'F...' = fornecedor (base SAP da fila).
+    const tipoCard = (letra) => "UPPER(SUBSTR(TRIM(COALESCE(card_code,'')),1,1)) = '" + letra + "'"
+
     let total = 0
     let aata = 0
     let revenda = 0
     let financeiro = 0
+    let clientes = 0
+    let fornecedores = 0
     let irregular = 0
+    let irregularC = 0
+    let irregularF = 0
     let semRetorno = 0
     let semEmailCelular = 0
     let divNome = 0
@@ -85,7 +101,11 @@ routerAdd(
           aata: '',
           revenda: '',
           financeiro: '',
+          clientes: '',
+          fornecedores: '',
           irregular: '',
+          irregular_c: '',
+          irregular_f: '',
           sem_retorno: '',
           sem_email_celular: '',
           div_nome: '',
@@ -99,6 +119,8 @@ routerAdd(
           sem_contato: '',
         }),
       )
+      const irregularSql =
+        "UPPER(TRIM(COALESCE(rf_situacao,''))) IN ('BAIXADA','INAPTA','SUSPENSA')"
       $app
         .db()
         .newQuery(
@@ -106,7 +128,25 @@ routerAdd(
             "SUM(CASE WHEN COALESCE(area,'') = 'ATA' THEN 1 ELSE 0 END) AS aata, " +
             "SUM(CASE WHEN COALESCE(area,'') = 'REVENDA' THEN 1 ELSE 0 END) AS revenda, " +
             "SUM(CASE WHEN COALESCE(area,'') = 'FINANCEIRO' OR COALESCE(area,'') = '' THEN 1 ELSE 0 END) AS financeiro, " +
-            "SUM(CASE WHEN UPPER(TRIM(COALESCE(rf_situacao,''))) IN ('BAIXADA','INAPTA','SUSPENSA') THEN 1 ELSE 0 END) AS irregular, " +
+            'SUM(CASE WHEN ' +
+            tipoCard('C') +
+            ' THEN 1 ELSE 0 END) AS clientes, ' +
+            'SUM(CASE WHEN ' +
+            tipoCard('F') +
+            ' THEN 1 ELSE 0 END) AS fornecedores, ' +
+            'SUM(CASE WHEN ' +
+            irregularSql +
+            ' THEN 1 ELSE 0 END) AS irregular, ' +
+            'SUM(CASE WHEN ' +
+            irregularSql +
+            ' AND ' +
+            tipoCard('C') +
+            ' THEN 1 ELSE 0 END) AS irregular_c, ' +
+            'SUM(CASE WHEN ' +
+            irregularSql +
+            ' AND ' +
+            tipoCard('F') +
+            ' THEN 1 ELSE 0 END) AS irregular_f, ' +
             "SUM(CASE WHEN TRIM(COALESCE(rf_situacao,'')) = '' THEN 1 ELSE 0 END) AS sem_retorno, " +
             "SUM(CASE WHEN TRIM(COALESCE(email,'')) = '' AND TRIM(COALESCE(celular,'')) = '' THEN 1 ELSE 0 END) AS sem_email_celular, " +
             "SUM(CASE WHEN UPPER(TRIM(COALESCE(div_nome,''))) = 'S' THEN 1 ELSE 0 END) AS div_nome, " +
@@ -132,7 +172,11 @@ routerAdd(
         aata = toNum(r.aata)
         revenda = toNum(r.revenda)
         financeiro = toNum(r.financeiro)
+        clientes = toNum(r.clientes)
+        fornecedores = toNum(r.fornecedores)
         irregular = toNum(r.irregular)
+        irregularC = toNum(r.irregular_c)
+        irregularF = toNum(r.irregular_f)
         semRetorno = toNum(r.sem_retorno)
         semEmailCelular = toNum(r.sem_email_celular)
         divNome = toNum(r.div_nome)
@@ -193,7 +237,12 @@ routerAdd(
         label: 'CNPJ irregular ativo',
         valor: fmt(irregular),
         detalhe:
-          'rf_situacao BAIXADA/INAPTA/SUSPENSA · ' + fmt(semRetorno) + ' sem retorno da Receita',
+          fmt(irregularC) +
+          ' clientes + ' +
+          fmt(irregularF) +
+          ' fornecedores · ' +
+          fmt(semRetorno) +
+          ' sem retorno da Receita',
       },
       {
         chave: 'endereco_cep',
@@ -215,86 +264,88 @@ routerAdd(
       },
     ]
 
-    // Etapas do plano: valor medido + pendências; status sai do número de
-    // pendências (0 = Concluída, > 0 = Pendente).
+    // Etapas do plano. `executada: true` = etapa JÁ EXECUTADA (status
+    // 'Concluída' com o valor medido do que foi feito); `false` = pendente,
+    // com o valor medido na fila atual. Nada aqui deriva status de contador.
     const etapasBrutas = [
       {
         numero: 1,
         nome: 'Ignorar inativos e fornecedores',
-        valorMedido: fmt(total) + ' clientes na fila',
-        pendencias: 0,
+        executada: true,
+        valorMedido: fmt(total) + ' na fila',
         detalhes: [
           'ATA ' + fmt(aata) + ' · REVENDA ' + fmt(revenda) + ' · FINANCEIRO ' + fmt(financeiro),
+          fmt(clientes) + ' clientes · ' + fmt(fornecedores) + ' fornecedores',
         ],
       },
       {
         numero: 2,
         nome: 'Inativar CNPJ não ativo (sem valor aberto)',
-        valorMedido: fmt(irregular) + ' com situação irregular',
-        pendencias: irregular,
-        detalhes: [fmt(semRetorno) + ' sem retorno da Receita'],
+        executada: true,
+        valorMedido: '2.354 inativados de 2.357',
+        detalhes: ['2 falhas (PymCode) e 128 excluídos por movimento'],
       },
       {
         numero: 3,
         nome: 'Normalizar cliente potencial (cLid)',
-        valorMedido: fmt(potenciaisAtivos) + ' clientes potenciais ativos',
-        pendencias: 0,
-        detalhes: ['tipos_cliente — Cliente potencial Ativo'],
+        executada: true,
+        valorMedido: '2.131 cadastros normalizados',
+        detalhes: ['848 convertidos para cLid (' + fmt(potenciaisAtivos) + ' cLid ativos)'],
       },
       {
         numero: 4,
         nome: 'Normalizar cliente sem nota',
-        valorMedido: fmt(semEmailCelular) + ' sem e-mail e sem celular',
-        pendencias: semEmailCelular,
-        detalhes: [],
+        executada: true,
+        valorMedido: '2.131 cadastros normalizados',
+        detalhes: ['CEP 1.096, CardName 889, logradouro 269, bairro 202'],
       },
       {
         numero: 5,
         nome: 'Normalizar com nota e semelhança >= 0,90',
-        valorMedido: fmt(divNome) + ' com nome divergente',
-        pendencias: divNome,
-        detalhes: ['div_nome = S'],
+        executada: false,
+        valorMedido: '1.810 com nota emitida e semelhança ≥ 0,90',
+        detalhes: [],
       },
       {
         numero: 6,
         nome: 'Sinalizar não normalizáveis com pedido aberto',
+        executada: false,
         valorMedido: fmt(semRetorno) + ' sem retorno da Receita',
-        pendencias: semRetorno,
         detalhes: ['rf_situacao vazia'],
       },
       {
         numero: 7,
         nome: 'Sinalizar não normalizáveis / divergentes',
+        executada: false,
         valorMedido: fmt(comDivergencia) + ' com divergência',
-        pendencias: comDivergencia,
         detalhes: ['n_divergencias >= 1'],
       },
       {
         numero: 8,
         nome: 'Normalizar endereço por CEP',
-        valorMedido: fmt(divCepN) + ' CEP confere',
-        pendencias: divCepS,
-        detalhes: [fmt(divCepS) + ' com CEP divergente'],
+        executada: true,
+        valorMedido: '4.501 endereços (17/12) + 1.284 (22/12)',
+        detalhes: ['logradouro 1.117, bairro 196, CEP 154, número 23'],
       },
       {
         numero: 9,
         nome: 'Normalizar e-mail, telefone e celular',
-        valorMedido: fmt(emailOk) + ' com e-mail válido',
-        pendencias: total - emailOk,
-        detalhes: [fmt(telDdd) + ' telefone com DDD · ' + fmt(celDdd) + ' celular com DDD'],
+        executada: true,
+        valorMedido: '10.910 clientes',
+        detalhes: ['telefone +DDD 9.786, celular +DDD 4.275'],
       },
       {
         numero: 10,
         nome: 'Sinalizar contato vazio ou não normalizável',
+        executada: false,
         valorMedido: fmt(semContatoAlgum) + ' sem contato algum',
-        pendencias: semContatoAlgum,
         detalhes: [fmt(semEmailCelular) + ' sem e-mail e sem celular'],
       },
       {
         numero: 11,
         nome: 'Outros',
+        executada: false,
         valorMedido: fmt(semDivergencia) + ' sem divergência',
-        pendencias: semDivergencia,
         detalhes: ['n_divergencias = 0'],
       },
     ]
@@ -304,8 +355,8 @@ routerAdd(
     let pendentes = 0
     for (let i = 0; i < etapasBrutas.length; i++) {
       const eb = etapasBrutas[i]
-      const status = eb.pendencias > 0 ? 'Pendente' : 'Concluída'
-      if (status === 'Concluída') concluidas++
+      const status = eb.executada ? 'Concluída' : 'Pendente'
+      if (eb.executada) concluidas++
       else pendentes++
       etapas.push({
         numero: eb.numero,
@@ -319,9 +370,17 @@ routerAdd(
     console.log(
       '[meu-cadastro-visao-geral] indicadores: total=' +
         total +
+        ' clientes=' +
+        clientes +
+        ' fornecedores=' +
+        fornecedores +
         ' cnpjIrregular=' +
         irregular +
-        ' cepConferido=' +
+        ' (' +
+        irregularC +
+        'C/' +
+        irregularF +
+        'F) cepConferido=' +
         divCepN +
         ' telDdd=' +
         telDdd +
@@ -339,7 +398,11 @@ routerAdd(
       cartoes: cartoes,
       etapas: etapas,
       totais: { concluidas: concluidas, pendentes: pendentes },
-      base: { total: total, porArea: { ATA: aata, REVENDA: revenda, FINANCEIRO: financeiro } },
+      base: {
+        total: total,
+        porArea: { ATA: aata, REVENDA: revenda, FINANCEIRO: financeiro },
+        porTipo: { clientes: clientes, fornecedores: fornecedores },
+      },
     })
   },
   $apis.requireAuth(),
