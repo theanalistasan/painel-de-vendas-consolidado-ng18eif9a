@@ -85,13 +85,20 @@ routerAdd(
     // Antes só tira (), -, espaço e ponto — 5 celulares com '+' ou '/' entravam
     // com 12 caracteres e ficavam fora da contagem (7.589 em vez de 7.594).
     const dig = (col) => {
-      let e = 'LENGTH(COALESCE(' + col + ",''))"
+      let e = ''
       for (let d = 0; d <= 9; d++) {
-        e += ' - LENGTH(REPLACE(COALESCE(' + col + ",''),'" + d + "',''))"
+        if (d > 0) e += ' + '
+        e +=
+          '(LENGTH(COALESCE(' +
+          col +
+          ",'')) - LENGTH(REPLACE(COALESCE(" +
+          col +
+          ",''),'" +
+          d +
+          "','')))"
       }
       return '(' + e + ')'
     }
-
     // Tipo do registro pelo primeiro caractere do CardCode: 'C...' = cliente,
     // 'F...' = fornecedor (base SAP da fila).
     const tipoCard = (letra) => "UPPER(SUBSTR(TRIM(COALESCE(card_code,'')),1,1)) = '" + letra + "'"
