@@ -369,6 +369,10 @@ routerAdd(
     const nomeShip = String(bp.ShipToDefault || '').trim()
     const alvoBill = acharEm(arr, nomeBill, 'bo_BillTo')
     const alvoShip = acharEm(arr, nomeShip, 'bo_ShipTo')
+    // Índice de cada alvo na LISTA (comparar objeto por identidade não funciona:
+    // a cada leitura o JSVM devolve outro objeto).
+    const idxBill = alvoBill ? arr.indexOf(alvoBill) : -1
+    const idxShip = alvoShip ? arr.indexOf(alvoShip) : -1
 
     if (!alvoBill) {
       logout()
@@ -464,11 +468,11 @@ routerAdd(
       const copia = {}
       const chaves = Object.keys(it)
       for (let j = 0; j < chaves.length; j++) copia[chaves[j]] = it[chaves[j]]
-      if (it === alvoBill) {
+      if (i === idxBill) {
         const props = Object.keys(receitaProps)
         for (let j = 0; j < props.length; j++) copia[props[j]] = receitaProps[props[j]]
         novaLista.push(copia)
-      } else if (alvoShip && it === alvoShip) {
+      } else if (alvoShip && i === idxShip) {
         copia.Street = principalAntes.Street
         copia.StreetNo = principalAntes.StreetNo
         copia.Block = principalAntes.Block
