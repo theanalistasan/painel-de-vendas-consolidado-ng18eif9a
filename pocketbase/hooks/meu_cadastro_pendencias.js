@@ -243,6 +243,14 @@ routerAdd(
       orderBySql = ' ORDER BY COALESCE(ultima_solicitacao, criado_em) DESC, id'
     }
 
+    // REGRA DE NEGÓCIO (pedidos 0.0.8xx encerrados em 21/12/2026): registros SEM
+    // CNPJ de 14 dígitos ficam FORA de TODAS as abas e de TODOS os contadores —
+    // sem apagar nada (a carga continua podendo tocá-los; o /import continua
+    // gravando o CNPJ quando a carga o traz). Entram de novo sozinhos quando o
+    // CNPJ de 14 dígitos chegar pela carga.
+    const filtroCnpj =
+      "LENGTH(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(cnpj,''),'.',''),'-',''),'/',''),' ','')) = 14"
+
     const esc = (v) => String(v || '').replace(/'/g, "''")
     // Condições MARCADAS por dimensão — os contadores (por área/status/canal)
     // reutilizam a lista excluindo a própria dimensão, para refletir o resto
@@ -291,6 +299,8 @@ routerAdd(
         const escDig = buscaDigitos.replace(/'/g, "''")
         // cnpj gravado pode vir com ou sem pontuação: compara contra a versão
         // só-dígitos da coluna (REPLACE encadeado) — acha igual nos dois modos.
+        // (A busca de CNPJ só casa com registros DE 14 DÍGITOS — o filtroCnpj
+        // já os exclui de todas as abas, inclusive do resultado da busca.)
         cond +=
           " OR REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(cnpj,''),'.',''),'-',''),'/',''),' ','') LIKE '%" +
           escDig +
@@ -299,7 +309,7 @@ routerAdd(
       conds.push({ dim: 'busca', sql: '(' + cond + ')' })
     }
     const whereCom = (dimExcluida) => {
-      const partes = []
+      const partes = [filtroCnpj]
       for (let i = 0; i < conds.length; i++) {
         if (dimExcluida && conds[i].dim === dimExcluida) continue
         partes.push(conds[i].sql)
@@ -314,13 +324,20 @@ routerAdd(
       const rowsTotal = arrayOf(new DynamicModel({ total: '' }))
       $app
         .db()
-        .newQuery('SELECT COUNT(*) AS total FROM pendencia_cadastro' + whereSql)
+        .newQuery(
+          'SELECT COUNT(*) AS total FROM pendencia_cadastro WHERE ' +
+            filtroCnpj +
+            (conds.length > 0 ? ' AND ' + conds.map((c) => c.sql).join(' AND ') : ''),
+        )
         .all(rowsTotal)
       if (rowsTotal.length > 0) total = toNum(rowsTotal[0].total)
     } catch (errTotal) {
       console.warn('[meu-cadastro-pendencias] total: ' + String(errTotal))
     }
 
+    // A lista usa whereSql (filtroCnpj + filtros da dimensão pedida); os
+    // CONTADORES usam whereCom(dim) — o filtroCnpj está nos DOIS caminhos, de
+    // modo que registros sem CNPJ nunca entram em aba nem em contador.
     const registros = []
     try {
       const rows = arrayOf(
@@ -547,6 +564,150 @@ routerAdd(
     } catch (errCross) {
       console.warn('[meu-cadastro-pendencias] contadores por área/status: ' + String(errCross))
     }
+
+    // ---------- normalização rf_* pelo CEP (ViaCEP -> BrasilAPI) ----------
+    // rf_logradouro/rf_bairro/rf_municipio/rf_uf que vieram VAZIOS da carga
+    // (a Receita não devolve endereço para todos) são preenchidos consultando
+    // o CEP do próprio registro (rf_cep; sem ele, o CEP do endereço de SAP,
+    // que é a referência de endereço que a carga trouxe). Só API pública de
+    // CEP: ViaCEP e, em falha, BrasilAPI. Se NÃO resolver, fica vazio como
+    // estava — NUNCA inventar dado. O que resolve é GRAVADO no registro
+    // (a próxima leitura já vem pronta e o custo da API é pago uma vez).
+    try {
+      const cepLimpo = (v) => {
+        const d = String(v || '').replace(/\D/g, '')
+        return d.length === 8 ? d : ''
+      }
+      // Padroniza em Nome Próprio ('RUA DA FELICIDADE' -> 'Rua Da Felicidade').
+      const capitalizar = (s) =>
+        String(s || '')
+          .toLowerCase()
+          .replace(/(^|[\s\-\/(])([a-zà-ÿ])/g, (m, p1, p2) => p1 + p2.toUpperCase())
+      const buscarCep = (cep) => {
+        let r = null
+        try {
+          r = $http.send({
+            url: 'https://viacep.com.br/ws/' + cep + '/json/',
+            method: 'GET',
+            headers: { Accept: 'application/json' },
+            timeout: 8,
+          })
+        } catch (_) {
+          r = null
+        }
+        if (r && r.statusCode === 200 && r.json && !r.json.erro) {
+          return {
+            logradouro: String(r.json.logradouro || '').trim(),
+            bairro: String(r.json.bairro || '').trim(),
+            municipio: String(r.json.localidade || '').trim(),
+            uf: String(r.json.uf || '')
+              .trim()
+              .toUpperCase(),
+          }
+        }
+        try {
+          r = $http.send({
+            url: 'https://brasilapi.com.br/api/cep/v2/' + cep,
+            method: 'GET',
+            headers: { Accept: 'application/json' },
+            timeout: 8,
+          })
+        } catch (_) {
+          r = null
+        }
+        if (r && r.statusCode === 200 && r.json) {
+          return {
+            logradouro: String(r.json.street || '').trim(),
+            bairro: String(r.json.neighborhood || '').trim(),
+            municipio: String(r.json.city || '').trim(),
+            uf: String(r.json.state || '')
+              .trim()
+              .toUpperCase(),
+          }
+        }
+        return null
+      }
+      let normalizados = 0
+      for (let i = 0; i < rows.length; i++) {
+        const row = rows[i]
+        if (
+          String(row.rf_logradouro || '').trim() &&
+          String(row.rf_bairro || '').trim() &&
+          String(row.rf_municipio || '').trim() &&
+          String(row.rf_uf || '').trim()
+        )
+          continue // completo — nada a normalizar
+        const cep = cepLimpo(row.rf_cep) || cepLimpo(row.sap_cep)
+        if (!cep) continue // sem CEP não há como resolver: fica vazio
+        const end = buscarCep(cep)
+        if (!end || (!end.logradouro && !end.bairro && !end.municipio && !end.uf)) continue
+        try {
+          const rec = $app.findRecordById('pendencia_cadastro', String(row.id || ''))
+          let gravou = false
+          if (!String(row.rf_logradouro || '').trim() && end.logradouro) {
+            rec.set('rf_logradouro', capitalizar(end.logradouro))
+            gravou = true
+          }
+          if (!String(row.rf_bairro || '').trim() && end.bairro) {
+            rec.set('rf_bairro', capitalizar(end.bairro))
+            gravou = true
+          }
+          if (!String(row.rf_municipio || '').trim() && end.municipio) {
+            rec.set('rf_municipio', capitalizar(end.municipio))
+            gravou = true
+          }
+          if (!String(row.rf_uf || '').trim() && end.uf) {
+            rec.set('rf_uf', end.uf)
+            gravou = true
+          }
+          if (gravou) {
+            $app.save(rec)
+            normalizados++
+            // Reflete NO MESMO response (o usuário não precisa recarregar).
+            for (let j = 0; j < registros.length; j++) {
+              if (registros[j].id === String(row.id || '')) {
+                if (!registros[j].rf_logradouro && end.logradouro)
+                  registros[j].rf_logradouro = capitalizar(end.logradouro)
+                if (!registros[j].rf_bairro && end.bairro)
+                  registros[j].rf_bairro = capitalizar(end.bairro)
+                if (!registros[j].rf_municipio && end.municipio)
+                  registros[j].rf_municipio = capitalizar(end.municipio)
+                if (!registros[j].rf_uf && end.uf) registros[j].rf_uf = end.uf
+                break
+              }
+            }
+          }
+        } catch (errRec) {
+          console.warn(
+            '[meu-cadastro-pendencias] normalização CEP ' +
+              String(row.id || '') +
+              ': ' +
+              String(errRec),
+          )
+        }
+      }
+      if (normalizados > 0)
+        console.log(
+          '[meu-cadastro-pendencias] normalização por CEP: ' +
+            String(normalizados) +
+            ' registro(s) preenchido(s) (ViaCEP/BrasilAPI, só o que estava vazio)',
+        )
+    } catch (errCep) {
+      console.warn('[meu-cadastro-pendencias] normalização por CEP: ' + String(errCep))
+    }
+
+    // PROVA DE DEPLOY no backend em execução (o log do hook é o veredito):
+    console.log(
+      '[validar-fila] RESULTADO area=' +
+        (areaFiltro || 'TODAS') +
+        ' total=' +
+        String(total) +
+        ' pagina=' +
+        String(registros.length) +
+        ' cepNormalizados=' +
+        String(normalizados) +
+        ' (filtroCnpj+cep ativos nesta build)',
+    )
 
     return e.json(200, {
       registros: registros,
