@@ -103,13 +103,9 @@ routerAdd(
       } catch (_) {}
     }
 
-    let r = slGet(
-      "/BusinessPartners('" +
-        encodeURIComponent(cardCode) +
-        "')?$select=CardCode,ShipToDefault,BilltoDefault,BPAddresses",
-    )
-    if (r.status !== 200 || !r.json)
-      r = slGet("/BusinessPartners('" + encodeURIComponent(cardCode) + "')")
+    // GET completo (SEM $select): o $select com BPAddresses devolve 200 com a
+    // lista VAZIA para alguns BPs (ex.: F01032) — a entrega sumia.
+    const r = slGet("/BusinessPartners('" + encodeURIComponent(cardCode) + "')")
     logout()
     if (r.status !== 200 || !r.json) {
       return e.json(200, {
