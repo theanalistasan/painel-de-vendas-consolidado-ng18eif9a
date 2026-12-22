@@ -344,7 +344,10 @@ routerAdd(
     } else if (contatoFiltro === 'igual') {
       conds.push({ dim: 'contato', sql: condTelIgual })
     } else if (contatoFiltro === 'sem_receita') {
-      conds.push({ dim: 'contato', sql: "TRIM(COALESCE(rf_telefone,'')) = ''" })
+      conds.push({
+        dim: 'contato',
+        sql: "TRIM(COALESCE(rf_telefone,'')) = '' AND TRIM(COALESCE(sap_telefone,'')) <> ''",
+      })
     }
     // Busca textual opcional (q | busca): casa CardCode (case-insensitive, um
     // trecho — UPPER + LIKE) e CNPJ com ou sem pontuação. Quando o termo tem
