@@ -142,6 +142,8 @@ export default function FilaPendencias() {
   const [statusFiltro, setStatusFiltro] = useState<string>('todos')
   const [canalFiltro, setCanalFiltro] = useState<string>('todos')
   const [contatoFiltro, setContatoFiltro] = useState<string>('todos')
+  // Seletor "Mais recentes / Mais divergências" (server-side).
+  const [ordenacao, setOrdenacao] = useState<OrdenacaoPendencias>('recentes')
   // Ordenação por cabeçalho (server-side): '' = padrão (Mais recentes).
   const [colunaOrden, setColunaOrden] = useState<ColunaOrdenavel | ''>('')
   const [direcaoOrden, setDirecaoOrden] = useState<DirecaoOrdem>('asc')
@@ -197,6 +199,7 @@ export default function FilaPendencias() {
     canalFiltro,
     contatoFiltro,
     busca,
+    ordenacao,
     colunaOrden,
     direcaoOrden,
     toast,
@@ -209,7 +212,16 @@ export default function FilaPendencias() {
   // Troca de aba/filtro volta para a página 1.
   useEffect(() => {
     setPage(1)
-  }, [areaAtiva, statusFiltro, canalFiltro, contatoFiltro, busca, colunaOrden, direcaoOrden])
+  }, [
+    areaAtiva,
+    statusFiltro,
+    canalFiltro,
+    contatoFiltro,
+    busca,
+    ordenacao,
+    colunaOrden,
+    direcaoOrden,
+  ])
 
   // Cabeçalho clicável: 1º clique asc, 2º inverte (desc), 3º volta ao padrão.
   const alternarOrdenacaoColuna = (coluna: ColunaOrdenavel) => {
