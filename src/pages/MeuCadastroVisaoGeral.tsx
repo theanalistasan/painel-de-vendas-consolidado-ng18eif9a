@@ -4,6 +4,16 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/com
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
+import {
   ClipboardCheck,
   Inbox,
   CalendarDays,
@@ -16,13 +26,16 @@ import {
   Smartphone,
   Database,
   RefreshCw,
+  Wand2,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { useToast } from '@/hooks/use-toast'
 import {
   fetchVisaoGeralIndicadores,
   type IndicadorCartao,
   type IndicadorEtapaCalculada,
 } from '@/services/meuCadastro'
+import { normalizarLoteEtapa, type NormalizarLoteEtapa } from '@/services/meuCadastroNormalizarLote'
 
 /**
  * Meu Cadastro Roland — Visão geral.
@@ -209,7 +222,16 @@ const StatusBadge: React.FC<{ status: StatusEtapa }> = ({ status }) => {
   )
 }
 
-const EtapaLinha: React.FC<{ etapa: EtapaReal }> = ({ etapa }) => (
+/** Etapas que oferecem o botão "Normalizar" em lote (pedidos do usuário). */
+const ETAPAS_COM_NORMALIZAR: NormalizarLoteEtapa[] = [7, 11]
+
+interface EtapaLinhaProps {
+  etapa: EtapaReal
+  onNormalizar?: (etapa: number) => void
+  normalizando?: boolean
+}
+
+const EtapaLinha: React.FC<EtapaLinhaProps> = ({ etapa, onNormalizar, normalizando }) => (
   <div className="flex flex-col gap-2 border-b border-slate-100 py-3 last:border-b-0 sm:flex-row sm:items-start sm:justify-between">
     <div className="min-w-0 flex-1 flex items-start gap-2.5">
       <span
@@ -230,7 +252,25 @@ const EtapaLinha: React.FC<{ etapa: EtapaReal }> = ({ etapa }) => (
         <p className="text-[10px] uppercase tracking-wide text-slate-400 font-bold">Valor medido</p>
         <p className="text-sm font-extrabold text-[#0B6E99]">{etapa.valorMedido}</p>
       </div>
-      <StatusBadge status={etapa.status} />
+      <div className="flex items-center gap-1.5">
+        {onNormalizar && ETAPAS_COM_NORMALIZAR.includes(etapa.numero as NormalizarLoteEtapa) && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={normalizando}
+            onClick={() => onNormalizar(etapa.numero)}
+            className="h-7 gap-1.5 text-xs font-semibold"
+          >
+            <Wand2
+              className={cn('w-3.5 h-3.5', normalizando && 'animate-spin')}
+              aria-hidden="true"
+            />
+            {normalizando ? 'Normalizando…' : 'Normalizar'}
+          </Button>
+        )}
+        <StatusBadge status={etapa.status} />
+      </div>
     </div>
   </div>
 )
@@ -253,6 +293,95 @@ const MeuCadastroVisaoGeral: React.FC = () => {
   const [carregando, setCarregando] = useState<boolean>(false)
   const [erro, setErro] = useState<string>('')
   const [jaCalculou, setJaCalculou] = useState<boolean>(false)
+
+  // Normalizar em lote (etapas 7 e 11) — confirmação, spinner e resultado.
+  const { toast } = useToast()
+  const [etapaConfirmando, setEtapaConfirmando] = useState<NormalizarLoteEtapa | null>(null)
+  const [etapaNormalizando, setEtapaNormalizando] = useState<NormalizarLoteEtapa | null>(null)
+  const [resultadoLote, setResultadoLote] = useState<{
+    etapa: number
+    normalizados: number
+    sem_dados: number
+    falhas: number
+    total: number
+  } | null>(null)
+
+  const confirmarNormalizar = useCallback((etapa: number) => {
+    if (etapa === 7 || etapa === 11) setEtapaConfirmando(etapa)
+  }, [])
+
+  const executarNormalizar = useCallback(
+    async (etapa: NormalizarLoteEtapa) => {
+      setEtapaConfirmando(null)
+      setResultadoLote(null)
+      setEtapaNormalizando(etapa)
+      try {
+        const r = await normalizarLoteEtapa(etapa)
+        setResultadoLote({
+          etapa: r.etapa ?? etapa,
+          normalizados: r.normalizados ?? 0,
+          sem_dados: r.sem_dados ?? 0,
+          falhas: r.falhas ?? 0,
+          total: r.total ?? 0,
+        })
+        toast({
+          title:
+            'Etapa ' +
+            etapa +
+            ': ' +
+            (r.normalizados ?? 0) +
+            ' normalizado(s)' +
+            (r.falhas ? ' · ' + r.falhas + ' falha(s)' : '') +
+            (r.sem_dados ? ' · ' + r.sem_dados + ' sem dados' : ''),
+          description:
+            'Processados ' + (r.total ?? 0) + ' registro(s) da etapa com o filtro Ativo + Cliente.',
+        })
+        // Recalcula os indicadores usando a rota existente da Visão geral.
+        setCarregando(true)
+        setErro('')
+        try {
+          const v = await fetchVisaoGeralIndicadores()
+          if (Array.isArray(v.cartoes) && v.cartoes.length > 0) setCartoes(v.cartoes)
+          if (Array.isArray(v.etapas) && v.etapas.length > 0) {
+            setEtapas(
+              v.etapas.map((e: IndicadorEtapaCalculada) => ({
+                numero: e.numero,
+                nome: e.nome,
+                status: e.status,
+                valorMedido: e.valorMedido,
+                detalhes: Array.isArray(e.detalhes) ? e.detalhes : [],
+              })),
+            )
+          }
+          if (v.calculado_em) setCalculadoEm(v.calculado_em)
+          setJaCalculou(true)
+        } catch {
+          // Recálculo falhou: mantém os valores antigos na tela (mesmo padrão
+          // do botão Atualizar) — o usuário pode clicar em Atualizar depois.
+        } finally {
+          setCarregando(false)
+        }
+      } catch (err: unknown) {
+        const msg =
+          err && typeof err === 'object' && 'message' in err
+            ? String((err as { message?: string }).message || '')
+            : ''
+        setErro(
+          'Falha ao normalizar a etapa ' +
+            etapa +
+            (msg ? ': ' + msg : '. Os valores anteriores foram mantidos.'),
+        )
+        toast({
+          variant: 'destructive',
+          title: 'Falha ao normalizar a etapa ' + etapa,
+          description: msg || 'Os valores anteriores foram mantidos.',
+        })
+      } finally {
+        setEtapaNormalizando(null)
+      }
+    },
+    [toast],
+  )
 
   const atualizar = useCallback(async () => {
     setCarregando(true)
@@ -424,10 +553,67 @@ const MeuCadastroVisaoGeral: React.FC = () => {
         </CardHeader>
         <CardContent className="pt-0">
           {etapasPendentes.map((etapa) => (
-            <EtapaLinha key={etapa.numero} etapa={etapa} />
+            <EtapaLinha
+              key={etapa.numero}
+              etapa={etapa}
+              onNormalizar={confirmarNormalizar}
+              normalizando={etapaNormalizando === etapa.numero}
+            />
           ))}
         </CardContent>
       </Card>
+
+      {/* Resultado do último Normalizar em lote executado nesta sessão */}
+      {resultadoLote && (
+        <div
+          role="status"
+          className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800"
+        >
+          {'Etapa ' +
+            resultadoLote.etapa +
+            ' normalizada: ' +
+            resultadoLote.normalizados.toLocaleString('pt-BR') +
+            ' normalizado(s)' +
+            (resultadoLote.sem_dados
+              ? ' · ' + resultadoLote.sem_dados.toLocaleString('pt-BR') + ' sem dados p/ normalizar'
+              : '') +
+            (resultadoLote.falhas
+              ? ' · ' + resultadoLote.falhas.toLocaleString('pt-BR') + ' falha(s)'
+              : '') +
+            ' (de ' +
+            resultadoLote.total.toLocaleString('pt-BR') +
+            ' registro(s) da etapa)'}
+        </div>
+      )}
+
+      {/* Confirmação antes de executar o Normalizar em lote (milhares de registros) */}
+      <AlertDialog
+        open={etapaConfirmando !== null}
+        onOpenChange={(open) => {
+          if (!open) setEtapaConfirmando(null)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Normalizar etapa {etapaConfirmando ?? ''}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              A normalização por CEP será aplicada em lote a TODOS os registros da etapa{' '}
+              {etapaConfirmando ?? ''} com o filtro Ativo + Cliente (podem ser milhares) — só os
+              campos de endereço VAZIOS são preenchidos (logradouro, bairro, município e UF via
+              ViaCEP/BrasilAPI); nada é enviado ao SAP. Esta ação roda apenas agora, sob este
+              clique, e não pode ser desfeita automaticamente.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => etapaConfirmando && void executarNormalizar(etapaConfirmando)}
+            >
+              Normalizar
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Atalhos para as próximas páginas do módulo (rotas já reservadas) */}
       <Card className="rounded-xl border border-gray-200 bg-white">
