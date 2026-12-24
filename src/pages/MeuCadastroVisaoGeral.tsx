@@ -413,7 +413,7 @@ const MeuCadastroVisaoGeral: React.FC = () => {
         <CardHeader className="pb-1">
           <CardTitle className="text-sm font-extrabold text-slate-900 flex items-center gap-2 tracking-tight">
             <Clock className="w-4 h-4 text-amber-600" aria-hidden="true" />
-            <span>Pendentes</span>
+            <span>Pendentes - Clientes Ativos</span>
             <Badge
               variant="outline"
               className="text-[10px] font-bold border-amber-200 text-amber-700 bg-amber-50"
