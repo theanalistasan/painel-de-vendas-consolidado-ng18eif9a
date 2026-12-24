@@ -754,6 +754,7 @@ routerAdd(
       rows = arrayOf(
         new DynamicModel({
           id: '',
+          cnpj: '',
           nome_cliente: '',
           n_divergencias: '',
           sap_logradouro: '',
@@ -786,7 +787,7 @@ routerAdd(
       $app
         .db()
         .newQuery(
-          'SELECT id, COALESCE(nome_cliente,"") AS nome_cliente, COALESCE(n_divergencias,"") AS n_divergencias, ' +
+          'SELECT id, COALESCE(cnpj,"") AS cnpj, COALESCE(nome_cliente,"") AS nome_cliente, COALESCE(n_divergencias,"") AS n_divergencias, ' +
             'COALESCE(sap_logradouro,"") AS sap_logradouro, COALESCE(sap_numero,"") AS sap_numero, ' +
             'COALESCE(sap_bairro,"") AS sap_bairro, COALESCE(sap_municipio,"") AS sap_municipio, ' +
             'COALESCE(sap_uf,"") AS sap_uf, COALESCE(sap_cep,"") AS sap_cep, ' +
@@ -943,7 +944,7 @@ routerAdd(
       // Campos da Receita (cnpj.ws): empresa + estabelecimento.
       const est = data && data.estabelecimento ? data.estabelecimento : null
       const end = est || (data && data.endereco ? data.endereco : null)
-      const recDados = {
+      const rfDados = {
         razao: data ? String(data.razao_social || '').trim() : '',
         fantasia: est ? String(est.nome_fantasia || '').trim() : '',
         situacao: data
@@ -1088,12 +1089,19 @@ routerAdd(
       }
     }
 
-    // Progresso: processados = base com id <= cursorUltimo; restam = etapa com id > cursor.
+    // Progresso: processados = etapa com id <= cursorUltimo; restam = etapa com id > cursor.
     let processados = 0
     let restamAgora = restam
     if (cursorUltimo) {
       try {
-        processados = contar(filtroBase + " AND id <= '" + cursorUltimo.replace(/'/g, "''") + "'")
+        processados = contar(
+          filtroBase +
+            ' AND ' +
+            filtroEtapa +
+            " AND id <= '" +
+            cursorUltimo.replace(/'/g, "''") +
+            "'",
+        )
         restamAgora = contar(
           filtroBase +
             ' AND ' +
@@ -1109,7 +1117,7 @@ routerAdd(
     const temMais = restamAgora > 0 && !parouRateLimit
 
     console.log(
-      '[normalizar-cnpj] etapa=' +
+      '[normalizar-lote] etapa=' +
         etapa +
         ' lote=' +
         apisUsadas +

@@ -225,13 +225,45 @@ const StatusBadge: React.FC<{ status: StatusEtapa }> = ({ status }) => {
 /** Etapas que oferecem o botão "Normalizar" em lote (pedidos do usuário). */
 const ETAPAS_COM_NORMALIZAR: NormalizarLoteEtapa[] = [7, 11]
 
+/** Totais acumulados dos lotes de UMA etapa nesta sessão (soma dos cliques). */
+interface AcumuladoLote {
+  normalizados: number
+  divergencias: number
+  ddd: number
+  sem_dados: number
+  falhas: number
+}
+
+const ACUMULADO_VAZIO: AcumuladoLote = {
+  normalizados: 0,
+  divergencias: 0,
+  ddd: 0,
+  sem_dados: 0,
+  falhas: 0,
+}
+
 interface EtapaLinhaProps {
   etapa: EtapaReal
   onNormalizar?: (etapa: number) => void
+  /** Lote desta etapa em execução (spinner "Normalizando…"). */
   normalizando?: boolean
+  /** Qualquer lote em execução (desabilita os botões das demais etapas). */
+  desabilitado?: boolean
+  /** Há lote anterior desta etapa com registros restantes — botão vira "Continuar lote". */
+  temMais?: boolean
+  restam?: number
+  onContinuar?: (etapa: number) => void
 }
 
-const EtapaLinha: React.FC<EtapaLinhaProps> = ({ etapa, onNormalizar, normalizando }) => (
+const EtapaLinha: React.FC<EtapaLinhaProps> = ({
+  etapa,
+  onNormalizar,
+  normalizando,
+  desabilitado,
+  temMais,
+  restam,
+  onContinuar,
+}) => (
   <div className="flex flex-col gap-2 border-b border-slate-100 py-3 last:border-b-0 sm:flex-row sm:items-start sm:justify-between">
     <div className="min-w-0 flex-1 flex items-start gap-2.5">
       <span
@@ -255,18 +287,32 @@ const EtapaLinha: React.FC<EtapaLinhaProps> = ({ etapa, onNormalizar, normalizan
       <div className="flex items-center gap-1.5">
         {onNormalizar && ETAPAS_COM_NORMALIZAR.includes(etapa.numero as NormalizarLoteEtapa) && (
           <Button
+            aria-label={
+              normalizando
+                ? 'Normalizando etapa ' + etapa.numero
+                : temMais
+                  ? 'Continuar lote da etapa ' + etapa.numero + (restam ? ', restam ' + restam : '')
+                  : 'Normalizar etapa ' + etapa.numero
+            }
             type="button"
             variant="outline"
             size="sm"
-            disabled={normalizando}
-            onClick={() => onNormalizar(etapa.numero)}
+            disabled={desabilitado}
+            onClick={() =>
+              temMais && onContinuar ? onContinuar(etapa.numero) : onNormalizar(etapa.numero)
+            }
             className="h-7 gap-1.5 text-xs font-semibold"
           >
             <Wand2
               className={cn('w-3.5 h-3.5', normalizando && 'animate-spin')}
               aria-hidden="true"
             />
-            {normalizando ? 'Normalizando…' : 'Normalizar'}
+            {normalizando
+              ? 'Normalizando…'
+              : temMais
+                ? 'Continuar lote' +
+                  (restam ? ' (restam ' + restam.toLocaleString('pt-BR') + ')' : '')
+                : 'Normalizar'}
           </Button>
         )}
         <StatusBadge status={etapa.status} />
@@ -294,17 +340,30 @@ const MeuCadastroVisaoGeral: React.FC = () => {
   const [erro, setErro] = useState<string>('')
   const [jaCalculou, setJaCalculou] = useState<boolean>(false)
 
-  // Normalizar em lote (etapas 7 e 11) — confirmação, spinner e resultado.
+  // Normalizar em lote (etapas 7 e 11) — confirmação, spinner, progresso do
+  // lote e resultado. UM CLIQUE = UM LOTE (cnpj.ws: 3 consultas/min): o
+  // response traz processados/restam/proximo_cursor; o cursor fica aqui e é
+  // reenviado no próximo clique ("Continuar lote") até restam = 0.
   const { toast } = useToast()
   const [etapaConfirmando, setEtapaConfirmando] = useState<NormalizarLoteEtapa | null>(null)
   const [etapaNormalizando, setEtapaNormalizando] = useState<NormalizarLoteEtapa | null>(null)
   const [resultadoLote, setResultadoLote] = useState<{
     etapa: number
     normalizados: number
+    divergencias: number
+    ddd: number
     sem_dados: number
     falhas: number
-    total: number
+    processados: number
+    restam: number
+    parou_rate_limit: boolean
+    erros: string[]
   } | null>(null)
+  // Cursor por etapa (id do último processado) + acumulado da sessão.
+  const [cursors, setCursors] = useState<{ 7?: string; 11?: string }>({})
+  const [acumulado, setAcumulado] = useState<Record<number, AcumuladoLote>>({})
+  const [temMais, setTemMais] = useState<Record<number, boolean>>({})
+  const [restamPorEtapa, setRestamPorEtapa] = useState<Record<number, number>>({})
 
   const confirmarNormalizar = useCallback((etapa: number) => {
     if (etapa === 7 || etapa === 11) setEtapaConfirmando(etapa)
@@ -316,25 +375,54 @@ const MeuCadastroVisaoGeral: React.FC = () => {
       setResultadoLote(null)
       setEtapaNormalizando(etapa)
       try {
-        const r = await normalizarLoteEtapa(etapa)
-        setResultadoLote({
-          etapa: r.etapa ?? etapa,
+        // Envia o cursor da etapa: vazio = primeiro lote; preenchido = retoma
+        // de onde o lote anterior parou ("Continuar lote").
+        const r = await normalizarLoteEtapa(etapa, cursors[etapa])
+        const novaAcum: AcumuladoLote = {
           normalizados: r.normalizados ?? 0,
+          divergencias: r.divergencias ?? 0,
+          ddd: r.ddd ?? 0,
           sem_dados: r.sem_dados ?? 0,
           falhas: r.falhas ?? 0,
-          total: r.total ?? 0,
+        }
+        setResultadoLote({
+          etapa,
+          ...novaAcum,
+          processados: r.processados ?? 0,
+          restam: r.restam ?? 0,
+          parou_rate_limit: r.parou_rate_limit ?? false,
+          erros: Array.isArray(r.erros) ? r.erros : [],
+        })
+        // Cursor avança para o último processado (retomada do próximo lote).
+        const novoCursor = r.proximo_cursor || cursors[etapa] || ''
+        if (novoCursor) setCursors((c) => ({ ...c, [etapa]: novoCursor }))
+        const temMaisAgora = (r.restam ?? 0) > 0
+        setTemMais((t) => ({ ...t, [etapa]: temMaisAgora }))
+        setRestamPorEtapa((t) => ({ ...t, [etapa]: r.restam ?? 0 }))
+        setAcumulado((a) => {
+          const prev = a[etapa] || ACUMULADO_VAZIO
+          return {
+            ...a,
+            [etapa]: {
+              normalizados: prev.normalizados + novaAcum.normalizados,
+              divergencias: prev.divergencias + novaAcum.divergencias,
+              ddd: prev.ddd + novaAcum.ddd,
+              sem_dados: prev.sem_dados + novaAcum.sem_dados,
+              falhas: prev.falhas + novaAcum.falhas,
+            },
+          }
         })
         toast({
           title:
             'Etapa ' +
             etapa +
             ': ' +
-            (r.normalizados ?? 0) +
+            novaAcum.normalizados +
             ' normalizado(s)' +
-            (r.falhas ? ' · ' + r.falhas + ' falha(s)' : '') +
-            (r.sem_dados ? ' · ' + r.sem_dados + ' sem dados' : ''),
+            (novaAcum.falhas ? ' · ' + novaAcum.falhas + ' falha(s)' : '') +
+            (novaAcum.sem_dados ? ' · ' + novaAcum.sem_dados + ' sem dados' : ''),
           description:
-            'Processados ' + (r.total ?? 0) + ' registro(s) da etapa com o filtro Ativo + Cliente.',
+            'Processados ' + (r.processados ?? 0) + ' · restam ' + (r.restam ?? 0) + ' na etapa.',
         })
         // Recalcula os indicadores usando a rota existente da Visão geral.
         setCarregando(true)
@@ -380,7 +468,7 @@ const MeuCadastroVisaoGeral: React.FC = () => {
         setEtapaNormalizando(null)
       }
     },
-    [toast],
+    [toast, cursors],
   )
 
   const atualizar = useCallback(async () => {
@@ -558,31 +646,66 @@ const MeuCadastroVisaoGeral: React.FC = () => {
               etapa={etapa}
               onNormalizar={confirmarNormalizar}
               normalizando={etapaNormalizando === etapa.numero}
+              desabilitado={etapaNormalizando !== null}
+              temMais={!!temMais[etapa.numero]}
+              restam={restamPorEtapa[etapa.numero]}
+              onContinuar={confirmarNormalizar}
             />
           ))}
         </CardContent>
       </Card>
 
-      {/* Resultado do último Normalizar em lote executado nesta sessão */}
+      {/* Resultado do último Normalizar em lote executado nesta sessão —
+          progresso do lote (processados/restam) + acumulado dos lotes. */}
       {resultadoLote && (
         <div
           role="status"
-          className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800"
+          className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-xs font-semibold text-emerald-800 space-y-1"
         >
-          {'Etapa ' +
-            resultadoLote.etapa +
-            ' normalizada: ' +
-            resultadoLote.normalizados.toLocaleString('pt-BR') +
-            ' normalizado(s)' +
-            (resultadoLote.sem_dados
-              ? ' · ' + resultadoLote.sem_dados.toLocaleString('pt-BR') + ' sem dados p/ normalizar'
-              : '') +
-            (resultadoLote.falhas
-              ? ' · ' + resultadoLote.falhas.toLocaleString('pt-BR') + ' falha(s)'
-              : '') +
-            ' (de ' +
-            resultadoLote.total.toLocaleString('pt-BR') +
-            ' registro(s) da etapa)'}
+          <p>
+            {'Etapa ' +
+              resultadoLote.etapa +
+              ' — processados ' +
+              resultadoLote.processados.toLocaleString('pt-BR') +
+              ' / restam ' +
+              resultadoLote.restam.toLocaleString('pt-BR') +
+              (resultadoLote.parou_rate_limit ? ' (lote pausado no limite da cnpj.ws)' : '')}
+          </p>
+          <p>
+            {'Último lote: ' +
+              resultadoLote.normalizados.toLocaleString('pt-BR') +
+              ' normalizado(s)' +
+              (resultadoLote.divergencias
+                ? ' · ' + resultadoLote.divergencias.toLocaleString('pt-BR') + ' divergência(s)'
+                : '') +
+              (resultadoLote.ddd
+                ? ' · ' + resultadoLote.ddd.toLocaleString('pt-BR') + ' DDD(s) preenchido(s)'
+                : '') +
+              (resultadoLote.sem_dados
+                ? ' · ' + resultadoLote.sem_dados.toLocaleString('pt-BR') + ' sem dados'
+                : '') +
+              (resultadoLote.falhas
+                ? ' · ' + resultadoLote.falhas.toLocaleString('pt-BR') + ' falha(s)'
+                : '')}
+          </p>
+          {acumulado[resultadoLote.etapa] && (
+            <p className="text-emerald-700">
+              {'Acumulado da sessão: ' +
+                acumulado[resultadoLote.etapa].normalizados.toLocaleString('pt-BR') +
+                ' normalizado(s), ' +
+                acumulado[resultadoLote.etapa].divergencias.toLocaleString('pt-BR') +
+                ' divergência(s), ' +
+                acumulado[resultadoLote.etapa].sem_dados.toLocaleString('pt-BR') +
+                ' sem dado(s), ' +
+                acumulado[resultadoLote.etapa].falhas.toLocaleString('pt-BR') +
+                ' falha(s)'}
+            </p>
+          )}
+          {resultadoLote.erros.length > 0 && (
+            <p className="font-normal text-emerald-700">
+              {'Erros: ' + resultadoLote.erros.slice(0, 3).join(' · ')}
+            </p>
+          )}
         </div>
       )}
 
@@ -597,11 +720,11 @@ const MeuCadastroVisaoGeral: React.FC = () => {
           <AlertDialogHeader>
             <AlertDialogTitle>Normalizar etapa {etapaConfirmando ?? ''}?</AlertDialogTitle>
             <AlertDialogDescription>
-              A normalização por CEP será aplicada em lote a TODOS os registros da etapa{' '}
-              {etapaConfirmando ?? ''} com o filtro Ativo + Cliente (podem ser milhares) — só os
-              campos de endereço VAZIOS são preenchidos (logradouro, bairro, município e UF via
-              ViaCEP/BrasilAPI); nada é enviado ao SAP. Esta ação roda apenas agora, sob este
-              clique, e não pode ser desfeita automaticamente.
+              A normalização em lote consultará o CNPJ de até 3 registros por clique na cnpj.ws
+              (Receita Federal, 3 consultas/minuto) nos registros da etapa {etapaConfirmando ?? ''}{' '}
+              com o filtro Ativo + Cliente — só campos VAZIOS são preenchidos; divergências reais
+              vão para a Fila de Pendências; nada é enviado ao SAP. Cada clique processa um lote; o
+              botão "Continuar lote" retoma até zerar. Não pode ser desfeita automaticamente.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
