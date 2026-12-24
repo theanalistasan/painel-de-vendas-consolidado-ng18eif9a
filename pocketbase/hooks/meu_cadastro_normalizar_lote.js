@@ -1335,7 +1335,18 @@ var normalizarAutoTick = function (origemTick) {
       rate_limit: r.parou_rate_limit,
     }
   }
-  const r7 = processarLoteNormalizar({ etapa: 7, cursor: c7, lote: 3, origem: origemTick })
+  // Acesso às funções compartilhadas SEMPRE via globalThis (JSVM: o callback
+  // roda em pool de VM isolado — identificadores de topo não existem lá e um
+  // ReferenceError aqui vira 400 "Something went wrong", visto ao vivo).
+  const L = globalThis.__NORMALIZAR_LOTE__ || {}
+  let r7 = null
+  try {
+    r7 = L.processarLoteNormalizar
+      ? L.processarLoteNormalizar({ etapa: 7, cursor: c7, lote: 3, origem: origemTick })
+      : { erro: 'processarLoteNormalizar indisponivel', http: 500 }
+  } catch (err7) {
+    r7 = { erro: 'etapa7: ' + String((err7 && err7.message) || err7), http: 500 }
+  }
   console.log('[normalizar-auto] etapa=7 ' + JSON.stringify(resumo(r7)))
   let r11 = null
   let pulou11 = false
@@ -1343,7 +1354,13 @@ var normalizarAutoTick = function (origemTick) {
     pulou11 = true
     console.log('[normalizar-auto] etapa=11 pulada - etapa 7 consumiu ' + (Date.now() - t0) + ' ms')
   } else {
-    r11 = processarLoteNormalizar({ etapa: 11, cursor: c11, lote: 3, origem: origemTick })
+    try {
+      r11 = L.processarLoteNormalizar
+        ? L.processarLoteNormalizar({ etapa: 11, cursor: c11, lote: 3, origem: origemTick })
+        : { erro: 'processarLoteNormalizar indisponivel', http: 500 }
+    } catch (err11) {
+      r11 = { erro: 'etapa11: ' + String((err11 && err11.message) || err11), http: 500 }
+    }
     console.log('[normalizar-auto] etapa=11 ' + JSON.stringify(resumo(r11)))
   }
 
@@ -1450,7 +1467,13 @@ routerAdd('POST', '/backend/v1/meu-cadastro/visao-geral/normalizar-auto', (e) =>
   if (!ehServico && !e.auth) {
     throw new ApiError(401, 'Acesso restrito: usuário logado ou X-Sap-Sync-Key.')
   }
-  const r = globalThis.__NORMALIZAR_LOTE__.normalizarAutoTick(ehServico ? 'cron' : 'manual')
+  // Nunca lança: qualquer erro sai como JSON legível (o cron registra o corpo).
+  let r = null
+  try {
+    r = globalThis.__NORMALIZAR_LOTE__.normalizarAutoTick(ehServico ? 'cron' : 'manual')
+  } catch (errTick) {
+    r = { erro: 'tick: ' + String((errTick && errTick.message) || errTick) }
+  }
   return e.json(200, r)
 })
 
