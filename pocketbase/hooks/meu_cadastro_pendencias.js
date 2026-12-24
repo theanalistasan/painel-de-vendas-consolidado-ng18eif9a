@@ -289,7 +289,14 @@ routerAdd(
       listaPfSql += "'" + String(PF_CARD_CODES[i]).replace(/'/g, "''").toUpperCase() + "'"
     }
     const filtroNaoPf = "UPPER(TRIM(COALESCE(card_code,''))) NOT IN (" + listaPfSql + ')'
-    const filtrosBase = [filtroCnpj]
+    // FILTRO SAP (pedido 24/12/2026, mesmo critério da Visão Geral): só PNs com
+    // status_cadastro 'Ativo' E tipo_pn 'Cliente' em tipos_cliente (ligação por
+    // codigo_pn = card_code). Inativos, Cliente Potencial, Fornecedores e PN sem
+    // registro em tipos_cliente ficam FORA de lista e contadores — sem apagar nada.
+    const filtroSapAtivoCliente =
+      "UPPER(TRIM(COALESCE(card_code,''))) IN (SELECT UPPER(TRIM(COALESCE(codigo_pn,''))) FROM tipos_cliente " +
+      "WHERE UPPER(TRIM(COALESCE(status_cadastro,''))) = 'ATIVO' AND UPPER(TRIM(COALESCE(tipo_pn,''))) = 'CLIENTE')"
+    const filtrosBase = [filtroCnpj, filtroSapAtivoCliente]
     if (!incluirFornecedor) filtrosBase.push(filtroNaoFornecedor)
     if (!incluirPf) filtrosBase.push(filtroNaoPf)
     const filtroBaseSql = filtrosBase.join(' AND ')
