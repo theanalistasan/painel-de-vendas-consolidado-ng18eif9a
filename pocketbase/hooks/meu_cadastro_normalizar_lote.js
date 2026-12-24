@@ -843,19 +843,52 @@ var processarLoteNormalizar = function (opts) {
   }
 
   // cnpj.ws — fonte PRINCIPAL (Receita Federal). 429 = rate limit (3/min).
+  // CAUSA APURADA DO "SEM DADOS" (lote manual de 19:50, semDados=3 com CNPJs
+  // válidos de 14 dígitos): o host usado era https://api.cnpj.ws — host que
+  // NÃO EXISTE na documentação (é o da API COMERCIAL, que exige token e
+  // responde 401/404). O host da API PÚBLICA gratuita (3 req/min, sem token)
+  // é https://publica.cnpj.ws/cnpj/{cnpj}. Opcionalmente, se o segredo
+  // CNPJ_WS_TOKEN existir (plano comercial), consulta comercial.cnpj.ws com
+  // Bearer — sem limite de 3/min. Status de falha é logado p/ diagnóstico.
+  let CNPJ_WS_TOKEN = ''
+  try {
+    CNPJ_WS_TOKEN = String($secrets.get('CNPJ_WS_TOKEN') || '').trim()
+  } catch (_) {
+    CNPJ_WS_TOKEN = ''
+  }
+  let logsFalhaCnpjWs = 0
   const consultarCnpj = (cnpj14) => {
+    const url = CNPJ_WS_TOKEN
+      ? 'https://comercial.cnpj.ws/cnpj/' + cnpj14
+      : 'https://publica.cnpj.ws/cnpj/' + cnpj14
+    const hdrs = { Accept: 'application/json' }
+    if (CNPJ_WS_TOKEN) hdrs.Authorization = 'Bearer ' + CNPJ_WS_TOKEN
     let r = null
     try {
       r = $http.send({
-        url: 'https://api.cnpj.ws/cnpj/' + cnpj14,
+        url: url,
         method: 'GET',
-        headers: { Accept: 'application/json' },
+        headers: hdrs,
         timeout: 10,
       })
     } catch (_) {
       r = null
     }
-    if (!r || r.statusCode !== 200 || !r.json) return { status: r ? r.statusCode : 0, data: null }
+    if (!r || r.statusCode !== 200 || !r.json) {
+      const st = r ? r.statusCode : 0
+      if (logsFalhaCnpjWs < 5) {
+        logsFalhaCnpjWs++
+        console.warn(
+          '[normalizar-lote] cnpj.ws sem dados: cnpj=' +
+            cnpj14 +
+            ' status=' +
+            st +
+            ' url=' +
+            (CNPJ_WS_TOKEN ? 'comercial' : 'publica'),
+        )
+      }
+      return { status: st, data: null }
+    }
     return { status: 200, data: r.json }
   }
   // ViaCEP → OpenCEP (endereço), só como fallback do CEP da Receita.
@@ -1405,30 +1438,66 @@ routerAdd(
   $apis.requireAuth(),
 )
 
-// ─── O CRON: o Normalizar roda sozinho na janela comercial ─────────────────
-// '*/1 11-22 * * 1-6' = a cada minuto, seg-sab, 11:00–22:59 UTC
-// (= 08:00–19:59 BRT). Domingo e a noite ficam fora (regra fixa do Silvio).
-cronAdd('normalizar_auto', '*/1 11-22 * * 1-6', () => {
-  try {
-    globalThis.__NORMALIZAR_LOTE__.normalizarAutoTick('cron')
-  } catch (errTick) {
-    console.warn('[normalizar-auto] tick falhou: ' + String(errTick))
-    try {
-      globalThis.__NORMALIZAR_AUTO_RUN__ = 0
-    } catch (_) {}
+// ─── ROTA DO TICK: o cron chama ESTA rota por HTTP interno ─────────────────
+// Mesma técnica do consolidar_step (04/12): sem credencial de usuário o cron
+// se autentica pela chave X-Sap-Sync-Key. O corpo do callback de ROTA consegue
+// ler globalThis (padrão __NORMALIZAR_LOTE__, provado na rota manual) — por
+// isso o tick inteiro vive aqui e o callback do CRON só faz a chamada.
+routerAdd('POST', '/backend/v1/meu-cadastro/visao-geral/normalizar-auto', (e) => {
+  const chaveCron = $secrets.get('SAP_SYNC_KEY') || ''
+  const chaveRecebida = e.request.header.get('X-Sap-Sync-Key') || ''
+  const ehServico = !!chaveCron && chaveRecebida === chaveCron
+  if (!ehServico && !e.auth) {
+    throw new ApiError(401, 'Acesso restrito: usuário logado ou X-Sap-Sync-Key.')
   }
+  const r = globalThis.__NORMALIZAR_LOTE__.normalizarAutoTick(ehServico ? 'cron' : 'manual')
+  return e.json(200, r)
 })
 
-// VALIDAÇÃO IN-PROCESS TEMPORÁRIA (remover antes do commit): roda UM tick
-// real no boot, com $app (sem HTTP — hosts internos inalcançáveis), provando
-// o processamento de um lote real e o log [normalizar-auto] RESULTADO.
-try {
-  if (typeof $app !== 'undefined') {
-    console.log('[validar-normalizar-auto] iniciando tick de validacao no boot')
-    globalThis.__NORMALIZAR_LOTE__.normalizarAutoTick('validacao-boot')
-  } else {
-    console.log('[validar-normalizar-auto] $app indisponivel no boot - validacao pulada')
+// ─── O CRON: autossuficiente (padrão provado cron_pedidos_horario.js) ──────
+// NADA de globalThis aqui (callback do cron roda em VM isolada — erro medido
+// em 0.0.930/0.0.931). O callback contém só a chamada HTTP interna à rota do
+// tick, com a chave de serviço, e registra o rastro no audit_logs. Nunca lança.
+// Janela: '*/1 11-22 * * 1-6' = a cada minuto, seg-sab, 11:00–22:59 UTC
+// (= 08:00–19:59 BRT). Domingo e a noite ficam fora (regra fixa do Silvio).
+cronAdd('normalizar_auto', '*/1 11-22 * * 1-6', () => {
+  const INICIO = new Date().toISOString()
+  const chave = $secrets.get('SAP_SYNC_KEY') || ''
+  const BASE = 'https://painel-de-vendas-consolidado-41ef1.shrd03.internal.goskip.dev/backend/v1'
+  let status = 0
+  let json = null
+  let erro = ''
+  try {
+    const res = $http.send({
+      url: BASE + '/meu-cadastro/visao-geral/normalizar-auto',
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Sap-Sync-Key': chave },
+      body: JSON.stringify({}),
+      timeout: 55,
+    })
+    status = Number(res.statusCode) || 0
+    try {
+      json = res.json
+    } catch (_) {
+      json = null
+    }
+  } catch (errC) {
+    erro = String((errC && errC.message) || errC).slice(0, 200)
   }
-} catch (errV) {
-  console.warn('[validar-normalizar-auto] falhou: ' + String(errV))
-}
+  console.log('[normalizar-auto] cron HTTP status=' + status + (erro ? ' erro=' + erro : ''))
+  try {
+    const aCol = $app.findCollectionByNameOrId('audit_logs')
+    const aRec = new Record(aCol)
+    aRec.set('user_email', 'sistema@normalizar-auto')
+    aRec.set('user_name', 'Normalizar Automático')
+    aRec.set('action', 'normalizar_auto_cron')
+    aRec.set(
+      'details',
+      ('tick ' + INICIO + ' HTTP ' + status + ' ' + JSON.stringify(json || { erro: erro })).slice(
+        0,
+        4000,
+      ),
+    )
+    $app.save(aRec)
+  } catch (_) {}
+})
