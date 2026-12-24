@@ -43,19 +43,18 @@
 // fornecedor F e sem a PF C00140):
 //   etapa 7  -> n_divergencias >= 1   etapa 11 -> n_divergencias = 0
 //
-// ── POR QUE TUDO NUM ARQUIVO SÓ (refatoração 0.0.930) ──────────────────────
-// O cron anterior (normalizar_auto.js, 0.0.929) lia
-// `__skipExports.processarLoteNormalizar`, mas a função compartilhada nunca
-// chegou a ser extraída da rota — e globalThis entre hooks NÃO é confiável
-// no JSVM deste projeto (escopo de arquivo não cruza; erro medido em
-// produção 0.0.509). Padrão comprovado em produção (consolidar_step.js): a
-// função compartilhada vive no TOPO deste arquivo e é visível para o
-// callback da rota e para o callback do cron — o JSVM exige cada
-// routerAdd/cronAdd no topo nível do arquivo, e o que eles compartilham é o
-// `var` de topo do MESMO arquivo. Zero lógica duplicada: um clique = um
-// lote, um tick do cron = um lote, os dois chamam a MESMA
-// `processarLoteNormalizar` (semelhança, cursor, filtro Ativo+Cliente,
-// etapas 7 e 11, DDD IBGE).
+// ── POR QUE O CRON É AUTORROTADO (correção 0.0.931) ────────────────────────
+// Medido EM PRODUÇÃO (0.0.930, logs de hooks 20:03 UTC): o callback do CRON
+// NÃO consegue ler globalThis — "Cannot read property 'normalizarAutoTick'
+// of undefined or null" a cada tick, mesmo com o objeto publicado no topo
+// deste arquivo. Callbacks de ROTA conseguem (a rota manual funciona, e o
+// padrão __consolidarStepHandler/__COMISSAO__ é provado ao vivo). Padrão
+// comprovado deste projeto para crons (cron_pedidos_horario.js): o cron é
+// AUTORSSUFICIENTE (nenhum globalThis, nenhum var de topo) e chama a ROTA
+// INTERNA do tick por HTTP interno com a chave de serviço (X-Sap-Sync-Key).
+// A lógica de lote continua ÚNICA neste arquivo: processarLoteNormalizar +
+// normalizarAutoTick, chamados pela rota manual, pela rota do tick (cron) e
+// nada é duplicado. Manter em sincronia com: nada — é o único lugar.
 //
 // ── ESTADO DO CRON (coleção audit_logs EXISTENTE — sem migration) ──────────
 //   - CURSORES: UM registro action='normalizar_auto_estado' cujo `details`
