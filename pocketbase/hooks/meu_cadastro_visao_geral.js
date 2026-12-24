@@ -28,8 +28,11 @@
 //   E2/E3/E4/E8/E9 para Pendente.
 //
 // Semântica dos cartões (documentada no próprio retorno, em `detalhe`):
-//   - Clientes ativos ........ tipos_cliente com status_cadastro Ativo:
-//                               tipo_pn 'Cliente' + 'Cliente potencial'
+//   - Clientes ativos ........ tipos_cliente com status_cadastro Ativo e
+//                               tipo_pn 'Cliente' (fornecedor e cliente
+//                               potencial ficam de fora)
+//   - TODA a base (cartões, etapas e totais) usa só PNs Ativo + tipo Cliente
+//     (filtroSapAtivoCliente, ligação por codigo_pn = card_code)
 //   - CNPJ irregular ativo .... rf_situacao em BAIXADA / INAPTA / SUSPENSA,
 //                               separado por tipo de CardCode:
 //                               'C...' = cliente, 'F...' = fornecedor
@@ -78,7 +81,20 @@ routerAdd(
       listaPfSql += "'" + String(PF_CARD_CODES[i]).replace(/'/g, "''").toUpperCase() + "'"
     }
     const filtroNaoPf = "UPPER(TRIM(COALESCE(card_code,''))) NOT IN (" + listaPfSql + ')'
-    const filtroBase = filtroCnpj + ' AND ' + filtroNaoFornecedor + ' AND ' + filtroNaoPf
+    // FILTRO SAP (pedido 24/12/2026): só PNs com status_cadastro 'Ativo' E
+    // tipo_pn 'Cliente' em tipos_cliente (ligação por codigo_pn = card_code).
+    // Fornecedores e Cliente potencial ficam FORA de todos os contadores.
+    const filtroSapAtivoCliente =
+      "UPPER(TRIM(COALESCE(card_code,''))) IN (SELECT UPPER(TRIM(COALESCE(codigo_pn,''))) FROM tipos_cliente " +
+      "WHERE UPPER(TRIM(COALESCE(status_cadastro,''))) = 'ATIVO' AND UPPER(TRIM(COALESCE(tipo_pn,''))) = 'CLIENTE')"
+    const filtroBase =
+      filtroCnpj +
+      ' AND ' +
+      filtroNaoFornecedor +
+      ' AND ' +
+      filtroNaoPf +
+      ' AND ' +
+      filtroSapAtivoCliente
 
     // Qtd de DÍGITOS de um telefone (SQL): conta as ocorrências de 0..9 e
     // ignora qualquer outro caractere (espaço, (), -, ponto, +, /, unicode).
@@ -342,28 +358,25 @@ routerAdd(
       console.warn('[meu-cadastro-visao-geral] etapa 5: ' + String(errE5))
     }
 
-    // Base SAP (tipos_cliente): Cliente ativo (cCustomer) e Cliente potencial
-    // ativo (cLid) — os mesmos dois números do cartão "Clientes ativos".
+    // Base SAP (tipos_cliente): somente Cliente com status Ativo — o cartão
+    // "Clientes ativos". Cliente potencial e fornecedores ficam de fora.
     let clientesAtivos = 0
-    let potenciaisAtivos = 0
     try {
       const rowsTc = arrayOf(
         new DynamicModel({
           ccustomer: '',
-          clid: '',
         }),
       )
       $app
         .db()
         .newQuery(
-          "SELECT SUM(CASE WHEN UPPER(TRIM(COALESCE(tipo_pn,''))) = 'CLIENTE' THEN 1 ELSE 0 END) AS ccustomer, " +
-            "SUM(CASE WHEN UPPER(TRIM(COALESCE(tipo_pn,''))) = 'CLIENTE POTENCIAL' THEN 1 ELSE 0 END) AS clid " +
-            "FROM tipos_cliente WHERE UPPER(TRIM(COALESCE(status_cadastro,''))) = 'ATIVO'",
+          'SELECT COUNT(*) AS ccustomer FROM tipos_cliente ' +
+            "WHERE UPPER(TRIM(COALESCE(status_cadastro,''))) = 'ATIVO' " +
+            "AND UPPER(TRIM(COALESCE(tipo_pn,''))) = 'CLIENTE'",
         )
         .all(rowsTc)
       if (rowsTc.length > 0) {
         clientesAtivos = toNum(rowsTc[0].ccustomer)
-        potenciaisAtivos = toNum(rowsTc[0].clid)
       }
     } catch (errTc) {
       console.warn('[meu-cadastro-visao-geral] agregado tipos_cliente: ' + String(errTc))
@@ -375,8 +388,8 @@ routerAdd(
       {
         chave: 'clientes_ativos',
         label: 'Clientes ativos',
-        valor: fmt(clientesAtivos) + ' cCustomer + ' + fmt(potenciaisAtivos) + ' cLid',
-        detalhe: 'tipos_cliente — situação Ativo',
+        valor: fmt(clientesAtivos),
+        detalhe: 'tipos_cliente — status Ativo e tipo Cliente',
       },
       {
         chave: 'cnpj_irregular',
@@ -438,7 +451,7 @@ routerAdd(
         nome: 'Normalizar cliente potencial (cLid)',
         executada: true,
         valorMedido: '2.131 cadastros normalizados',
-        detalhes: ['848 convertidos para cLid (' + fmt(potenciaisAtivos) + ' cLid ativos)'],
+        detalhes: ['848 convertidos para cLid'],
       },
       {
         numero: 4,
@@ -519,7 +532,7 @@ routerAdd(
     }
 
     console.log(
-      '[meu-cadastro-visao-geral] indicadores: filtro=base-fila(F excluido, PF excluida) total=' +
+      '[meu-cadastro-visao-geral] indicadores: filtro=base-fila+ativo-cliente total=' +
         total +
         ' clientes=' +
         clientes +
