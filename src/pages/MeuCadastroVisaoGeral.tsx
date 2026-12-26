@@ -335,6 +335,13 @@ const MeuCadastroVisaoGeral: React.FC = () => {
     SITUACAO_MEDICAO.map((s) => ({ chave: s.chave, label: s.label, valor: s.valor })),
   )
   const [etapas, setEtapas] = useState<EtapaReal[]>(ETAPAS_MEDICAO)
+  // Total x Normalizado (progresso da normalização cnpj.ws na fila Ativo +
+  // Cliente) — calculado no servidor; null = rota ainda não respondeu.
+  const [normalizado, setNormalizado] = useState<{
+    total: number
+    normalizados: number
+    restam: number
+  } | null>(null)
   const [calculadoEm, setCalculadoEm] = useState<string>('')
   const [carregando, setCarregando] = useState<boolean>(false)
   const [erro, setErro] = useState<string>('')
@@ -441,6 +448,7 @@ const MeuCadastroVisaoGeral: React.FC = () => {
               })),
             )
           }
+          if (v.normalizado) setNormalizado(v.normalizado)
           if (v.calculado_em) setCalculadoEm(v.calculado_em)
           setJaCalculou(true)
         } catch {
@@ -490,6 +498,7 @@ const MeuCadastroVisaoGeral: React.FC = () => {
           })),
         )
       }
+      if (r.normalizado) setNormalizado(r.normalizado)
       if (r.calculado_em) setCalculadoEm(r.calculado_em)
       setJaCalculou(true)
     } catch (err: unknown) {
@@ -622,6 +631,57 @@ const MeuCadastroVisaoGeral: React.FC = () => {
           {etapasConcluidas.map((etapa) => (
             <EtapaLinha key={etapa.numero} etapa={etapa} />
           ))}
+        </CardContent>
+      </Card>
+
+      {/* Total x Normalizado — progresso da normalização (cnpj.ws) da fila
+          filtrada Ativo + Cliente; o job automático avança sozinho ao longo do
+          dia e este indicador acompanha o progresso sem clicar em nada. */}
+      <Card className="rounded-xl border border-gray-200 bg-white">
+        <CardContent className="pt-4 pb-4">
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0 flex items-center gap-2">
+              <Wand2 className="w-4 h-4 shrink-0 text-[#0B6E99]" aria-hidden="true" />
+              <p className="text-sm font-extrabold text-slate-900 tracking-tight">
+                Total x Normalizado
+              </p>
+              <span className="text-[11px] text-slate-400 hidden sm:inline">
+                (fila Ativo + Cliente)
+              </span>
+            </div>
+            {normalizado ? (
+              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
+                <span className="text-slate-500">
+                  Total{' '}
+                  <strong className="font-extrabold text-slate-900">
+                    {normalizado.total.toLocaleString('pt-BR')}
+                  </strong>
+                </span>
+                <span className="text-slate-500">
+                  Normalizados{' '}
+                  <strong className="font-extrabold text-emerald-600">
+                    {normalizado.normalizados.toLocaleString('pt-BR')}
+                  </strong>
+                </span>
+                <span className="text-slate-500">
+                  Restam{' '}
+                  <strong className="font-extrabold text-amber-600">
+                    {normalizado.restam.toLocaleString('pt-BR')}
+                  </strong>
+                </span>
+                {normalizado.total > 0 && (
+                  <Badge
+                    variant="outline"
+                    className="text-[10px] font-bold border-slate-200 bg-slate-50 text-slate-600"
+                  >
+                    {Math.round((normalizado.normalizados / normalizado.total) * 100)}% concluído
+                  </Badge>
+                )}
+              </div>
+            ) : (
+              <p className="text-xs text-slate-400">Sem medição — clique em Atualizar.</p>
+            )}
+          </div>
         </CardContent>
       </Card>
 

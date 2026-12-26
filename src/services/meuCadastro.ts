@@ -22,6 +22,8 @@ export interface VisaoGeralIndicadores {
   cartoes: IndicadorCartao[]
   etapas: IndicadorEtapaCalculada[]
   totais: { concluidas: number; pendentes: number }
+  /** Progresso Total x Normalizado da fila (Ativo + Cliente) — hook calcula. */
+  normalizado?: { total: number; normalizados: number; restam: number }
   base?: { total: number; porArea: Record<string, number> }
 }
 

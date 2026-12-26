@@ -557,11 +557,24 @@ routerAdd(
         'P',
     )
 
+    // TOTAL x NORMALIZADO (pedido Silvio): progresso da normalização (cnpj.ws)
+    // na MESMA base da fila (Ativo + Cliente). "Normalizado" = registro que JÁ
+    // PASSOU pelo processo — tem retorno da Receita (rf_situacao preenchida
+    // pelo pipeline cnpj.ws; os rf_* só nascem por lá). "Restam" = ainda sem
+    // retorno (rf_situacao vazia, a mesma régua da etapa 6) — é o que o job
+    // automático ainda precisa consultar. Normalizados + Restam = Total.
+    const normalizadosCount = Math.max(0, total - semRetorno)
+
     return e.json(200, {
       calculado_em: calculadoEm,
       cartoes: cartoes,
       etapas: etapas,
       totais: { concluidas: concluidas, pendentes: pendentes },
+      normalizado: {
+        total: total,
+        normalizados: normalizadosCount,
+        restam: semRetorno,
+      },
       base: {
         total: total,
         porArea: { ATA: aata, REVENDA: revenda, FINANCEIRO: financeiro },
